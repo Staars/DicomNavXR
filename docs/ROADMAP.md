@@ -1,0 +1,38 @@
+# Implementierungsplan
+
+Der [geprüfte Ausgangsstand](STATUS.md) ist dokumentiert. Meilenstein 1 ist zur Implementierung freigegeben. Danach Zwischenbericht und Abnahme, bevor Volumenrendering beginnt.
+
+## M1 · Native Quest-App mit Stereo-Testszene
+
+| Arbeitspaket | Umsetzung und Abnahme |
+| --- | --- |
+| 1. Toolchain und APK | SDK-Pfad klären und kompatible Toolchain pinnen. Der Build pinnt AGP 8.9.2, Gradle 8.11.1, NDK 27.0.12077973 und die Android-SDK-Werte 32/34/34 für minSdk, targetSdk und compileSdk. Als Build-JDK ist Version 17 vorgesehen. NDK, SDK und die gewählte CMake-Version lokal und im dokumentierten Build verifizieren. Gradle-Wrapper mit Prüfsumme und CMake-NDK-Projekt für `arm64-v8a` erstellen. Debug-APK reproduzierbar bauen und ABI und OpenXR-Loader in der APK prüfen. Im zusammengeführten Manifest den Launcher-Einstieg mit `com.oculus.intent.category.VR`, die Zuordnung zwischen NativeActivity und enthaltener Bibliothek, die Runtime- und Broker-Abfragen des gewählten Loaders sowie das Fehlen von `android.permission.INTERNET` prüfen. |
+| 2. OpenXR und Vulkan | Android-Lifecycle mit NativeActivity untersuchen und bei Bedarf eine kleine Android-Brücke ergänzen. Android-Loader vor der Instanzerstellung initialisieren und die erforderliche Android-Instanzkonfiguration anhand des gepinnten Loaders prüfen. Extensions und Vulkan-Anforderungen abfragen und die Grafikbindung über `XR_KHR_vulkan_enable2` herstellen. Referenzraum, Stereo-View-Konfiguration und Swapchains aus Runtime-Angaben erzeugen. Bei fehlenden Pflichtfunktionen oder einem Startfehler eine verständliche Diagnose für den Nutzer anzeigen und technische Details protokollieren. |
+| 3. Stereo-Testgeometrie | Asymmetrische 3D-Geometrie pro Auge mit dessen Pose und Projektionsdaten zeichnen. Frame-Loop mit `xrWaitFrame`, `xrBeginFrame`, `xrEndFrame` und synchronisierter Swapchain-Nutzung. `shouldRender`, ungültige Views, Session-Wechsel und Ressourcenabbau behandeln. Als Einstieg je Auge rendern und Multiview später anhand gemessener Kosten bewerten. |
+| 4. Optionales Passthrough | `XR_FB_passthrough` und Systemunterstützung abfragen. Auf Quest `XR_ENVIRONMENT_BLEND_MODE_OPAQUE` nach Runtime-Abfrage verwenden. Die Transparenz für den Passthrough-Untergrund über das Quellalpha der Projektionsschicht steuern. Bei fehlender Unterstützung, Initialisierungsfehler oder einem gemeldeten Laufzeitfehler mit nicht verfügbarem Passthrough zur opaken Stereoszene wechseln und die Ursache protokollieren. Einen expliziten Testschalter für den opaken Pfad vorsehen. |
+| 5. Verifikation | Host-CTest und Android-Build separat protokollieren. Build- und ADB-Befehle mit tatsächlichen Paket- und Activity-Namen dokumentieren. Nach gesonderter Installationsfreigabe auf Quest 3 den immersiven Kaltstart über den Launcher bis zum ersten sichtbaren Stereoframe, den sichtbaren Forschungsstatus, Stereo-Parallaxe und Blickbewegung, Hintergrund/Vordergrund, Beenden und Neustart sowie Passthrough und den per Testschalter erzwungenen VR-Fallback prüfen. Einen Passthrough-Ausfall nach erfolgreichem Start durch ein reproduzierbares Laufzeitereignis oder gezielte Fehlersimulation prüfen und die Testart protokollieren. Horizon-OS-Version, Runtime, Extensions und bereinigte Logs erfassen. M1-Geräteabnahme setzt tatsächlich durchgeführte Quest-Tests voraus. |
+
+### Quellen und Entscheidungen für M1
+
+- Gradle/AGP und NDK anhand der offiziellen Kompatibilitätstabelle auswählen. Vor dem ersten Build sämtliche Pins einschließlich OpenXR-Loader und Shader-Compiler mit Quellen und Lizenzen festhalten. [Android Gradle Plugin 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes)
+- Khronos `hello_xr` als Referenz für Android-Lader, Grafikbindung und Frame-Lifecycle verwenden. Meta `XrPassthrough` für Layer und Runtime-Verhalten heranziehen. Manifest und Runtime-Erkennung anhand der Meta-Vorgaben und der Khronos-Loaderdokumentation prüfen. Installierte Horizon-OS-Version und Extensions bleiben bis zur Geräteprüfung offen. [Khronos OpenXR SDK Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) · [Meta OpenXR Support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/) · [Meta OpenXR Samples](https://developers.meta.com/vr/documentation/native/native-openxr-sdk-sample/) · [Meta-Manifestvorgaben](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) · [Khronos-Loaderdokumentation](https://github.com/KhronosGroup/OpenXR-SDK-Source/blob/main/specification/loader/runtime.adoc) · [OpenXR-Spezifikation](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html)
+
+## M2 · Synthetisches CT und GPU-Baseline
+
+Deterministisches 16-Bit-Phantom als 3D-Textur, GPU-Ray-Casting und orthogonale MPR umsetzen. Voxelauswahl, Maßstab und Projektionen gegen unabhängige Referenzbilder prüfen. Formatunterstützung, Texturdimensionen und GPU-Speicher auf der Quest ermitteln. CPU-/GPU-Zeiten, ausgelassene Frames und thermischen Verlauf für 512 × 512 × 1000 Voxel messen. 500 MiB sind reine Voxeldaten. 90 Hz entsprechen rund 11,1 ms pro Frame als Messziel.
+
+## M3 · DICOM, Transferfunktion und Clipping
+
+DCMTK für Android evaluieren, pinnen und lizenzieren. Dateiauswahl über das Storage Access Framework auf lokale Quellen begrenzen. Cloudbasierte und nicht als lokal verifizierbare Quellen vor dem Öffnen ablehnen. Abnahme mit erfolgreichem Offline-Import und einem abgelehnten Cloud-Provider. Synthetische DICOM-Serien für Rescale Slope/Intercept, Reihenfolge, Orientierung, Schichtabstand und fehlende oder inkonsistente Geometrie verwenden. DICOM-LPS in Millimetern und XR in Metern typisieren. Irreguläre Geometrie mit Diagnose ablehnen, bis ein expliziter Resampling-Pfad validiert ist. HU-Treue, 1:1-Skalierung, Transferfunktion und Clipping gegen Referenzdaten abnehmen. Performance-Varianten wie Early Termination, Min/Max-Bricks und Multiview gegen dieselbe Baseline messen. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
+
+## M4 · Machbarkeit mit Quest-Sensorik
+
+Kamera-API separat anhand der installierten Horizon-OS-Version prüfen. Zugriff, Intrinsics, Extrinsics, Zeitbasis, Latenz und Verdeckungen mit passiven Phantommarkern untersuchen. Unabhängige Phantomreferenz für die Evaluation vorsehen. Einbau in den Navigationspfad hängt von reproduzierbaren Messungen und dokumentierten Unsicherheiten ab. [Meta Camera2-Funktionen auf Horizon OS](https://developers.meta.com/vr/documentation/android-apps/features-overview/)
+
+## M5 · Experimentelle Phantomregistrierung
+
+Tracking und Renderer über einen typisierten Registrierungszustand mit Zeitstempel koppeln. Registrierte Anzeige bei unbekanntem oder ungültigem Zustand unterdrücken. Referenzmessungen und Fehlerfälle wie Verdeckung, Wiedererfassung, Drift und alte Posen protokollieren. Registrierung an Datensatz und Generation des XR-Referenzraums binden. Beim Wechsel des verwendeten Raums ab `changeTime` anhand der vorhergesagten Anzeigezeit ausblenden. Der Abnahmetest umfasst Neuzentrierung bei aktuellem Markerzeitstempel und prüft, dass die Anzeige erst nach gültiger Registrierung im neuen Raum und erneuter expliziter Freigabe erscheint. Nadelvisualisierung ausschließlich im Phantomexperiment, mit expliziter Freigabe unabhängig vom Markerstatus. [OpenXR-Referenzraumwechsel](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
+
+## M6 · Dynamisches Phantom
+
+Bewegung, Latenz und Unsicherheit gegen eine unabhängige Referenz charakterisieren. Fehlerverteilungen und Ausfälle dokumentieren. Eine klinische Weiterentwicklung wäre eine separate Entscheidung.
