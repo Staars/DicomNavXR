@@ -6,31 +6,48 @@ layout(location = 0) in vec3 modelCoordinate;
 layout(location = 0) out vec4 outColor;
 
 layout(constant_id = 0) const int brickEdge = 8;
+layout(constant_id = 1) const bool useTransfer = false;
+layout(constant_id = 2) const bool useClipping = false;
 const int visibleMinimumHu = -200;
 
-layout(push_constant) uniform PhantomDraw {
+layout(push_constant) uniform VolumeDraw {
     mat4 clipFromModel;
-    vec4 eyeInPhantomMetres;
+    vec4 eyeInVolumeMetres;
     vec4 extentMetres;
     int mode;
+    float clipOffsetMetres;
 } draw;
 
 ivec3 voxelAt(vec3 uvw, ivec3 dimensions) {
     return clamp(ivec3(floor(uvw * vec3(dimensions))), ivec3(0), dimensions - 1);
 }
 
-int sliceHu(vec2 uv, ivec3 dimensions) {
+ivec3 sliceVoxel(vec2 uv, ivec3 dimensions) {
     ivec3 center = dimensions / 2;
     if (draw.mode == 1) {
         ivec3 voxel = voxelAt(vec3(uv, 0), dimensions);
-        return texelFetch(phantom, ivec3(voxel.xy, center.z), 0).r;
+        return ivec3(voxel.xy, center.z);
     }
     if (draw.mode == 2) {
         ivec3 voxel = voxelAt(vec3(uv.x, 0, uv.y), dimensions);
-        return texelFetch(phantom, ivec3(voxel.x, center.y, voxel.z), 0).r;
+        return ivec3(voxel.x, center.y, voxel.z);
     }
     ivec3 voxel = voxelAt(vec3(0, uv), dimensions);
-    return texelFetch(phantom, ivec3(center.x, voxel.yz), 0).r;
+    return ivec3(center.x, voxel.yz);
+}
+
+vec4 grayscale(int hu) {
+    float gray = clamp((float(hu) + 200.0) / 600.0, 0.0, 1.0);
+    return vec4(vec3(gray), 1.0);
+}
+
+vec4 sampleTransfer(int hu, float lengthMm) {
+    float soft = clamp((float(hu) + 200.0) / 280.0, 0.0, 1.0);
+    float dense = clamp((float(hu) - 120.0) / 480.0, 0.0, 1.0);
+    float extinctionPerMm = 0.008 * soft + 0.042 * dense;
+    float alpha = 1.0 - exp(-extinctionPerMm * lengthMm);
+    vec3 color = mix(vec3(0.62, 0.15, 0.055), vec3(0.97, 0.86, 0.62), dense);
+    return vec4(color * alpha, alpha);
 }
 
 struct GridRay {
@@ -70,8 +87,17 @@ ivec3 cellJustBelow(GridRay ray, float t, int edge, ivec3 dimensions) {
                 + mix(ivec3(0), ray.step, lessThan(near, vec3(t)));
 }
 
+struct RayResult {
+    int maximum;
+    float depthTime;
+    vec4 premultiplied;
+};
+
+// Remaining transmittance below one 8-bit alpha step.
+const float opaqueEnough = 254.0 / 255.0;
+
 void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar, int upperHu,
-               inout int maximum, inout float atMaximum) {
+               float rayLengthMm, inout RayResult result) {
     ivec3 voxel = cellJustBelow(ray, segmentNear, 1, dimensions);
     while (segmentNear > brickFar) {
         vec3 crossings = farCrossings(ray, voxel, 1, dimensions);
@@ -79,10 +105,21 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
         float segmentFar = max(crossing, brickFar);
         if (segmentNear > segmentFar) {
             int hu = texelFetch(phantom, voxel, 0).r;
-            if (hu > maximum) {
-                maximum = hu;
-                atMaximum = 0.5 * (segmentNear + segmentFar);
-                if (maximum == upperHu) {
+            if (useTransfer) {
+                if (hu > visibleMinimumHu) {
+                    vec4 sampleColor = sampleTransfer(hu, (segmentNear - segmentFar) * rayLengthMm);
+                    if (result.premultiplied.a == 0.0 && sampleColor.a > 0.0) {
+                        result.depthTime = segmentNear;
+                    }
+                    result.premultiplied += (1.0 - result.premultiplied.a) * sampleColor;
+                    if (result.premultiplied.a >= opaqueEnough) {
+                        break;
+                    }
+                }
+            } else if (hu > result.maximum) {
+                result.maximum = hu;
+                result.depthTime = 0.5 * (segmentNear + segmentFar);
+                if (result.maximum == upperHu) {
                     break;
                 }
             }
@@ -93,12 +130,13 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
     }
 }
 
-int rayMaximumHu(ivec3 dimensions, out float depth) {
+vec4 rayColor(ivec3 dimensions, out float depth) {
     vec3 extent = draw.extentMetres.xyz;
-    vec3 eyeMetres = draw.eyeInPhantomMetres.xyz;
+    vec3 eyeMetres = draw.eyeInVolumeMetres.xyz;
     vec3 exit = clamp(modelCoordinate, 0.0, 1.0);
+    vec3 exitMetres = (exit - 0.5) * extent;
     vec4 clipAtEye = draw.clipFromModel * vec4(eyeMetres, 1);
-    vec4 clipAtExit = draw.clipFromModel * vec4((exit - 0.5) * extent, 1);
+    vec4 clipAtExit = draw.clipFromModel * vec4(exitMetres, 1);
     if (clipAtExit.z <= 0.0) {
         discard;
     }
@@ -110,45 +148,65 @@ int rayMaximumHu(ivec3 dimensions, out float depth) {
     ivec3 entryPlanes = mix(ivec3(0), dimensions, greaterThan(ray.step, ivec3(0)));
     vec3 boxEntry = crossingTimes(ray, entryPlanes, 1.0);
     float segmentNear = min(nearClip, min(boxEntry.x, min(boxEntry.y, boxEntry.z)));
+    float rayFar = 0.0;
+    if (useClipping) {
+        float distanceAtExit = exitMetres.z - draw.clipOffsetMetres;
+        float slope = eyeMetres.z - exitMetres.z;
+        if (slope > 0.0) {
+            rayFar = max(rayFar, -distanceAtExit / slope);
+        } else if (slope < 0.0) {
+            segmentNear = min(segmentNear, -distanceAtExit / slope);
+        } else if (distanceAtExit < 0.0) {
+            discard;
+        }
+    }
 
     // Values below the display threshold are discarded. Visit near-to-far so
     // equal maxima retain the nearest visible voxel and later equal bricks can be skipped.
-    int maximum = visibleMinimumHu - 1;
-    float atMaximum = 0.0;
-    if (segmentNear > 0.0) {
+    RayResult result = RayResult(visibleMinimumHu - 1, 0.0, vec4(0));
+    float rayLengthMm = useTransfer ? length(eyeMetres - exitMetres) * 1000.0 : 0.0;
+    if (segmentNear > rayFar) {
         ivec3 brick = cellJustBelow(ray, segmentNear, brickEdge, dimensions);
-        while (segmentNear > 0.0) {
+        while (segmentNear > rayFar) {
             vec3 crossings = farCrossings(ray, brick, brickEdge, dimensions);
             float crossing = lastCrossing(crossings);
-            float segmentFar = max(crossing, 0.0);
+            float segmentFar = max(crossing, rayFar);
             if (segmentNear > segmentFar) {
                 int upperHu = texelFetch(brickMaxima, brick, 0).r;
-                if (upperHu > maximum) {
-                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperHu, maximum, atMaximum);
+                int threshold = useTransfer ? visibleMinimumHu : result.maximum;
+                if (upperHu > threshold) {
+                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperHu, rayLengthMm, result);
+                    if (useTransfer && result.premultiplied.a >= opaqueEnough) {
+                        break;
+                    }
                 }
             }
             brick -= mix(ivec3(0), ray.step, equal(crossings, vec3(crossing)));
             segmentNear = segmentFar;
         }
     }
-    vec4 clipAtMaximum = mix(clipAtExit, clipAtEye, atMaximum);
-    depth = clamp(clipAtMaximum.z / clipAtMaximum.w, 0.0, 1.0);
-    return maximum;
+    if (useTransfer ? result.premultiplied.a <= 0.0 : result.maximum < visibleMinimumHu) {
+        discard;
+    }
+    vec4 clipAtResult = mix(clipAtExit, clipAtEye, result.depthTime);
+    depth = clamp(clipAtResult.z / clipAtResult.w, 0.0, 1.0);
+    return useTransfer ? result.premultiplied : grayscale(result.maximum);
 }
 
 void main() {
     ivec3 dimensions = textureSize(phantom, 0);
     float depth = gl_FragCoord.z;
-    int hu;
     if (draw.mode == 0) {
-        hu = rayMaximumHu(dimensions, depth);
-        if (hu < visibleMinimumHu) {
-            discard;
-        }
+        outColor = rayColor(dimensions, depth);
     } else {
-        hu = sliceHu(modelCoordinate.xy, dimensions);
+        ivec3 voxel = sliceVoxel(modelCoordinate.xy, dimensions);
+        if (useClipping) {
+            float z = draw.mode == 1 ? (float(voxel.z) + 0.5) / float(dimensions.z) : modelCoordinate.y;
+            if ((z - 0.5) * draw.extentMetres.z < draw.clipOffsetMetres) {
+                discard;
+            }
+        }
+        outColor = grayscale(texelFetch(phantom, voxel, 0).r);
     }
     gl_FragDepth = depth;
-    float gray = clamp((float(hu) + 200.0) / 600.0, 0.0, 1.0);
-    outColor = vec4(vec3(gray), 1.0);
 }

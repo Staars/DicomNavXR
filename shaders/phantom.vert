@@ -2,11 +2,12 @@
 
 layout(location = 0) out vec3 modelCoordinate;
 
-layout(push_constant) uniform PhantomDraw {
+layout(push_constant) uniform VolumeDraw {
     mat4 clipFromModel;
-    vec4 eyeInPhantomMetres;
+    vec4 eyeInVolumeMetres;
     vec4 extentMetres;
     int mode;
+    float clipOffsetMetres;
 } draw;
 
 const vec2 quad[6] = vec2[6](
@@ -34,7 +35,7 @@ void main() {
     vec3 positionMetres = (modelCoordinate - 0.5) * extent;
 
     // Only box exit faces are needed. This also works for an eye inside the box.
-    float towardInterior = (draw.eyeInPhantomMetres[axis] - positionMetres[axis]) * (1.0 - 2.0 * side);
+    float towardInterior = (draw.eyeInVolumeMetres[axis] - positionMetres[axis]) * (1.0 - 2.0 * side);
     gl_Position = towardInterior > 0.0 ? draw.clipFromModel * vec4(positionMetres, 1)
                                       : vec4(2, 2, 2, 1);
 }

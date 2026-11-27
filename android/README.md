@@ -31,7 +31,7 @@ Das optionale Horizon-OS-Attribut `uses-metavr-sdk` bleibt für M1 offen. Die Ap
 
 ## Debug-APK bauen und prüfen
 
-Vom Projektstamm aus ausführen. Gradle kompiliert die GLSL-Dateien mit dem gepinnten NDK zu `assets/shaders/{stereo,phantom}.{vert,frag}.spv`. Die Runtime- und Broker-Abfragen kommen aus dem Loader-AAR. Die Prüfung arbeitet mit dem zusammengeführten Manifest aus dem APK und kontrolliert Launcher, NativeActivity-Bibliothek, Loader, ELF-ABI, Shader und das Fehlen der Internet-Berechtigung. [Khronos-Loader-Dokumentation](https://registry.khronos.org/OpenXR/specs/1.1/loader.html) · [APK Analyzer](https://developer.android.com/tools/apkanalyzer)
+Vom Projektstamm aus ausführen. Gradle kompiliert die GLSL-Dateien mit dem gepinnten NDK zu `assets/shaders/{stereo,phantom}.{vert,frag}.spv`. Das App-Manifest führt die Broker-Authorities des Loader-AAR mit der Authority des lokalen Dokumentproviders zusammen. Die Dienstabfragen übernimmt es aus dem AAR. Die APK-Prüfung kontrolliert Launcher, NativeActivity-Bibliothek, Loader, ELF-ABI, Shader, OpenXR- und Dateidialog-Abfragen sowie das Fehlen der Internetberechtigung. [Khronos-Loader-Dokumentation](https://registry.khronos.org/OpenXR/specs/1.1/loader.html) · [Android-Paketsichtbarkeit](https://developer.android.com/training/package-visibility/declaring) · [APK Analyzer](https://developer.android.com/tools/apkanalyzer)
 
 Die App bindet `libc++_shared.so` aus dem NDK ein. Der Khronos-Loader verwendet laut SDK-Änderungsprotokoll eine privat statisch gebundene C++-Laufzeit und meldet Prefab `stl: none`. Das tatsächliche AAR und seine Zusammenführung sind beim APK-Build zu prüfen. [Khronos-Änderungsprotokoll](https://github.com/KhronosGroup/OpenXR-SDK/blob/release-1.1.54/CHANGELOG.SDK.md) · [Android NDK C++-Laufzeiten](https://developer.android.com/ndk/guides/cpp-support)
 
@@ -98,3 +98,73 @@ adb logcat -d -s LiverNavXR OpenXR-Loader AndroidRuntime
 `simulate_passthrough_failure` ruft nach 180 erfolgreichen Einreichungen mit Passthrough denselben Fehlerpfad auf wie ein entsprechendes OpenXR-Ereignis. Die Abnahme erfasst diesen Durchlauf als Fehlersimulation.
 
 Die Abnahmekriterien und der aktuelle Teststand stehen in [ROADMAP.md](../docs/ROADMAP.md) und [STATUS.md](../docs/STATUS.md).
+
+## M3 · DICOM-Build und Quest-Test
+
+Der reguläre Android-Build aktiviert den DICOM-Import. CMake bezieht das
+offizielle DCMTK-Archiv 3.7.0 mit SHA-256-Prüfung. Die Einbindung verwendet
+`ofstd`, `oflog`, `dcmdata` und dessen Link-Abhängigkeit `oficonv` mit eingebautem Wörterbuch. Zeichensatzkonvertierung bleibt deaktiviert. Für Details zu
+den BSD-artigen und komponentenspezifischen Lizenzen gilt der vollständige
+Upstream-Hinweis `COPYRIGHT`. CMake kopiert ihn in das
+native Build-Verzeichnis. [DCMTK 3.7.0](https://github.com/DCMTK/dcmtk/releases/tag/DCMTK-3.7.0) · [DCMTK COPYRIGHT](https://github.com/DCMTK/dcmtk/blob/DCMTK-3.7.0/COPYRIGHT)
+
+Für einen Offline-Build kann ein bereits heruntergeladenes,
+unverändertes Archiv angegeben werden:
+
+```bash
+./android/gradlew --project-dir android --offline --no-daemon \
+  -PdcmtkArchive=/absoluter/pfad/dcmtk-3.7.0.tar.gz :app:assembleDebug
+```
+
+Die erwartete SHA-256 lautet
+`4158ecde05904b075204db1ce07b0f82922dd62ab79586a5ad50cea22e92be08`.
+Der Import muss für einen Regressionstest ohne bereitgestelltes Archiv
+explizit deaktiviert werden. `-PwithDicom=false` erzeugt die Variante
+`0.3.0-nodicom`. Sie ist für M2-Regression und Shader-Prüfung geeignet.
+
+### Lokale synthetische Serien
+
+Fixtures nach dem [Abnahmeprotokoll](../docs/VALIDATION.md) erzeugen.
+Nach Installationsfreigabe die Testordner über USB nach
+`/sdcard/Documents/LiverNavXR/` kopieren:
+
+```bash
+adb shell mkdir -p /sdcard/Documents/LiverNavXR
+adb push build/m3-fixtures/regular /sdcard/Documents/LiverNavXR/
+adb push build/m3-fixtures/irregular /sdcard/Documents/LiverNavXR/
+```
+
+Im Headset öffnet **A** am rechten Touch-Controller die lokale
+Ordnerauswahl. Einen Unterordner mit genau einer Serie wählen. Der
+Importpfad akzeptiert lokale Ordner des geprüften Systemproviders.
+Cloudquellen und weitere Provider werden vor dem Dateizugriff abgelehnt.
+Direkte Dateien werden vorübergehend in den privaten Cache kopiert.
+Der Import ist auf 4096 Dateien und 768 MiB Quelldaten pro Ordner begrenzt.
+Diese Werte sind technische Ressourcenlimits.
+
+Unterstützt werden klassische unkomprimierte CT-Einzelbilder mit
+`MONOCHROME2`, 16 Bit Speicherwort und linearer HU-Umrechnung.
+Ein Ordner muss ein reguläres orthogonales Raster aus derselben
+Serie und demselben Referenzrahmen bilden. Komprimierte Daten,
+Mehrbild-CT und nicht exakt als signed 16 Bit darstellbare HU
+werden mit Diagnose abgelehnt.
+
+### Startoptionen für die Darstellung
+
+`--ez volume_transfer true` aktiviert die Front-to-back-Transferfunktion.
+Mit `--ez volume_clip true --ei clip_offset_mm 0` wird die Volumenhälfte
+mit negativer lokaler Schichtkoordinate ausgeblendet. `clip_offset_mm`
+verschiebt die Ebene relativ zur Volumenmitte. Für einen neuen Satz
+Startoptionen die App vorher beenden. Der normale Start nutzt weiterhin MIP.
+
+Für einen ausdrücklich gewählten lokalen Quellbaum akzeptiert der
+Gradle-Build auch `-PdcmtkSourceDir=/absoluter/pfad/dcmtk-3.7.0`.
+Diese Einstellung ersetzt den Archivdownload und dessen
+Prüfsummenprüfung nur für diesen Build. Der Quellbaum muss den
+Android-Buildpatch bereits enthalten. Bei selbst entpackten Quellen:
+
+```bash
+project_dir="$PWD"
+(cd /absoluter/pfad/dcmtk-3.7.0 &&
+  cmake -P "$project_dir/native/core/dcmtk_no_emulator.cmake")
+```

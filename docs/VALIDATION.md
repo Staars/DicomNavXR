@@ -58,3 +58,53 @@ rechts und oben. Das lineare Grauwertfenster ist −200 bis +400 HU.
 Zum Vergleich der physischen Seitenverhältnisse die Pixelabstände
 berücksichtigen. Vorschau und 500-MiB-Datensatz bilden beide
 384 × 320 × 500 mm ab.
+
+## M3 · DICOM-Import, Transferfunktion und Clipping
+
+Die Referenzserie wird ausschließlich aus synthetischen Geometrien erzeugt.
+Der Generator benötigt Python 3 und keine zusätzlichen Pakete.
+
+```bash
+python3 tools/make_dicom_fixture.py build/m3-fixtures/regular
+python3 tools/make_dicom_fixture.py build/m3-fixtures/irregular --irregular
+python3 tools/make_dicom_fixture.py build/m3-fixtures/missing --missing-position
+```
+
+Die reguläre Serie enthält 64 klassische CT-Einzelbilder mit 96 × 80
+Pixeln, 12 gespeicherten Bits in vorzeichenlosen 16-Bit-Wörtern und
+`HU = 2 × StoredValue − 1024`. Die Informationsobjekte verwenden
+Explicit VR Little Endian. Dateinamen und Instanznummern sind gegenüber
+der räumlichen Reihenfolge invertiert. Der erwartete erste Pixelmittelpunkt
+liegt bei (30, −80, 12,5) mm in DICOM-LPS. Die X-Achse des Voxelrasters
+zeigt nach +P, die Y-Achse nach −L und die Z-Achse nach +S. Das Raster
+misst 96 × 80 × 64 bei 4 × 3 × 5 mm Voxelabstand. In der zweiten
+Serie ist eine Schicht um 1 mm versetzt. In der dritten Serie fehlt die
+Image Position einer Schicht. Der Import muss beide Serien ablehnen.
+[DICOM-Dateiformat](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/chapter_7.html) · [DICOM-CT-Modul](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.2.html)
+
+| Voxelindex (X, Y, Z) | Erwartete HU |
+| --- | ---: |
+| (0, 0, 0) | −1000 |
+| (48, 40, 32) | 1200 |
+| (24, 48, 18) | 180 |
+| (70, 23, 40) | −140 |
+| (45, 35, 24) | 50 |
+
+Auf der Quest nach freigegebener Installation die reguläre Serie aus
+einem lokalen Unterordner offline laden. Maße, sichtbare Orientierung
+und MPR gegen die Referenz prüfen. Danach die unregelmäßige Serie
+auswählen und die verständliche Ablehnung prüfen. Zusätzlich eine
+Quelle außerhalb der erlaubten lokalen Provider testen, wenn der
+Systemdialog sie anbietet. Transferfunktion und Clipping mit demselben
+Volumen prüfen. Laufzeiten mit dem unveränderten M2-Benchmark vergleichen.
+
+Die Host-Tests für Geometrie und HU laufen auch ohne DCMTK. Für die
+zusätzliche Dekodierungsprüfung mit dem gepinnten Decoder:
+
+```bash
+cmake -S . -B build/m3-host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLIVERNAV_ENABLE_DICOM=ON \
+  -DLIVERNAV_DCMTK_ARCHIVE=/absoluter/pfad/dcmtk-3.7.0.tar.gz
+cmake --build build/m3-host
+ctest --test-dir build/m3-host --output-on-failure
+```

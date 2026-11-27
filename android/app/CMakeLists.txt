@@ -9,8 +9,10 @@ find_package(OpenXR CONFIG REQUIRED)
 
 set(xr_sources "${CMAKE_CURRENT_SOURCE_DIR}/../../native/xr")
 set(android_native_app_glue "${ANDROID_NDK}/sources/android/native_app_glue")
+add_subdirectory("${xr_sources}/../core" "${CMAKE_CURRENT_BINARY_DIR}/livernav-core")
 
 add_library(livernavxr SHARED
+    "${xr_sources}/dicom_bridge.cpp"
     "${xr_sources}/main.cpp"
     "${xr_sources}/vulkan_renderer.cpp"
     "${xr_sources}/vulkan_volume.cpp"
@@ -22,5 +24,6 @@ set_source_files_properties("${xr_sources}/vulkan_volume.cpp" PROPERTIES
 target_compile_features(livernavxr PRIVATE cxx_std_20)
 set_target_properties(livernavxr PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(livernavxr PRIVATE "${android_native_app_glue}" "${xr_sources}/../core")
-target_compile_definitions(livernavxr PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_VULKAN)
-target_link_libraries(livernavxr PRIVATE OpenXR::openxr_loader android log vulkan)
+target_compile_definitions(livernavxr PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_VULKAN
+    LIVERNAV_DICOM_ENABLED=$<BOOL:${LIVERNAV_ENABLE_DICOM}>)
+target_link_libraries(livernavxr PRIVATE livernav_dicom OpenXR::openxr_loader android log vulkan)

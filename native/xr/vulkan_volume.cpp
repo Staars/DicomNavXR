@@ -33,10 +33,15 @@ struct StagingBuffer {
 
 }  // namespace
 
-void VulkanRenderer::createVolume(const liver::PhantomGeometry& geometry,
-                                  const std::function<void()>& pollStartupEvents) {
-    pollStartupEvents();
-    const auto dimensions = geometry.dimensions;
+VulkanRenderer::Volume::~Volume() {
+    for (const auto& texture : {voxels, brickMaxima}) {
+        vkDestroyImageView(device, texture.view, nullptr);
+        vkDestroyImage(device, texture.image, nullptr);
+        vkFreeMemory(device, texture.memory, nullptr);
+    }
+}
+
+void VulkanRenderer::createVolumeTextures(Volume& volume, liver::Extent3u dimensions) {
     const VkExtent3D extent{dimensions.x, dimensions.y, dimensions.z};
     const uint64_t voxelBytes = uint64_t{extent.width} * extent.height * extent.depth * sizeof(int16_t);
 
@@ -46,32 +51,36 @@ void VulkanRenderer::createVolume(const liver::PhantomGeometry& geometry,
     const VkResult support = vkGetPhysicalDeviceImageFormatProperties(
         physicalDevice_, volumeFormat, VK_IMAGE_TYPE_3D, VK_IMAGE_TILING_OPTIMAL, volumeUsage, 0,
         &imageProperties);
-    __android_log_print(ANDROID_LOG_INFO, logTag,
-                        "M2 image format=R16_SINT features=0x%" PRIx32 " result=%d "
-                        "extent=%ux%ux%u max_extent=%ux%ux%u voxel_bytes=%" PRIu64 " max_resource_bytes=%" PRIu64,
-                        formatProperties.optimalTilingFeatures, support, extent.width, extent.height, extent.depth,
-                        imageProperties.maxExtent.width, imageProperties.maxExtent.height,
-                        imageProperties.maxExtent.depth, voxelBytes, imageProperties.maxResourceSize);
+    if (!volume.imported) {
+        __android_log_print(ANDROID_LOG_INFO, logTag,
+                            "M2 image format=R16_SINT features=0x%" PRIx32 " result=%d "
+                            "extent=%ux%ux%u max_extent=%ux%ux%u voxel_bytes=%" PRIu64 " max_resource_bytes=%" PRIu64,
+                            formatProperties.optimalTilingFeatures, support, extent.width, extent.height, extent.depth,
+                            imageProperties.maxExtent.width, imageProperties.maxExtent.height,
+                            imageProperties.maxExtent.depth, voxelBytes, imageProperties.maxResourceSize);
+    }
     checkVk(support, "R16_SINT 3D sampled/transfer-destination image support");
     if (extent.width > imageProperties.maxExtent.width || extent.height > imageProperties.maxExtent.height ||
         extent.depth > imageProperties.maxExtent.depth || voxelBytes > imageProperties.maxResourceSize) {
-        throw std::runtime_error("Requested phantom exceeds the Vulkan 3D image format limits");
+        throw std::runtime_error("Requested volume exceeds the Vulkan 3D image format limits");
     }
-    const auto sizeMetres = geometry.extent_meters();
-    phantomExtentMetres_ = {sizeMetres.x, sizeMetres.y, sizeMetres.z, 0.0f};
-    __android_log_print(ANDROID_LOG_INFO, logTag, "M2 image spacing_mm=%.3fx%.3fx%.3f extent_m=%.3fx%.3fx%.3f",
-                        geometry.spacing.x, geometry.spacing.y, geometry.spacing.z,
-                        sizeMetres.x, sizeMetres.y, sizeMetres.z);
+    if (!volume.imported) {
+        __android_log_print(ANDROID_LOG_INFO, logTag,
+                            "M2 image spacing_mm=%.3fx%.3fx%.3f extent_m=%.3fx%.3fx%.3f",
+                            volume.extentMetres[0] * 1000.0 / dimensions.x,
+                            volume.extentMetres[1] * 1000.0 / dimensions.y,
+                            volume.extentMetres[2] * 1000.0 / dimensions.z,
+                            volume.extentMetres[0], volume.extentMetres[1], volume.extentMetres[2]);
+    }
 
     const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
-    createVolumeTexture(volume_, extent, imageProperties.maxResourceSize);
-    createVolumeTexture(brickMaxima_, {bx, by, bz}, imageProperties.maxResourceSize);
-    uploadVolume(geometry, pollStartupEvents);
-    createVolumeDescriptors();
+    createVolumeTexture(volume, extent, imageProperties.maxResourceSize, false);
+    createVolumeTexture(volume, {bx, by, bz}, imageProperties.maxResourceSize, true);
 }
 
-void VulkanRenderer::createVolumeTexture(VolumeTexture& texture, VkExtent3D extent,
-                                         VkDeviceSize maxResourceSize) {
+void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
+                                         VkDeviceSize maxResourceSize, bool bricks) {
+    auto& texture = bricks ? volume.brickMaxima : volume.voxels;
     const VkImageCreateInfo image{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_3D,
@@ -97,7 +106,7 @@ void VulkanRenderer::createVolumeTexture(VolumeTexture& texture, VkExtent3D exte
     VkPhysicalDeviceMemoryProperties physicalMemory{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &physicalMemory);
     const uint32_t imageHeap = physicalMemory.memoryTypes[memory.memoryTypeIndex].heapIndex;
-    if (&texture == &volume_) {
+    if (!volume.imported && !bricks) {
         for (uint32_t i = 0; i < physicalMemory.memoryHeapCount; ++i) {
             const auto& heap = physicalMemory.memoryHeaps[i];
             __android_log_print(ANDROID_LOG_INFO, logTag,
@@ -107,28 +116,29 @@ void VulkanRenderer::createVolumeTexture(VolumeTexture& texture, VkExtent3D exte
         __android_log_print(ANDROID_LOG_INFO, logTag,
                             "M2 image allocation_bytes=%" PRIu64 " alignment_bytes=%" PRIu64 " memory_type=%u",
                             requirements.size, requirements.alignment, memory.memoryTypeIndex);
-    } else {
+    } else if (!volume.imported) {
         __android_log_print(ANDROID_LOG_INFO, logTag,
                             "M2 mip brick_allocation_bytes=%" PRIu64 " alignment_bytes=%" PRIu64 " memory_type=%u",
                             requirements.size, requirements.alignment, memory.memoryTypeIndex);
     }
     if (requirements.size > maxResourceSize ||
         requirements.size > physicalMemory.memoryHeaps[imageHeap].size) {
-        throw std::runtime_error("Requested phantom allocation exceeds the Vulkan image or heap limit");
+        throw std::runtime_error("Requested volume allocation exceeds the Vulkan image or heap limit");
     }
     checkVk(vkAllocateMemory(device_, &memory, nullptr, &texture.memory), "vkAllocateMemory (phantom texture)");
     checkVk(vkBindImageMemory(device_, texture.image, texture.memory, 0), "vkBindImageMemory (phantom texture)");
     texture.view = createImageView(texture.image, volumeFormat, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
 }
 
-void VulkanRenderer::uploadVolume(const liver::PhantomGeometry& geometry,
-                                  const std::function<void()>& pollStartupEvents) {
+void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
+                                  const std::function<void(uint32_t, std::span<int16_t>)>& fillSlice,
+                                  const std::function<void()>& pollEvents) {
     const auto start = std::chrono::steady_clock::now();
-    const auto [width, height, depth] = geometry.dimensions;
+    const auto [width, height, depth] = dimensions;
     const std::size_t sliceVoxels = static_cast<std::size_t>(width) * height;
     const VkDeviceSize sliceBytes = sliceVoxels * sizeof(int16_t);
-    const auto [bx, by, bz] = MipBricks::extentFor(geometry.dimensions);
-    MipBricks bricks(geometry.dimensions);
+    const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
+    MipBricks bricks(dimensions);
     const VkDeviceSize brickBytes = bricks.maxima().size_bytes();
     constexpr VkDeviceSize stagingTargetBytes = 16 * 1024 * 1024;
     const auto batchDepth = static_cast<uint32_t>(
@@ -161,18 +171,16 @@ void VulkanRenderer::uploadVolume(const liver::PhantomGeometry& geometry,
         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = volume_.image,
+        .image = volume.voxels.image,
         .subresourceRange = volumeSubresource,
     };
     auto* voxels = static_cast<int16_t*>(staging.mapped);
     for (uint32_t z = 0; z < depth;) {
-        pollStartupEvents();
+        pollEvents();
         const uint32_t sliceCount = std::min(batchDepth, depth - z);
         for (uint32_t i = 0; i < sliceCount; ++i) {
             const std::span<int16_t> slice(voxels + i * sliceVoxels, sliceVoxels);
-            if (!liver::fill_phantom_slice(geometry, z + i, slice)) {
-                throw std::runtime_error("Synthetic phantom slice generation failed");
-            }
+            fillSlice(z + i, slice);
             bricks.includeSlice(z + i, slice);
         }
 
@@ -186,7 +194,7 @@ void VulkanRenderer::uploadVolume(const liver::PhantomGeometry& geometry,
             .imageOffset = {0, 0, static_cast<int32_t>(z)},
             .imageExtent = {width, height, sliceCount},
         };
-        vkCmdCopyBufferToImage(commands_, staging.buffer, volume_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vkCmdCopyBufferToImage(commands_, staging.buffer, volume.voxels.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                1, &copy);
         z += sliceCount;
         if (z == depth) {
@@ -200,21 +208,21 @@ void VulkanRenderer::uploadVolume(const liver::PhantomGeometry& geometry,
         // The fence completes each copy before the host overwrites the shared staging buffer.
         submitCommands();
     }
-    pollStartupEvents();
+    pollEvents();
     std::ranges::copy(bricks.maxima(), voxels);
     beginCommands();
     transition.srcAccessMask = 0;
     transition.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     transition.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     transition.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    transition.image = brickMaxima_.image;
+    transition.image = volume.brickMaxima.image;
     vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &transition);
     const VkBufferImageCopy brickCopy{
         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
         .imageExtent = {bx, by, bz},
     };
-    vkCmdCopyBufferToImage(commands_, staging.buffer, brickMaxima_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    vkCmdCopyBufferToImage(commands_, staging.buffer, volume.brickMaxima.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            1, &brickCopy);
     transition.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     transition.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -223,14 +231,16 @@ void VulkanRenderer::uploadVolume(const liver::PhantomGeometry& geometry,
     vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &transition);
     submitCommands();
-    pollStartupEvents();
-    const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-    __android_log_print(ANDROID_LOG_INFO, logTag,
-                        "M2 image staging_allocation_bytes=%" PRIu64 " generation_upload_ms=%.2f",
-                        requirements.size, elapsed.count());
-    __android_log_print(ANDROID_LOG_INFO, logTag,
-                        "M2 mip traversal=brick_dda brick_edge=%u brick_extent=%ux%ux%u brick_bytes=%" PRIu64,
-                        mipBrickEdge, bx, by, bz, brickBytes);
+    pollEvents();
+    if (!volume.imported) {
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+        __android_log_print(ANDROID_LOG_INFO, logTag,
+                            "M2 image staging_allocation_bytes=%" PRIu64 " generation_upload_ms=%.2f",
+                            requirements.size, elapsed.count());
+        __android_log_print(ANDROID_LOG_INFO, logTag,
+                            "M2 mip traversal=brick_dda brick_edge=%u brick_extent=%ux%ux%u brick_bytes=%" PRIu64,
+                            mipBrickEdge, bx, by, bz, brickBytes);
+    }
 }
 
 void VulkanRenderer::createVolumeDescriptors() {
@@ -277,9 +287,12 @@ void VulkanRenderer::createVolumeDescriptors() {
         .pSetLayouts = &volumeSetLayout_,
     };
     checkVk(vkAllocateDescriptorSets(device_, &allocate, &volumeDescriptor_), "vkAllocateDescriptorSets (phantom)");
+}
+
+void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
     const std::array images{
-        VkDescriptorImageInfo{volumeSampler_, volume_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        VkDescriptorImageInfo{volumeSampler_, brickMaxima_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{volumeSampler_, volume.voxels.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{volumeSampler_, volume.brickMaxima.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
     std::array<VkWriteDescriptorSet, images.size()> updates{};
     for (uint32_t i = 0; i < updates.size(); ++i) {

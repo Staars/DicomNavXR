@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:installLocation="auto">
 
     <uses-feature android:name="android.hardware.vr.headtracking"
@@ -8,7 +9,16 @@
         android:required="true" android:version="0x00400000" />
     <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false" />
 
-    <!-- The Khronos loader AAR provides OpenXR RuntimeBroker package visibility. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
+        </intent>
+        <!-- The manifest merger matches provider queries. Preserve both loader broker authorities. -->
+        <provider
+            android:authorities="com.android.externalstorage.documents;org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"
+            tools:replace="android:authorities" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name">

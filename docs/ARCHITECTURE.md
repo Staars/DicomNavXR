@@ -54,3 +54,27 @@ gefundenen sichtbaren Wert nicht übersteigen kann, kann der Shader den
 Block überspringen. In den übrigen Blöcken prüft er die getroffenen
 Voxelgrenzen. Bei gleichen Maxima bleibt das augennächste Segment
 maßgeblich. Die MPR-Flächen lesen weiterhin direkt aus der HU-Textur.
+
+## M3 · Lokaler Import und Darstellung
+
+Der Importpfad trennt Dateiauswahl, CT-Dekodierung, Geometrievalidierung
+und GPU-Upload. Androids Storage Access Framework liefert einen
+Ordner-URI. Die App prüft den lokalen System-Provider vor dem Lesezugriff
+und verwendet privaten, bereinigten Zwischenspeicher. Die Native-Seite
+erhält ausschließlich temporäre lokale Pfade. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
+
+Die klassische CT-Serie wird als reguläres, orientiertes Voxelraster
+in DICOM-LPS-Millimetern validiert. Die Reihenfolge folgt der Projektion
+der Image Position auf die Schichtnormale. Die Abbildung auf XR-Meter
+erhält die Richtungen und physischen Abstände. Der Darstellungsursprung
+liegt in der Testszene. CT-LPS und XR sind unterschiedliche Räume.
+Als HU werden nur unverändert repräsentierbare signed-16-Bit-Werte
+übernommen. Abweichende Geometrien und unterstützte Datenformate sind
+Teil der expliziten Importprüfung. [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
+
+Das Volumen kann weiterhin als MIP oder mit einer
+Front-to-back-Transferfunktion dargestellt werden. Die Clipping-Ebene
+ist in Millimetern relativ zur Volumenmitte angegeben und folgt der
+lokalen Schichtnormalen. Sie wirkt auf den Volumenpfad und die
+Raster-MPR. Die Startoptionen und die Testschritte stehen in der
+[Android-Anleitung](../android/README.md).

@@ -2,6 +2,7 @@
 
 #include "mip_bricks.hpp"
 #include "scene.hpp"
+#include "volume.hpp"
 
 #include <android/log.h>
 
@@ -17,23 +18,67 @@ namespace {
 
 static_assert(sizeof(ColumnMajorMatrix) == 64);  // GLSL mat4 push constant
 
-struct PhantomSpace {};
 struct SliceSpace {};
 
-struct PhantomDraw {
+struct VolumeDraw {
     ColumnMajorMatrix clipFromModel;
-    std::array<float, 4> eyeInPhantomMetres;
+    std::array<float, 4> eyeInVolumeMetres;
     std::array<float, 4> extentMetres;
     int32_t mode;
+    float clipOffsetMetres;
 };
-static_assert(offsetof(PhantomDraw, mode) == 96 && sizeof(PhantomDraw) == 100);
+static_assert(offsetof(VolumeDraw, mode) == 96 && offsetof(VolumeDraw, clipOffsetMetres) == 100 &&
+              sizeof(VolumeDraw) == 104);
 
-constexpr Transform<LocalSpace, PhantomSpace> localFromPhantom{{
+constexpr Transform<LocalSpace, VolumeSpace> localFromPhantom{{
     1, 0,  0, 0,  // phantom x to XR right
     0, 0, -1, 0,  // phantom y to XR forward
     0, 1,  0, 0,  // phantom z to XR up
     -0.41f, 0.06f, -1.45f, 1,
 }};
+
+Transform<LocalSpace, VolumeSpace> placeDicomVolume(const liver::DicomSeriesGeometry& geometry) {
+    // DICOM LPS directions mapped to XR right, up, and back. The viewer places the
+    // volume center at the same scene point as the phantom, independent of LPS origin.
+    const auto directionInXr = [](liver::DicomLpsDirection direction) {
+        return std::array{static_cast<float>(-direction.x), static_cast<float>(direction.z),
+                          static_cast<float>(direction.y)};
+    };
+    const auto x = directionInXr(geometry.column_direction);
+    const auto y = directionInXr(geometry.row_direction);
+    const auto z = directionInXr(geometry.slice_direction);
+    const auto& anchor = localFromPhantom.matrix;
+    return {{
+        x[0], x[1], x[2], 0,
+        y[0], y[1], y[2], 0,
+        z[0], z[1], z[2], 0,
+        anchor[12], anchor[13], anchor[14], 1,
+    }};
+}
+
+Transform<VolumeSpace, LocalSpace> inverseVolumePose(Transform<LocalSpace, VolumeSpace> pose) {
+    // Invert the accepted DICOM basis as supplied. Direction cosines represented
+    // as decimal strings can differ from an exactly orthonormal basis.
+    const auto& m = pose.matrix;
+    const auto crossColumns = [&m](int colA, int colB) {
+        return std::array{m[colA + 1] * m[colB + 2] - m[colA + 2] * m[colB + 1],
+                          m[colA + 2] * m[colB] - m[colA] * m[colB + 2],
+                          m[colA] * m[colB + 1] - m[colA + 1] * m[colB]};
+    };
+    const std::array inverseRows{crossColumns(4, 8), crossColumns(8, 0), crossColumns(0, 4)};
+    const auto& x = inverseRows[0];
+    const float determinant = m[0] * x[0] + m[1] * x[1] + m[2] * x[2];
+    ColumnMajorMatrix inverse{};
+    inverse[15] = 1;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            const float factor = inverseRows[row][column] / determinant;
+            inverse[4 * column + row] = factor;
+            inverse[12 + row] -= factor * m[12 + column];
+        }
+    }
+    return {inverse};
+}
 
 struct SlicePanel {
     const char* label;
@@ -46,6 +91,7 @@ constexpr std::array slicePanels{
     SlicePanel{"CORONAL", 0.04f, 0.12f},
     SlicePanel{"SAGITTAL", 0.43f, 0.12f},
 };
+constexpr std::array dicomSliceLabels{"XY SLICE", "XZ SLICE", "YZ SLICE"};
 
 Transform<LocalSpace, SliceSpace> localFromSlice(const SlicePanel& panel) {
     return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, panel.x, panel.y, sliceZ, 1}};
@@ -89,16 +135,11 @@ VulkanRenderer::~VulkanRenderer() {
         vkDestroyDescriptorPool(device_, volumeDescriptorPool_, nullptr);
         vkDestroyDescriptorSetLayout(device_, volumeSetLayout_, nullptr);
         vkDestroySampler(device_, volumeSampler_, nullptr);
-        for (const auto& texture : {volume_, brickMaxima_}) {
-            vkDestroyImageView(device_, texture.view, nullptr);
-            vkDestroyImage(device_, texture.image, nullptr);
-            vkFreeMemory(device_, texture.memory, nullptr);
-        }
+        volume_.reset();
+        geometry_.reset();
         vkDestroyPipeline(device_, pipeline_, nullptr);
         vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
         vkDestroyRenderPass(device_, renderPass_, nullptr);
-        vkDestroyBuffer(device_, vertexBuffer_, nullptr);
-        vkFreeMemory(device_, vertexMemory_, nullptr);
         vkDestroyFence(device_, renderFinished_, nullptr);
         vkDestroyCommandPool(device_, commandPool_, nullptr);
         vkDestroyDevice(device_, nullptr);
@@ -223,16 +264,22 @@ XrGraphicsBindingVulkan2KHR VulkanRenderer::graphicsBinding() const {
     };
 }
 
-bool VulkanRenderer::supportsColorFormat(VkFormat format) const {
+bool VulkanRenderer::supportsColorFormat(VkFormat format, bool requireBlend) const {
     VkFormatProperties properties{};
     vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &properties);
-    return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0;
+    VkFormatFeatureFlags required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if (requireBlend) {
+        required |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+    }
+    return (properties.optimalTilingFeatures & required) == required;
 }
 
 void VulkanRenderer::createScene(VkFormat colorFormat, AAssetManager* assets,
                                  const liver::PhantomGeometry* phantom,
+                                 VolumeRenderOptions options,
                                  const std::function<void()>& pollStartupEvents) {
     colorFormat_ = colorFormat;
+    volumeOptions_ = options;
     for (const VkFormat format : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM}) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &properties);
@@ -246,7 +293,20 @@ void VulkanRenderer::createScene(VkFormat colorFormat, AAssetManager* assets,
     }
     createRenderPass();
     if (phantom) {
-        createVolume(*phantom, pollStartupEvents);
+        pollStartupEvents();
+        volume_ = std::make_unique<Volume>(device_);
+        volume_->localFromVolume = localFromPhantom;
+        volume_->volumeFromLocal = inverseRigid(localFromPhantom);
+        const auto size = phantom->extent_meters();
+        volume_->extentMetres = {size.x, size.y, size.z, 0.0f};
+        createVolumeTextures(*volume_, phantom->dimensions);
+        uploadVolume(*volume_, phantom->dimensions, [phantom](uint32_t z, std::span<int16_t> slice) {
+            if (!liver::fill_phantom_slice(*phantom, z, slice)) {
+                throw std::runtime_error("Synthetic phantom slice generation failed");
+            }
+        }, pollStartupEvents);
+        createVolumeDescriptors();
+        writeVolumeDescriptors(*volume_);
         if (timestampBits_ != 0) {
             const VkQueryPoolCreateInfo queries{
                 .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
@@ -260,7 +320,41 @@ void VulkanRenderer::createScene(VkFormat colorFormat, AAssetManager* assets,
                             timestampBits_, timestampPeriodNs_);
     }
     createPipeline(assets);
-    createGeometry();
+    geometry_ = createGeometry(volume_.get());
+}
+
+void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
+                                   const std::function<void()>& pollEvents) {
+    const auto& [width, height, depth] = source.geometry.dimensions;
+    const auto& spacing = source.geometry.spacing;
+    const auto bytes = liver::volume_bytes(width, height, depth, sizeof(int16_t));
+    if (!volume_ || !bytes || *bytes / sizeof(int16_t) != source.hu.size()) {
+        throw std::runtime_error("DICOM texture does not match a volume scene");
+    }
+    auto candidate = std::make_unique<Volume>(device_);
+    candidate->localFromVolume = placeDicomVolume(source.geometry);
+    candidate->volumeFromLocal = inverseVolumePose(candidate->localFromVolume);
+    candidate->extentMetres = {static_cast<float>(width * spacing.x / 1000.0),
+                              static_cast<float>(height * spacing.y / 1000.0),
+                              static_cast<float>(depth * spacing.z / 1000.0), 0.0f};
+    if (!std::all_of(candidate->extentMetres.begin(), candidate->extentMetres.begin() + 3, [](float extent) {
+            return std::isfinite(extent) && extent > 0.0f;
+        })) {
+        throw std::runtime_error("DICOM physical extent is not representable in XR metres");
+    }
+    candidate->imported = true;
+    pollEvents();
+    createVolumeTextures(*candidate, source.geometry.dimensions);
+    const std::span<const int16_t> voxels(source.hu);
+    uploadVolume(*candidate, source.geometry.dimensions, [voxels](uint32_t z, std::span<int16_t> slice) {
+        std::ranges::copy(voxels.subspan(z * slice.size(), slice.size()), slice.begin());
+    }, pollEvents);
+    auto geometry = createGeometry(candidate.get());
+    // All copies and previous draws use the same queue and complete before submitCommands returns.
+    writeVolumeDescriptors(*candidate);
+    volume_ = std::move(candidate);
+    geometry_ = std::move(geometry);
+    __android_log_print(ANDROID_LOG_INFO, logTag, "M3 unregistered DICOM volume ready");
 }
 
 void VulkanRenderer::createRenderPass() {
@@ -310,8 +404,8 @@ void VulkanRenderer::createPipeline(AAssetManager* assets) {
     checkVk(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout_),
             "vkCreatePipelineLayout");
     pipeline_ = createGraphicsPipeline(assets, pipelineLayout_, false);
-    if (volume_.image != VK_NULL_HANDLE) {
-        const VkPushConstantRange phantomDraw{phantomStages, 0, sizeof(PhantomDraw)};
+    if (volume_) {
+        const VkPushConstantRange phantomDraw{phantomStages, 0, sizeof(VolumeDraw)};
         layoutInfo.setLayoutCount = 1;
         layoutInfo.pSetLayouts = &volumeSetLayout_;
         layoutInfo.pPushConstantRanges = &phantomDraw;
@@ -331,8 +425,18 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(AAssetManager* assets, VkPipel
                                                             : "shaders/stereo.vert.spv"), destroyShader);
     const Shader fragment(loadShader(device_, assets, phantom ? "shaders/phantom.frag.spv"
                                                               : "shaders/stereo.frag.spv"), destroyShader);
-    const VkSpecializationMapEntry brickEdgeEntry{0, 0, sizeof(mipBrickEdge)};
-    const VkSpecializationInfo phantomSpecialization{1, &brickEdgeEntry, sizeof(mipBrickEdge), &mipBrickEdge};
+    const std::array<uint32_t, 3> volumeConstants{
+        mipBrickEdge, volumeOptions_.transfer, volumeOptions_.clipOffsetMetres.has_value(),
+    };
+    const std::array<VkSpecializationMapEntry, 3> volumeEntries{{
+        {0, 0, sizeof(uint32_t)},
+        {1, 4, sizeof(VkBool32)},
+        {2, 8, sizeof(VkBool32)},
+    }};
+    const VkSpecializationInfo phantomSpecialization{
+        static_cast<uint32_t>(volumeEntries.size()), volumeEntries.data(),
+        sizeof(volumeConstants), volumeConstants.data(),
+    };
     const std::array stages{
         VkPipelineShaderStageCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -389,6 +493,15 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(AAssetManager* assets, VkPipel
     depth.depthWriteEnable = VK_TRUE;
     depth.depthCompareOp = VK_COMPARE_OP_LESS;
     VkPipelineColorBlendAttachmentState colorAttachment{};
+    if (phantom && volumeOptions_.transfer) {
+        colorAttachment.blendEnable = VK_TRUE;
+        colorAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        colorAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        colorAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        colorAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        colorAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        colorAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
     colorAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo color{.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -418,40 +531,48 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(AAssetManager* assets, VkPipel
     return pipeline;
 }
 
-void VulkanRenderer::createGeometry() {
+VulkanRenderer::Geometry::~Geometry() {
+    vkDestroyBuffer(device, buffer, nullptr);
+    vkFreeMemory(device, memory, nullptr);
+}
+
+std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const Volume* volume) {
+    auto geometry = std::make_unique<Geometry>(device_);
     std::vector<Vertex> vertices;
-    if (volume_.image == VK_NULL_HANDLE) {
+    if (!volume) {
         addStereoGeometry(vertices);
     } else {
         for (std::size_t i = 0; i < slicePanels.size(); ++i) {
             const auto& panel = slicePanels[i];
-            const float height = phantomExtentMetres_[i == 0 ? 1 : 2];
-            addStatusLine(vertices, panel.label, panel.y - 0.5f * height - 0.012f,
+            const float height = volume->extentMetres[i == 0 ? 1 : 2];
+            addStatusLine(vertices, volume->imported ? dicomSliceLabels[i] : panel.label,
+                          panel.y - 0.5f * height - 0.012f,
                           {0.95f, 0.96f, 1.0f}, panel.x, sliceZ, 0.0045f);
         }
     }
-    sceneVertices_ = static_cast<uint32_t>(vertices.size());
-    addResearchStatus(vertices, volume_.image != VK_NULL_HANDLE ? 0.11f : 0.0f);
-    statusVertices_ = static_cast<uint32_t>(vertices.size()) - sceneVertices_;
+    geometry->sceneVertices = static_cast<uint32_t>(vertices.size());
+    addResearchStatus(vertices, volume ? 0.11f : 0.0f);
+    geometry->statusVertices = static_cast<uint32_t>(vertices.size()) - geometry->sceneVertices;
     const std::size_t size = vertices.size() * sizeof(Vertex);
 
     VkBufferCreateInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = size;
     info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    checkVk(vkCreateBuffer(device_, &info, nullptr, &vertexBuffer_), "vkCreateBuffer");
+    checkVk(vkCreateBuffer(device_, &info, nullptr, &geometry->buffer), "vkCreateBuffer");
     VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(device_, vertexBuffer_, &requirements);
+    vkGetBufferMemoryRequirements(device_, geometry->buffer, &requirements);
     VkMemoryAllocateInfo memory{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     memory.allocationSize = requirements.size;
     memory.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    checkVk(vkAllocateMemory(device_, &memory, nullptr, &vertexMemory_), "vkAllocateMemory (geometry)");
-    checkVk(vkBindBufferMemory(device_, vertexBuffer_, vertexMemory_, 0), "vkBindBufferMemory");
+    checkVk(vkAllocateMemory(device_, &memory, nullptr, &geometry->memory), "vkAllocateMemory (geometry)");
+    checkVk(vkBindBufferMemory(device_, geometry->buffer, geometry->memory, 0), "vkBindBufferMemory");
     void* data = nullptr;
-    checkVk(vkMapMemory(device_, vertexMemory_, 0, size, 0, &data), "vkMapMemory");
+    checkVk(vkMapMemory(device_, geometry->memory, 0, size, 0, &data), "vkMapMemory");
     std::memcpy(data, vertices.data(), size);
-    vkUnmapMemory(device_, vertexMemory_);
+    vkUnmapMemory(device_, geometry->memory);
+    return geometry;
 }
 
 uint32_t VulkanRenderer::memoryType(uint32_t compatible, VkMemoryPropertyFlags required) const {
@@ -587,40 +708,49 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
     vkCmdSetViewport(commands_, 0, 1, &viewport);
     vkCmdSetScissor(commands_, 0, 1, &area);
     if (phantomPipeline_ != VK_NULL_HANDLE) {
-        const auto phantomFromEye = multiply(inverseRigid(localFromPhantom), localFromEye(viewInLocalSpace));
-        PhantomDraw draw{
-            .clipFromModel = multiply(clipFromLocal, localFromPhantom).matrix,
-            .eyeInPhantomMetres = {phantomFromEye.matrix[12], phantomFromEye.matrix[13],
-                                  phantomFromEye.matrix[14], 0.0f},
-            .extentMetres = phantomExtentMetres_,
-            .mode = 0,
+        const auto volumeFromEye = multiply(volume_->volumeFromLocal, localFromEye(viewInLocalSpace));
+        VolumeDraw draw{
+            .eyeInVolumeMetres = {volumeFromEye.matrix[12], volumeFromEye.matrix[13],
+                                 volumeFromEye.matrix[14], 0.0f},
+            .extentMetres = volume_->extentMetres,
+            .clipOffsetMetres = volumeOptions_.clipOffsetMetres.value_or(0.0f),
         };
         vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, phantomPipeline_);
         vkCmdBindDescriptorSets(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, phantomPipelineLayout_, 0, 1,
                                 &volumeDescriptor_, 0, nullptr);
-        vkCmdPushConstants(commands_, phantomPipelineLayout_, phantomStages, 0, sizeof(draw), &draw);
-        vkCmdDraw(commands_, 36, 1, 0, 0);
+        const auto drawVolume = [&] {
+            draw.clipFromModel = multiply(clipFromLocal, volume_->localFromVolume).matrix;
+            draw.mode = 0;
+            vkCmdPushConstants(commands_, phantomPipelineLayout_, phantomStages, 0, sizeof(draw), &draw);
+            vkCmdDraw(commands_, 36, 1, 0, 0);
+        };
+        if (!volumeOptions_.transfer) {
+            drawVolume();
+        }
         for (std::size_t i = 0; i < slicePanels.size(); ++i) {
             draw.clipFromModel = multiply(clipFromLocal, localFromSlice(slicePanels[i])).matrix;
             draw.mode = static_cast<int32_t>(i + 1);
             vkCmdPushConstants(commands_, phantomPipelineLayout_, phantomStages, 0, sizeof(draw), &draw);
             vkCmdDraw(commands_, 6, 1, 0, 0);
         }
+        if (volumeOptions_.transfer) {
+            drawVolume();
+        }
     }
 
     vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(commands_, 0, 1, &vertexBuffer_, &offset);
+    vkCmdBindVertexBuffers(commands_, 0, 1, &geometry_->buffer, &offset);
     vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                        sizeof(ColumnMajorMatrix), clipFromLocal.matrix.data());
-    vkCmdDraw(commands_, sceneVertices_, 1, 0, 0);
+    vkCmdDraw(commands_, geometry_->sceneVertices, 1, 0, 0);
 
     const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
     const VkClearRect statusArea{area, 0, 1};
     vkCmdClearAttachments(commands_, 1, &statusDepth, 1, &statusArea);
     vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                        sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
-    vkCmdDraw(commands_, statusVertices_, 1, sceneVertices_, 0);
+    vkCmdDraw(commands_, geometry_->statusVertices, 1, geometry_->sceneVertices, 0);
 
     vkCmdEndRenderPass(commands_);
     if (timestampQueries_ != VK_NULL_HANDLE) {

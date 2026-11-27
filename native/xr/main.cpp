@@ -1,3 +1,4 @@
+#include "dicom_bridge.hpp"
 #include "vulkan_renderer.hpp"
 
 #include <android/log.h>
@@ -34,6 +35,21 @@ struct LaunchOptions {
     bool simulatePassthroughFailure = false;
     bool stereoTest = false;
     bool baseline500MiB = false;
+    bool volumeTransfer = false;
+    bool volumeClip = false;
+    int32_t clipOffsetMm = 0;
+
+    bool dicomPickerEnabled() const {
+        return LIVERNAV_DICOM_ENABLED && !stereoTest && !baseline500MiB;
+    }
+
+    VolumeRenderOptions volumeRenderOptions() const {
+        VolumeRenderOptions render{.transfer = volumeTransfer};
+        if (volumeClip) {
+            render.clipOffsetMetres = static_cast<float>(clipOffsetMm) / 1000.0f;
+        }
+        return render;
+    }
 };
 
 bool clearJavaException(JNIEnv* env) {
@@ -75,6 +91,8 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         std::pair{"simulate_passthrough_failure", &LaunchOptions::simulatePassthroughFailure},
         std::pair{"stereo_test", &LaunchOptions::stereoTest},
         std::pair{"baseline_500mib", &LaunchOptions::baseline500MiB},
+        std::pair{"volume_transfer", &LaunchOptions::volumeTransfer},
+        std::pair{"volume_clip", &LaunchOptions::volumeClip},
     };
     for (const auto& [name, field] : extras) {
         const jstring key = env->NewStringUTF(name);
@@ -90,9 +108,32 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             throw std::runtime_error("Cannot read Android launch options");
         }
     }
+    if (options.volumeClip) {
+        const auto getIntExtra = env->GetMethodID(intentClass, "getIntExtra", "(Ljava/lang/String;I)I");
+        if (clearJavaException(env) || !getIntExtra) {
+            env->PopLocalFrame(nullptr);
+            throw std::runtime_error("Cannot access the volume clip offset");
+        }
+        const jstring key = env->NewStringUTF("clip_offset_mm");
+        if (clearJavaException(env) || !key) {
+            env->PopLocalFrame(nullptr);
+            throw std::runtime_error("Cannot allocate the volume clip offset name");
+        }
+        options.clipOffsetMm = env->CallIntMethod(intent, getIntExtra, key, 0);
+        if (clearJavaException(env)) {
+            env->PopLocalFrame(nullptr);
+            throw std::runtime_error("Cannot read the volume clip offset");
+        }
+    }
     env->PopLocalFrame(nullptr);
     if (options.stereoTest && options.baseline500MiB) {
         throw std::runtime_error("Launch options stereo_test and baseline_500mib are mutually exclusive");
+    }
+    if (options.stereoTest && (options.volumeTransfer || options.volumeClip)) {
+        throw std::runtime_error("Volume drawing options require a volume scene");
+    }
+    if (options.clipOffsetMm < -1000 || options.clipOffsetMm > 1000) {
+        throw std::runtime_error("clip_offset_mm must be between -1000 and 1000 mm");
     }
     return options;
 }
@@ -283,12 +324,15 @@ public:
 
     void initialize(const std::function<void()>& pollStartupEvents);
     bool pollEvents();
+    void pollDicomPicker(JNIEnv* env);
+    void receiveDicomVolume(JNIEnv* env, DicomInbox& inbox, const std::function<void()>& pollEvents);
     void renderFrame(bool resumed);
     bool running() const { return running_; }
 
 private:
     void initializeInstance();
     std::vector<XrViewConfigurationView> initializeSystem();
+    void initializeDicomPicker();
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
                           const std::function<void()>& pollStartupEvents);
     XrSpace createSpace(XrReferenceSpaceType type) const;
@@ -312,6 +356,8 @@ private:
     XrSession session_ = XR_NULL_HANDLE;
     XrSpace localSpace_ = XR_NULL_HANDLE;
     XrSpace headSpace_ = XR_NULL_HANDLE;
+    XrActionSet dicomActions_ = XR_NULL_HANDLE;
+    XrAction dicomPicker_ = XR_NULL_HANDLE;
     std::array<XrSwapchain, eyeCount> swapchains_{};
     std::array<XrExtent2Di, eyeCount> sizes_{};
     VulkanRenderer graphics_;
@@ -328,6 +374,7 @@ private:
     bool passthroughAllowed_ = false;
     bool refreshRateAvailable_ = false;
     bool runtimeMetricsAvailable_ = false;
+    bool touchPlusAvailable_ = false;
     bool running_ = false;
     bool firstFrame_ = true;
 };
@@ -353,6 +400,9 @@ XrApp::~XrApp() {
         xrDestroySession(session_);
     }
     if (instance_ != XR_NULL_HANDLE) {
+        if (dicomActions_ != XR_NULL_HANDLE) {
+            xrDestroyActionSet(dicomActions_);
+        }
         xrDestroyInstance(instance_);
     }
 }
@@ -401,6 +451,12 @@ void XrApp::initializeInstance() {
         runtimeMetricsAvailable_ = available(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
         if (runtimeMetricsAvailable_) {
             enabled.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
+        }
+    }
+    if (options_.dicomPickerEnabled()) {
+        touchPlusAvailable_ = available(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
+        if (touchPlusAvailable_) {
+            enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
         }
     }
     if (options_.forceOpaque) {
@@ -511,8 +567,104 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     localSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_LOCAL);
     headSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_VIEW);
     createSwapchains(views, pollStartupEvents);
+    if (options_.dicomPickerEnabled()) {
+        try {
+            initializeDicomPicker();
+        } catch (const std::exception& error) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "M3 picker input unavailable: %s", error.what());
+            dicomPicker_ = XR_NULL_HANDLE;
+        }
+    }
     if (!options_.stereoTest) {
         initializeMetrics();
+    }
+}
+
+void XrApp::initializeDicomPicker() {
+    const XrActionSetCreateInfo actionSet{
+        .type = XR_TYPE_ACTION_SET_CREATE_INFO,
+        .actionSetName = "research_viewer",
+        .localizedActionSetName = "Research viewer",
+    };
+    checkXr(instance_, xrCreateActionSet(instance_, &actionSet, &dicomActions_), "xrCreateActionSet");
+    const XrActionCreateInfo action{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "open_dicom",
+        .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .localizedActionName = "Open phantom DICOM",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &action, &dicomPicker_), "xrCreateAction");
+    std::vector<std::pair<const char*, const char*>> profiles{
+        {"/interaction_profiles/oculus/touch_controller", "/user/hand/right/input/a/click"},
+        {"/interaction_profiles/khr/simple_controller", "/user/hand/right/input/select/click"},
+    };
+    if (touchPlusAvailable_) {
+        profiles.emplace_back("/interaction_profiles/meta/touch_controller_plus", "/user/hand/right/input/a/click");
+    }
+    bool supported = false;
+    for (const auto& [profile, binding] : profiles) {
+        XrPath profilePath = XR_NULL_PATH;
+        XrPath bindingPath = XR_NULL_PATH;
+        checkXr(instance_, xrStringToPath(instance_, profile, &profilePath), "xrStringToPath (profile)");
+        checkXr(instance_, xrStringToPath(instance_, binding, &bindingPath), "xrStringToPath (picker binding)");
+        const XrActionSuggestedBinding suggestion{dicomPicker_, bindingPath};
+        const XrInteractionProfileSuggestedBinding bindings{
+            .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
+            .interactionProfile = profilePath,
+            .countSuggestedBindings = 1,
+            .suggestedBindings = &suggestion,
+        };
+        const XrResult result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+        if (result != XR_ERROR_PATH_UNSUPPORTED) {
+            checkXr(instance_, result, "xrSuggestInteractionProfileBindings (DICOM picker)");
+            supported = true;
+        }
+    }
+    if (!supported) {
+        throw std::runtime_error("No supported interaction profile for the DICOM picker");
+    }
+    const XrSessionActionSetsAttachInfo attach{
+        .type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
+        .countActionSets = 1,
+        .actionSets = &dicomActions_,
+    };
+    checkXr(instance_, xrAttachSessionActionSets(session_, &attach), "xrAttachSessionActionSets");
+}
+
+void XrApp::pollDicomPicker(JNIEnv* env) {
+    if (dicomPicker_ == XR_NULL_HANDLE) {
+        return;
+    }
+    const XrActiveActionSet active{dicomActions_, XR_NULL_PATH};
+    const XrActionsSyncInfo sync{
+        .type = XR_TYPE_ACTIONS_SYNC_INFO,
+        .countActiveActionSets = 1,
+        .activeActionSets = &active,
+    };
+    const XrResult synced = xrSyncActions(session_, &sync);
+    if (synced == XR_SESSION_NOT_FOCUSED || synced == XR_SESSION_LOSS_PENDING) {
+        return;
+    }
+    checkXr(instance_, synced, "xrSyncActions");
+    const XrActionStateGetInfo get{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = dicomPicker_};
+    XrActionStateBoolean state{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+    checkXr(instance_, xrGetActionStateBoolean(session_, &get, &state), "xrGetActionStateBoolean");
+    if (state.isActive && state.changedSinceLastSync && state.currentState &&
+        !openDicomPicker(env, activity_->clazz)) {
+        __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not open the DICOM picker");
+    }
+}
+
+void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
+                              const std::function<void()>& pollEvents) {
+    const auto pending = inbox.take();
+    if (pending) {
+        try {
+            graphics_.setDicomVolume(*pending, pollEvents);
+        } catch (const std::exception& error) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "M3 DICOM upload failed: %s", error.what());
+            showDicomUploadError(env, activity_->clazz);
+        }
     }
 }
 
@@ -531,7 +683,7 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
         return format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM;
     };
     const auto supported = [this](int64_t format) {
-        return graphics_.supportsColorFormat(static_cast<VkFormat>(format));
+        return graphics_.supportsColorFormat(static_cast<VkFormat>(format), options_.volumeTransfer);
     };
     auto color = std::find_if(formats.begin(), formats.end(),
                               [&](int64_t format) { return srgb(format) && supported(format); });
@@ -546,7 +698,12 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
     if (!options_.stereoTest) {
         phantom = options_.baseline500MiB ? &liver::kBaselinePhantom : &liver::kPreviewPhantom;
     }
-    graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager, phantom, pollStartupEvents);
+    graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager, phantom,
+                          options_.volumeRenderOptions(), pollStartupEvents);
+    if (options_.volumeTransfer || options_.volumeClip) {
+        __android_log_print(ANDROID_LOG_INFO, logTag, "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d",
+                            options_.volumeTransfer, options_.volumeClip, options_.clipOffsetMm);
+    }
     __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR swapchain Vulkan format: %" PRId64, *color);
 
     for (std::size_t eye = 0; eye < eyeCount; ++eye) {
@@ -978,6 +1135,16 @@ extern "C" void android_main(android_app* app) {
         const auto options = readLaunchOptions(env, app->activity->clazz);
         XrApp xr(app->activity, options);
         xr.initialize(pollStartupEvents);
+        std::optional<DicomInbox> dicomInbox;
+        if (options.dicomPickerEnabled()) {
+            dicomInbox.emplace(app->activity->clazz);
+        }
+        const auto pollUploadEvents = [&] {
+            pollAndroid(app, 0);
+            if (app->destroyRequested) {
+                throw ActivityDestroyed{};
+            }
+        };
         while (!app->destroyRequested) {
             pollAndroid(app, xr.running() ? 0 : 50);
             if (app->destroyRequested) {
@@ -988,6 +1155,10 @@ extern "C" void android_main(android_app* app) {
                 break;
             }
             if (xr.running()) {
+                if (state.resumed && dicomInbox) {
+                    xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
+                    xr.pollDicomPicker(env);
+                }
                 xr.renderFrame(state.resumed);
             }
         }

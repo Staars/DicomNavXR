@@ -36,9 +36,13 @@ def verify_manifest(manifest):
     }
     require({"org.khronos.openxr.runtime_broker", "org.khronos.openxr.system_runtime_broker"}
             <= providers, "Missing OpenXR runtime broker queries")
+    require("com.android.externalstorage.documents" in providers,
+            "Missing local documents provider query")
     actions = {node.get(NAME) for node in manifest.findall("queries/intent/action")}
     require({"org.khronos.openxr.OpenXRRuntimeService", "org.khronos.openxr.OpenXRApiLayerService"}
             <= actions, "Missing OpenXR runtime or API-layer service query")
+    require("android.intent.action.OPEN_DOCUMENT_TREE" in actions,
+            "Missing document tree picker query")
 
     activities = [node for node in manifest.findall("application/activity")
                   if node.get(NAME) in {".MainActivity", LAUNCHER}]
@@ -97,7 +101,8 @@ def main():
         print(f"APK verification failed: {error}", file=sys.stderr)
         return 1
 
-    print("APK verified: arm64-v8a, OpenXR loader, shaders, immersive launcher and no internet permission")
+    print("APK verified: arm64-v8a, OpenXR loader, shaders, immersive launcher, "
+          "OpenXR and local picker queries, and no internet permission")
     return 0
 
 

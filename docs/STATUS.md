@@ -1,6 +1,6 @@
 # Projektstand am 26. November 2026
 
-Alle Dateien des Starterpakets wurden gesichtet. Der Arbeitsordner ist ein lokales Git-Repository auf `main`. Der erste Commit steht aus. Der Host-C++20-Core enthält bisher nur geprüfte Speicherarithmetik. Die M1-Quellen liegen in `android/`, `native/xr/` und `shaders/`. Ein Netzwerklaufzeitpfad ist nicht vorgesehen. Meilenstein 1 ist funktional abgenommen. Die Geräteinstallation wurde gesondert freigegeben.
+Alle Dateien des Starterpakets wurden gesichtet. Der Arbeitsordner ist ein lokales Git-Repository auf `main`. Der lokale Commit `3c155ee` dokumentiert den Stand bis M2. Der Host-C++20-Core enthält bisher nur geprüfte Speicherarithmetik. Die M1-Quellen liegen in `android/`, `native/xr/` und `shaders/`. Ein Netzwerklaufzeitpfad ist nicht vorgesehen. Meilenstein 1 ist funktional abgenommen. Die Geräteinstallation wurde gesondert freigegeben.
 
 | Prüfung | Ergebnis |
 | --- | --- |
@@ -305,3 +305,79 @@ als PNGs in `build/m2-reference/` ausgegeben. Die drei PNGs verwenden
 das physische Seitenverhältnis der jeweiligen Ebene. CTest bestand beim
 erneuten Referenzexport mit 2/2 Tests. Der Nutzer beendete die M2-Geräteprüfung nach der 20-s-Messung. Die
 Langzeitstabilität wurde nicht geprüft.
+
+## M3 · Implementierung und Verifikation
+
+Die Quellen für APK-Version 0.3.0 enthalten eine lokale Ordnerauswahl
+über Androids Storage Access Framework, einen DCMTK-Importer für
+klassische unkomprimierte CT-Serien, eine Transferfunktion und
+volumenlokales Clipping. Der Import validiert die LPS-Geometrie, ordnet
+die Schichten räumlich und erhält exakt darstellbare signed-16-Bit-HU.
+Die Testdaten sind ausschließlich synthetisch. Formate, Bedienung und
+Buildvarianten sind in der [Android-Anleitung](../android/README.md)
+beschrieben.
+
+- Host-CMake ohne DCMTK erfolgreich. CTest 3/3 bestanden, einschließlich
+  DICOM-Geometrie und HU-Validierung. Der unabhängige Python-Generator
+  erzeugte reguläre, verschobene und unvollständige
+  synthetische Testserien.
+- Android-Ressourcen und JNI-Brücke mit API 34 und JDK 17 kompiliert.
+  Die native Android-ARM64-Bibliothek mit deaktiviertem DCMTK-Decoder
+  wurde mit NDK 27.0.12077973 gelinkt. Vier Shader bestanden NDK-
+  Kompilierung und SPIR-V-Prüfung für Vulkan 1.0.
+- Acht pixelgenaue Tests mit Android-SDK-SwiftShader auf dem Mac
+  bestanden. Sie prüfen unter anderem MIP, Transferfunktion,
+  Teilvoxel-Clipping und MPR mit einem direkt erzeugten HU-Testvolumen.
+  Der Softwaretest verwendet keinen Quest- oder DICOM-Dateipfad.
+- Das vollständige DCMTK-Archiv steht in dieser Sitzung nicht zur
+  Verfügung. Shell-Downloads scheitern bei der DNS-Auflösung. Der
+  vollständige Host-Decodertest und die APK mit aktivem Import stehen
+  aus. Picker, Offline-Import und Ablehnung fremder Quellen sind auf
+  der Quest zu prüfen. Es wurde keine M3-APK installiert.
+
+### M3 · Vollständiger Build mit lokalem DCMTK-Quellbaum
+
+Auf ausdrücklichen Wunsch wurde die vorhandene entpackte
+`dcmtk-3.7.0.tar` als lokaler Quellbaum verwendet. Die offizielle
+Archivprüfung wurde für diesen Lauf übersprungen. Die reguläre
+Download-Konfiguration verwendet weiterhin den veröffentlichten Hash.
+Der lokale TAR-SHA-256 zur Identifikation lautet
+`877722c22e791597e019cb3252f0b40508ceac63aeddf4f27863e6cd9202f29f`.
+
+Der erste vollständige Build zeigte eine feste Link-Abhängigkeit von
+`ofstd` auf `oficonv` und eine fehlende Android-Konstante für das
+DCMTK-Standard-Temp-Verzeichnis. Nach diesen Korrekturen wurden auf
+macOS **7/7 CTests** bestanden. Darunter sind das Einlesen der
+synthetischen CT-Serie mit LPS- und HU-Referenzwerten sowie die
+Ablehnung fehlender und versetzter Schichten, gemischter Serien
+und doppelter Instanzen. Der direkte Android-NDK-Build mit aktivem
+DCMTK linkte `liblivernavxr.so` als AArch64-ELF.
+Gradle-APK und Quest-Import stehen aus. Der lokale Gradle-Build kann
+den vorbereiteten Quellbaum mit `-PdcmtkSourceDir` verwenden.
+
+Der Manifest-Merge mit Android Gradle Plugin 8.9.2
+(Manifest Merger 31.9.2) und dem OpenXR-Loader-AAR 1.1.54 wurde
+direkt geprüft. Das zusammengeführte Manifest enthält die lokale
+Ordnerauswahl, den Dokumentprovider, beide OpenXR-Broker-Authorities
+und beide OpenXR-Dienstabfragen. Es fordert keine Internetberechtigung an.
+
+### M3 · APK 0.3.0 gebaut und geprüft
+
+Der lokale Gradle-Build mit DCMTK aus dem vorbereiteten Quellbaum war
+erfolgreich. Die SDK-XML- und CTest-Emulationsmeldungen waren Warnungen.
+Die APK-Signatur und die Manifestabfragen für OpenXR und den lokalen
+Ordnerdialog wurden geprüft. Der ARM64-Payload enthält die DCMTK-
+Dateiobjekte und die JNI-Importfunktion. Das Manifest fordert keine
+Internetberechtigung an. APK-SHA-256
+`6d21a1d2a7c5a5b6fe83d6d2f02513b09bda8c50a1bd5f5641c25f0ba31a1bd0`.
+Die drei synthetischen Serien wurden unter `build/m3-fixtures` erzeugt.
+Installation und Quest-Import stehen aus.
+
+### M3 · Manueller Start auf der Quest 3
+
+Der Nutzer bestätigte am 27. November 2026 die manuelle Installation
+und den Betrieb von v0.3.0 auf der Quest 3. Auf die anschließende
+Anleitung zum DICOM-Test meldete er „funktioniert“. Die Rückmeldung
+wird als Bestätigung des regulären DICOM-Imports gewertet. Der Nutzer
+bestätigte anschließend, dass die Quest beide synthetischen
+Negativfälle `irregular` und `missing` wie erwartet ablehnt.
