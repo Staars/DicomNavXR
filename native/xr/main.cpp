@@ -1,4 +1,5 @@
 #include "dicom_bridge.hpp"
+#include "scene.hpp"
 #include "vulkan_renderer.hpp"
 
 #include <android/log.h>
@@ -10,11 +11,15 @@
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
+#include <deque>
+#include <exception>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <time.h>
 #include <utility>
@@ -25,6 +30,8 @@ namespace {
 
 constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr auto opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+constexpr int32_t maxRenderScalePercent = 100;
+constexpr int32_t minRenderScalePercent = 20;
 constexpr XrPassthroughStateChangedFlagsFB passthroughFailureFlags =
     XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB |
     XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB |
@@ -34,17 +41,33 @@ struct LaunchOptions {
     bool forceOpaque = false;
     bool simulatePassthroughFailure = false;
     bool stereoTest = false;
-    bool baseline500MiB = false;
     bool volumeTransfer = false;
+    bool volumeMip = false;
     bool volumeClip = false;
+    bool loadStagedRoi = false;
+    bool loadStagedHybrid = false;
     int32_t clipOffsetMm = 0;
+    int32_t tableClearanceMm = defaultTableClearanceMm;
+    int32_t renderScalePercent = maxRenderScalePercent;
+    uint32_t dicomVolumeFactor = 1;
 
     bool dicomPickerEnabled() const {
-        return LIVERNAV_DICOM_ENABLED && !stereoTest && !baseline500MiB;
+        return LIVERNAV_DICOM_ENABLED && !stereoTest;
+    }
+
+    SceneMode sceneMode() const {
+        if (stereoTest) {
+            return SceneMode::StereoTest;
+        }
+        return dicomPickerEnabled() ? SceneMode::DicomViewer : SceneMode::DicomDisabled;
     }
 
     VolumeRenderOptions volumeRenderOptions() const {
-        VolumeRenderOptions render{.transfer = volumeTransfer};
+        VolumeRenderOptions render{
+            .transfer = dicomPickerEnabled() && volumeTransfer && !volumeMip,
+            .hybrid = loadStagedHybrid,
+            .tableClearanceMetres = static_cast<float>(tableClearanceMm / millimetresPerMetre),
+        };
         if (volumeClip) {
             render.clipOffsetMetres = static_cast<float>(clipOffsetMm) / 1000.0f;
         }
@@ -90,9 +113,13 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         std::pair{"force_opaque", &LaunchOptions::forceOpaque},
         std::pair{"simulate_passthrough_failure", &LaunchOptions::simulatePassthroughFailure},
         std::pair{"stereo_test", &LaunchOptions::stereoTest},
-        std::pair{"baseline_500mib", &LaunchOptions::baseline500MiB},
         std::pair{"volume_transfer", &LaunchOptions::volumeTransfer},
+        std::pair{"volume_mip", &LaunchOptions::volumeMip},
         std::pair{"volume_clip", &LaunchOptions::volumeClip},
+#if LIVERNAV_CT_TRIAL_ENABLED
+        std::pair{"load_staged_roi", &LaunchOptions::loadStagedRoi},
+        std::pair{"load_staged_hybrid", &LaunchOptions::loadStagedHybrid},
+#endif
     };
     for (const auto& [name, field] : extras) {
         const jstring key = env->NewStringUTF(name);
@@ -100,7 +127,9 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             env->PopLocalFrame(nullptr);
             throw std::runtime_error("Cannot allocate an Android launch option name");
         }
-        options.*field = env->CallBooleanMethod(intent, getBooleanExtra, key, JNI_FALSE) == JNI_TRUE;
+        const auto fallback = field == &LaunchOptions::volumeTransfer && options.dicomPickerEnabled()
+                                  ? JNI_TRUE : JNI_FALSE;
+        options.*field = env->CallBooleanMethod(intent, getBooleanExtra, key, fallback) == JNI_TRUE;
         const bool failed = clearJavaException(env);
         env->DeleteLocalRef(key);
         if (failed) {
@@ -108,32 +137,54 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             throw std::runtime_error("Cannot read Android launch options");
         }
     }
-    if (options.volumeClip) {
-        const auto getIntExtra = env->GetMethodID(intentClass, "getIntExtra", "(Ljava/lang/String;I)I");
-        if (clearJavaException(env) || !getIntExtra) {
-            env->PopLocalFrame(nullptr);
-            throw std::runtime_error("Cannot access the volume clip offset");
-        }
-        const jstring key = env->NewStringUTF("clip_offset_mm");
+    const auto getIntExtra = env->GetMethodID(intentClass, "getIntExtra", "(Ljava/lang/String;I)I");
+    if (clearJavaException(env) || !getIntExtra) {
+        env->PopLocalFrame(nullptr);
+        throw std::runtime_error("Cannot access Android integer launch options");
+    }
+    const auto readIntExtra = [&](const char* name, jint fallback) {
+        const jstring key = env->NewStringUTF(name);
         if (clearJavaException(env) || !key) {
             env->PopLocalFrame(nullptr);
-            throw std::runtime_error("Cannot allocate the volume clip offset name");
+            throw std::runtime_error("Cannot allocate an Android launch option name");
         }
-        options.clipOffsetMm = env->CallIntMethod(intent, getIntExtra, key, 0);
-        if (clearJavaException(env)) {
+        const jint value = env->CallIntMethod(intent, getIntExtra, key, fallback);
+        const bool failed = clearJavaException(env);
+        env->DeleteLocalRef(key);
+        if (failed) {
             env->PopLocalFrame(nullptr);
-            throw std::runtime_error("Cannot read the volume clip offset");
+            throw std::runtime_error("Cannot read Android integer launch options");
         }
+        return value;
+    };
+    const bool useTrialDefaults = LIVERNAV_CT_TRIAL_ENABLED && options.dicomPickerEnabled();
+    options.loadStagedRoi = useTrialDefaults && options.loadStagedRoi;
+    const jint defaultDicomFactor = options.loadStagedHybrid ? 1 :
+                                   options.loadStagedRoi ? 2 : useTrialDefaults ? 16 : 1;
+    options.renderScalePercent = readIntExtra("render_scale_percent", maxRenderScalePercent);
+    options.dicomVolumeFactor = static_cast<uint32_t>(readIntExtra("dicom_volume_factor", defaultDicomFactor));
+    options.tableClearanceMm = readIntExtra("table_clearance_mm", defaultTableClearanceMm);
+    if (options.volumeClip) {
+        options.clipOffsetMm = readIntExtra("clip_offset_mm", 0);
     }
     env->PopLocalFrame(nullptr);
-    if (options.stereoTest && options.baseline500MiB) {
-        throw std::runtime_error("Launch options stereo_test and baseline_500mib are mutually exclusive");
-    }
-    if (options.stereoTest && (options.volumeTransfer || options.volumeClip)) {
+    if (options.stereoTest && (options.volumeTransfer || options.volumeMip || options.volumeClip)) {
         throw std::runtime_error("Volume drawing options require a volume scene");
     }
     if (options.clipOffsetMm < -1000 || options.clipOffsetMm > 1000) {
         throw std::runtime_error("clip_offset_mm must be between -1000 and 1000 mm");
+    }
+    if (options.renderScalePercent < minRenderScalePercent ||
+        options.renderScalePercent > maxRenderScalePercent) {
+        throw std::runtime_error("render_scale_percent must be between 20 and 100");
+    }
+    if (!liver::valid_dicom_reduction_factor(options.dicomVolumeFactor)) {
+        throw std::runtime_error("dicom_volume_factor must be 1, 2, 4, 8 or 16");
+    }
+    if (options.loadStagedHybrid &&
+        (!useTrialDefaults || options.loadStagedRoi || options.volumeClip ||
+         options.dicomVolumeFactor != 1 || options.renderScalePercent != maxRenderScalePercent)) {
+        throw std::runtime_error("Hybrid CT requires its staged series, native voxels and full eye resolution.");
     }
     return options;
 }
@@ -315,6 +366,12 @@ std::optional<Milliseconds> threadCpuTime() {
     return std::chrono::seconds{value.tv_sec} + std::chrono::nanoseconds{value.tv_nsec};
 }
 
+struct ViewerInput {
+    ViewerTableInput table;
+    bool cycleVessels = false;
+    bool actionsSynced = false;
+};
+
 class XrApp {
 public:
     XrApp(ANativeActivity* activity, LaunchOptions options) : activity_(activity), options_(options) {}
@@ -324,15 +381,17 @@ public:
 
     void initialize(const std::function<void()>& pollStartupEvents);
     bool pollEvents();
-    void pollDicomPicker(JNIEnv* env);
-    void receiveDicomVolume(JNIEnv* env, DicomInbox& inbox, const std::function<void()>& pollEvents);
-    void renderFrame(bool resumed);
+    ViewerInput pollViewerActions(JNIEnv* env, const DicomInbox& inbox);
+    void receiveDicomVolume(JNIEnv* env, DicomInbox& inbox, const std::function<bool()>& pollUploadEvents);
+    void renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& input);
     bool running() const { return running_; }
 
 private:
     void initializeInstance();
     std::vector<XrViewConfigurationView> initializeSystem();
-    void initializeDicomPicker();
+    void initializeViewerActions();
+    std::vector<XrActionSuggestedBinding> initializeViewerControllerActions();
+    ViewerControllerInputs locateViewerControllers(XrTime displayTime) const;
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
                           const std::function<void()>& pollStartupEvents);
     XrSpace createSpace(XrReferenceSpaceType type) const;
@@ -345,9 +404,15 @@ private:
     void reportMetrics();
     std::optional<double> renderEye(std::size_t eye, const XrView& view, const XrPosef& head,
                                     bool passthrough);
-    bool renderProjection(XrTime displayTime, bool passthrough,
+    bool renderProjection(const XrFrameState& frame, bool passthrough,
                           std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
-                          std::optional<double>& gpuMs);
+                          std::optional<double>& gpuMs, DicomInbox* inbox, const ViewerInput& input);
+
+    struct ViewerController {
+        XrPath hand = XR_NULL_PATH;
+        XrSpace aim = XR_NULL_HANDLE;
+        XrSpace grip = XR_NULL_HANDLE;
+    };
 
     ANativeActivity* activity_;
     LaunchOptions options_;
@@ -356,8 +421,17 @@ private:
     XrSession session_ = XR_NULL_HANDLE;
     XrSpace localSpace_ = XR_NULL_HANDLE;
     XrSpace headSpace_ = XR_NULL_HANDLE;
+    std::deque<XrEventDataReferenceSpaceChangePending> pendingLocalChanges_;
     XrActionSet dicomActions_ = XR_NULL_HANDLE;
     XrAction dicomPicker_ = XR_NULL_HANDLE;
+    XrAction tableMove_ = XR_NULL_HANDLE;
+    XrAction tableYaw_ = XR_NULL_HANDLE;
+    XrAction tableZoom_ = XR_NULL_HANDLE;
+    XrAction tableHeight_ = XR_NULL_HANDLE;
+    XrAction vesselPreset_ = XR_NULL_HANDLE;
+    XrAction controllerSqueeze_ = XR_NULL_HANDLE;
+    XrAction controllerTrigger_ = XR_NULL_HANDLE;
+    std::array<ViewerController, 2> viewerControllers_{};
     std::array<XrSwapchain, eyeCount> swapchains_{};
     std::array<XrExtent2Di, eyeCount> sizes_{};
     VulkanRenderer graphics_;
@@ -396,6 +470,14 @@ XrApp::~XrApp() {
         }
         if (localSpace_ != XR_NULL_HANDLE) {
             xrDestroySpace(localSpace_);
+        }
+        for (const auto& controller : viewerControllers_) {
+            if (controller.aim != XR_NULL_HANDLE) {
+                xrDestroySpace(controller.aim);
+            }
+            if (controller.grip != XR_NULL_HANDLE) {
+                xrDestroySpace(controller.grip);
+            }
         }
         xrDestroySession(session_);
     }
@@ -569,10 +651,14 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     createSwapchains(views, pollStartupEvents);
     if (options_.dicomPickerEnabled()) {
         try {
-            initializeDicomPicker();
+            initializeViewerActions();
         } catch (const std::exception& error) {
             __android_log_print(ANDROID_LOG_WARN, logTag, "M3 picker input unavailable: %s", error.what());
             dicomPicker_ = XR_NULL_HANDLE;
+            tableMove_ = XR_NULL_HANDLE;
+            tableYaw_ = XR_NULL_HANDLE;
+            tableZoom_ = XR_NULL_HANDLE;
+            graphics_.setDicomImportStatus(DicomImportStatus::PickerUnavailable);
         }
     }
     if (!options_.stereoTest) {
@@ -580,7 +666,7 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     }
 }
 
-void XrApp::initializeDicomPicker() {
+void XrApp::initializeViewerActions() {
     const XrActionSetCreateInfo actionSet{
         .type = XR_TYPE_ACTION_SET_CREATE_INFO,
         .actionSetName = "research_viewer",
@@ -591,32 +677,113 @@ void XrApp::initializeDicomPicker() {
         .type = XR_TYPE_ACTION_CREATE_INFO,
         .actionName = "open_dicom",
         .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
-        .localizedActionName = "Open phantom DICOM",
+        .localizedActionName = "Open DICOM folder",
     };
     checkXr(instance_, xrCreateAction(dicomActions_, &action, &dicomPicker_), "xrCreateAction");
-    std::vector<std::pair<const char*, const char*>> profiles{
-        {"/interaction_profiles/oculus/touch_controller", "/user/hand/right/input/a/click"},
-        {"/interaction_profiles/khr/simple_controller", "/user/hand/right/input/select/click"},
+    const XrActionCreateInfo move{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "move_table",
+        .actionType = XR_ACTION_TYPE_VECTOR2F_INPUT,
+        .localizedActionName = "Move CT and table",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &move, &tableMove_), "xrCreateAction (table move)");
+    const XrActionCreateInfo yaw{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "rotate_table",
+        .actionType = XR_ACTION_TYPE_FLOAT_INPUT,
+        .localizedActionName = "Rotate CT and table",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &yaw, &tableYaw_), "xrCreateAction (table yaw)");
+    const XrActionCreateInfo zoom{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "zoom_table",
+        .actionType = XR_ACTION_TYPE_FLOAT_INPUT,
+        .localizedActionName = "Zoom CT and table",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &zoom, &tableZoom_), "xrCreateAction (table zoom)");
+    const XrActionCreateInfo height{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "table_height_modifier",
+        .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .localizedActionName = "Move CT and table vertically",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &height, &tableHeight_), "xrCreateAction (table height)");
+    const XrActionCreateInfo vessels{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "cycle_vessel_preset",
+        .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .localizedActionName = "Cycle vessel HU windows",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &vessels, &vesselPreset_), "xrCreateAction (vessel preset)");
+    std::vector<XrActionSuggestedBinding> controllerBindings;
+    try {
+        controllerBindings = initializeViewerControllerActions();
+    } catch (const std::exception& error) {
+        controllerSqueeze_ = XR_NULL_HANDLE;
+        controllerTrigger_ = XR_NULL_HANDLE;
+        __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer controller input unavailable: %s", error.what());
+    }
+    constexpr char touchPicker[] = "/user/hand/right/input/a/click";
+    struct Profile {
+        const char* path;
+        const char* picker;
+        bool hasThumbstick;
+    };
+    std::vector<Profile> profiles{
+        {"/interaction_profiles/oculus/touch_controller", touchPicker, true},
+        {"/interaction_profiles/khr/simple_controller", "/user/hand/right/input/select/click", false},
     };
     if (touchPlusAvailable_) {
-        profiles.emplace_back("/interaction_profiles/meta/touch_controller_plus", "/user/hand/right/input/a/click");
+        profiles.push_back({"/interaction_profiles/meta/touch_controller_plus", touchPicker, true});
     }
+    XrPath movePath = XR_NULL_PATH;
+    XrPath yawPath = XR_NULL_PATH;
+    XrPath zoomPath = XR_NULL_PATH;
+    XrPath heightPath = XR_NULL_PATH;
+    XrPath vesselPath = XR_NULL_PATH;
+    checkXr(instance_, xrStringToPath(instance_, "/user/hand/right/input/thumbstick", &movePath),
+            "xrStringToPath (right thumbstick)");
+    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/thumbstick/x", &yawPath),
+            "xrStringToPath (left thumbstick X)");
+    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/thumbstick/y", &zoomPath),
+            "xrStringToPath (left thumbstick Y)");
+    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/x/click", &heightPath),
+            "xrStringToPath (left X click)");
+    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/y/click", &vesselPath),
+            "xrStringToPath (left Y click)");
     bool supported = false;
-    for (const auto& [profile, binding] : profiles) {
+    for (const auto& [profile, picker, hasThumbstick] : profiles) {
         XrPath profilePath = XR_NULL_PATH;
-        XrPath bindingPath = XR_NULL_PATH;
+        XrPath pickerPath = XR_NULL_PATH;
         checkXr(instance_, xrStringToPath(instance_, profile, &profilePath), "xrStringToPath (profile)");
-        checkXr(instance_, xrStringToPath(instance_, binding, &bindingPath), "xrStringToPath (picker binding)");
-        const XrActionSuggestedBinding suggestion{dicomPicker_, bindingPath};
-        const XrInteractionProfileSuggestedBinding bindings{
+        checkXr(instance_, xrStringToPath(instance_, picker, &pickerPath), "xrStringToPath (picker binding)");
+        std::vector<XrActionSuggestedBinding> suggestions{{dicomPicker_, pickerPath}};
+        if (hasThumbstick) {
+            suggestions.insert(suggestions.end(), {{tableMove_, movePath}, {tableYaw_, yawPath},
+                                                   {tableZoom_, zoomPath}, {tableHeight_, heightPath},
+                                                   {vesselPreset_, vesselPath}});
+        }
+        const auto baseBindingCount = static_cast<uint32_t>(suggestions.size());
+        if (hasThumbstick) {
+            suggestions.insert(suggestions.end(), controllerBindings.begin(), controllerBindings.end());
+        }
+        XrInteractionProfileSuggestedBinding bindings{
             .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
             .interactionProfile = profilePath,
-            .countSuggestedBindings = 1,
-            .suggestedBindings = &suggestion,
+            .countSuggestedBindings = static_cast<uint32_t>(suggestions.size()),
+            .suggestedBindings = suggestions.data(),
         };
-        const XrResult result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+        XrResult result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+        if (result == XR_ERROR_PATH_UNSUPPORTED && bindings.countSuggestedBindings > baseBindingCount) {
+            bindings.countSuggestedBindings = baseBindingCount;
+            result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+        }
+        while (result == XR_ERROR_PATH_UNSUPPORTED && bindings.countSuggestedBindings > 1) {
+            --bindings.countSuggestedBindings;
+            result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+        }
         if (result != XR_ERROR_PATH_UNSUPPORTED) {
-            checkXr(instance_, result, "xrSuggestInteractionProfileBindings (DICOM picker)");
+            checkXr(instance_, result, "xrSuggestInteractionProfileBindings (viewer)");
             supported = true;
         }
     }
@@ -631,9 +798,106 @@ void XrApp::initializeDicomPicker() {
     checkXr(instance_, xrAttachSessionActionSets(session_, &attach), "xrAttachSessionActionSets");
 }
 
-void XrApp::pollDicomPicker(JNIEnv* env) {
+std::vector<XrActionSuggestedBinding> XrApp::initializeViewerControllerActions() {
+    // Visit the right hand first when both hands select in the same frame.
+    constexpr std::array hands{"/user/hand/right", "/user/hand/left"};
+    const auto toPath = [&](const char* name) {
+        XrPath path = XR_NULL_PATH;
+        checkXr(instance_, xrStringToPath(instance_, name, &path), "xrStringToPath (viewer controller)");
+        return path;
+    };
+    const std::array handPaths{toPath(hands[0]), toPath(hands[1])};
+    const auto createAction = [&](XrActionType type, const char* name, const char* label) {
+        XrActionCreateInfo info{
+            .type = XR_TYPE_ACTION_CREATE_INFO,
+            .actionType = type,
+            .countSubactionPaths = static_cast<uint32_t>(handPaths.size()),
+            .subactionPaths = handPaths.data(),
+        };
+        std::snprintf(info.actionName, sizeof(info.actionName), "%s", name);
+        std::snprintf(info.localizedActionName, sizeof(info.localizedActionName), "%s", label);
+        XrAction action = XR_NULL_HANDLE;
+        checkXr(instance_, xrCreateAction(dicomActions_, &info, &action), "xrCreateAction (viewer controller)");
+        return action;
+    };
+    controllerSqueeze_ = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grab_voi", "Grab CT or CT window");
+    controllerTrigger_ = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "viewer_trigger", "Select or move CT window");
+    const XrAction aim = createAction(XR_ACTION_TYPE_POSE_INPUT, "voi_controller_aim", "Viewer aiming pose");
+    const XrAction grip = createAction(XR_ACTION_TYPE_POSE_INPUT, "voi_controller_grip", "Viewer grip pose");
+    const auto createActionSpace = [&](XrAction action, XrPath hand, XrSpace& space) {
+        XrActionSpaceCreateInfo info{
+            .type = XR_TYPE_ACTION_SPACE_CREATE_INFO,
+            .action = action,
+            .subactionPath = hand,
+        };
+        info.poseInActionSpace.orientation.w = 1.0f;
+        checkXr(instance_, xrCreateActionSpace(session_, &info, &space), "xrCreateActionSpace (viewer controller)");
+    };
+    std::vector<XrActionSuggestedBinding> bindings;
+    for (std::size_t hand = 0; hand < hands.size(); ++hand) {
+        auto& controller = viewerControllers_[hand];
+        controller.hand = handPaths[hand];
+        createActionSpace(aim, controller.hand, controller.aim);
+        createActionSpace(grip, controller.hand, controller.grip);
+        const std::string inputPath = std::string(hands[hand]) + "/input/";
+        bindings.push_back({controllerSqueeze_, toPath((inputPath + "squeeze/value").c_str())});
+        bindings.push_back({controllerTrigger_, toPath((inputPath + "trigger/value").c_str())});
+        bindings.push_back({aim, toPath((inputPath + "aim/pose").c_str())});
+        bindings.push_back({grip, toPath((inputPath + "grip/pose").c_str())});
+    }
+    return bindings;
+}
+
+ViewerControllerInputs XrApp::locateViewerControllers(XrTime displayTime) const {
+    ViewerControllerInputs inputs;
+    if (controllerSqueeze_ == XR_NULL_HANDLE || controllerTrigger_ == XR_NULL_HANDLE) {
+        return inputs;
+    }
+    const auto locate = [&](XrSpace space) -> std::optional<ColumnMajorMatrix> {
+        constexpr XrSpaceLocationFlags tracked = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
+            XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        XrSpaceLocation location{.type = XR_TYPE_SPACE_LOCATION};
+        if (xrLocateSpace(space, localSpace_, displayTime, &location) != XR_SUCCESS ||
+            (location.locationFlags & tracked) != tracked) {
+            return std::nullopt;
+        }
+        const auto matrix = detail::matrixFromPose(location.pose);
+        if (!std::all_of(matrix.begin(), matrix.end(), [](float element) { return std::isfinite(element); })) {
+            return std::nullopt;
+        }
+        return matrix;
+    };
+    const auto readFloat = [&](XrAction action, XrPath hand) -> std::optional<float> {
+        const XrActionStateGetInfo get{
+            .type = XR_TYPE_ACTION_STATE_GET_INFO,
+            .action = action,
+            .subactionPath = hand,
+        };
+        XrActionStateFloat state{.type = XR_TYPE_ACTION_STATE_FLOAT};
+        if (xrGetActionStateFloat(session_, &get, &state) == XR_SUCCESS && state.isActive) {
+            return state.currentState;
+        }
+        return std::nullopt;
+    };
+    for (std::size_t hand = 0; hand < viewerControllers_.size(); ++hand) {
+        const auto& controller = viewerControllers_[hand];
+        auto& input = inputs[hand];
+        input.squeeze = readFloat(controllerSqueeze_, controller.hand);
+        input.trigger = readFloat(controllerTrigger_, controller.hand);
+        if (const auto grip = locate(controller.grip)) {
+            input.grip = Transform<LocalSpace, ControllerGripSpace>{*grip};
+        }
+        if (const auto aim = locate(controller.aim)) {
+            input.aim = Transform<LocalSpace, ControllerAimSpace>{*aim};
+        }
+    }
+    return inputs;
+}
+
+ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     if (dicomPicker_ == XR_NULL_HANDLE) {
-        return;
+        return {};
     }
     const XrActiveActionSet active{dicomActions_, XR_NULL_PATH};
     const XrActionsSyncInfo sync{
@@ -643,28 +907,107 @@ void XrApp::pollDicomPicker(JNIEnv* env) {
     };
     const XrResult synced = xrSyncActions(session_, &sync);
     if (synced == XR_SESSION_NOT_FOCUSED || synced == XR_SESSION_LOSS_PENDING) {
-        return;
+        return {};
     }
     checkXr(instance_, synced, "xrSyncActions");
     const XrActionStateGetInfo get{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = dicomPicker_};
     XrActionStateBoolean state{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
     checkXr(instance_, xrGetActionStateBoolean(session_, &get, &state), "xrGetActionStateBoolean");
-    if (state.isActive && state.changedSinceLastSync && state.currentState &&
-        !openDicomPicker(env, activity_->clazz)) {
-        __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not open the DICOM picker");
+    if (!inbox.canOpenPicker()) {
+        return {};
     }
+    if (state.isActive && state.changedSinceLastSync && state.currentState) {
+        bool opened = false;
+#if LIVERNAV_CT_TRIAL_ENABLED
+        if (options_.loadStagedHybrid) {
+            opened = startStagedHybrid(env, activity_->clazz);
+        } else
+#endif
+        {
+            opened = openDicomPicker(env, activity_->clazz);
+        }
+        if (!opened) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not open the DICOM picker");
+            DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PickerFailed);
+        }
+        return {};
+    }
+    const XrActionStateGetInfo getMove{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = tableMove_};
+    XrActionStateVector2f move{.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+    const XrResult moveResult = xrGetActionStateVector2f(session_, &getMove, &move);
+    checkXr(instance_, moveResult, "xrGetActionStateVector2f (table move)");
+    const XrActionStateGetInfo getYaw{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = tableYaw_};
+    XrActionStateFloat yaw{.type = XR_TYPE_ACTION_STATE_FLOAT};
+    const XrResult yawResult = xrGetActionStateFloat(session_, &getYaw, &yaw);
+    checkXr(instance_, yawResult, "xrGetActionStateFloat (table yaw)");
+    const XrActionStateGetInfo getZoom{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = tableZoom_};
+    XrActionStateFloat zoom{.type = XR_TYPE_ACTION_STATE_FLOAT};
+    const XrResult zoomResult = xrGetActionStateFloat(session_, &getZoom, &zoom);
+    checkXr(instance_, zoomResult, "xrGetActionStateFloat (table zoom)");
+    if (moveResult != XR_SUCCESS || yawResult != XR_SUCCESS || zoomResult != XR_SUCCESS) {
+        return {};
+    }
+    const auto readButton = [&](XrAction action) {
+        const XrActionStateGetInfo getButton{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
+        XrActionStateBoolean button{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+        checkXr(instance_, xrGetActionStateBoolean(session_, &getButton, &button), "xrGetActionStateBoolean (viewer)");
+        return button;
+    };
+    const auto height = readButton(tableHeight_);
+    const auto vessels = readButton(vesselPreset_);
+    return {
+        .table = {
+            .moveX = move.isActive ? move.currentState.x : 0.0f,
+            .moveY = move.isActive ? move.currentState.y : 0.0f,
+            .yawX = yaw.isActive ? yaw.currentState : 0.0f,
+            .zoomY = zoom.isActive ? zoom.currentState : 0.0f,
+            .heightModifier = height.isActive && height.currentState,
+        },
+        .cycleVessels = vessels.isActive && vessels.changedSinceLastSync && vessels.currentState,
+        .actionsSynced = true,
+    };
 }
 
 void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
-                              const std::function<void()>& pollEvents) {
-    const auto pending = inbox.take();
-    if (pending) {
+                              const std::function<bool()>& pollUploadEvents) {
+    auto [status, progressPercent, pending] = inbox.take();
+    if (!pending) {
+        graphics_.setDicomImportStatus(dicomPicker_ == XR_NULL_HANDLE && status == DicomImportStatus::Idle
+                                               ? DicomImportStatus::PickerUnavailable : status,
+                                       progressPercent);
+        return;
+    }
+    __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM upload started");
+    FrameClock::time_point nextProgressFrame{};
+    std::exception_ptr frameFailure;
+    const auto reportUpload = [&](int percent) {
         try {
-            graphics_.setDicomVolume(*pending, pollEvents);
-        } catch (const std::exception& error) {
-            __android_log_print(ANDROID_LOG_WARN, logTag, "M3 DICOM upload failed: %s", error.what());
-            showDicomUploadError(env, activity_->clazz);
+            if (pollUploadEvents() && FrameClock::now() >= nextProgressFrame) {
+                graphics_.setDicomImportStatus(DicomImportStatus::Uploading, percent);
+                renderFrame(true, nullptr, {});
+                nextProgressFrame = FrameClock::now() + std::chrono::milliseconds(50);
+            }
+        } catch (...) {
+            frameFailure = std::current_exception();
+            throw;
         }
+    };
+    try {
+        graphics_.setDicomVolume(pending->volume, reportUpload, pending->tissueBounds, pending->trialRoi,
+                                 pending->envelope);
+        metrics_ = {};
+        inbox.finishUpload(true);
+    } catch (const std::exception& error) {
+        if (frameFailure) {
+            std::rethrow_exception(frameFailure);
+        }
+        __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM upload failed: %s", error.what());
+        inbox.finishUpload(false);
+        pending.reset();
+        if (status == DicomImportStatus::Uploading) {
+            graphics_.setDicomImportStatus(DicomImportStatus::UploadFailed);
+        }
+        showDicomUploadError(env, activity_->clazz);
     }
 }
 
@@ -682,8 +1025,10 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
     const auto unorm = [](int64_t format) {
         return format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM;
     };
-    const auto supported = [this](int64_t format) {
-        return graphics_.supportsColorFormat(static_cast<VkFormat>(format), options_.volumeTransfer);
+    const auto renderOptions = options_.volumeRenderOptions();
+    const auto supported = [this, &renderOptions](int64_t format) {
+        return graphics_.supportsColorFormat(static_cast<VkFormat>(format),
+                                             options_.dicomPickerEnabled() || renderOptions.hybrid);
     };
     auto color = std::find_if(formats.begin(), formats.end(),
                               [&](int64_t format) { return srgb(format) && supported(format); });
@@ -694,33 +1039,39 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
     if (color == formats.end()) {
         throw std::runtime_error("OpenXR and Vulkan do not share an RGBA8 color attachment format");
     }
-    const liver::PhantomGeometry* phantom = nullptr;
-    if (!options_.stereoTest) {
-        phantom = options_.baseline500MiB ? &liver::kBaselinePhantom : &liver::kPreviewPhantom;
-    }
-    graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager, phantom,
-                          options_.volumeRenderOptions(), pollStartupEvents);
-    if (options_.volumeTransfer || options_.volumeClip) {
-        __android_log_print(ANDROID_LOG_INFO, logTag, "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d",
-                            options_.volumeTransfer, options_.volumeClip, options_.clipOffsetMm);
+    graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager,
+                          options_.sceneMode(), renderOptions);
+    if (options_.dicomPickerEnabled()) {
+        __android_log_print(ANDROID_LOG_INFO, logTag,
+                            "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d table_clearance_mm=%d",
+                            renderOptions.transfer, options_.volumeClip, options_.clipOffsetMm,
+                            options_.tableClearanceMm);
     }
     __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR swapchain Vulkan format: %" PRId64, *color);
+    __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR render_scale_percent=%" PRId32,
+                        options_.renderScalePercent);
 
+    constexpr auto maxDimension = static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
+    const auto scaleDimension = [percent = static_cast<uint64_t>(options_.renderScalePercent)](uint32_t recommended) {
+        return std::max<uint32_t>(1, static_cast<uint32_t>(recommended * percent / 100));
+    };
     for (std::size_t eye = 0; eye < eyeCount; ++eye) {
         pollStartupEvents();
+        const uint32_t recommendedWidth = config[eye].recommendedImageRectWidth;
+        const uint32_t recommendedHeight = config[eye].recommendedImageRectHeight;
+        if (!recommendedWidth || !recommendedHeight ||
+            recommendedWidth > maxDimension || recommendedHeight > maxDimension) {
+            throw std::runtime_error("OpenXR reports an invalid recommended swapchain extent");
+        }
         XrSwapchainCreateInfo info{.type = XR_TYPE_SWAPCHAIN_CREATE_INFO};
         info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
         info.format = *color;
         info.sampleCount = 1;
-        info.width = config[eye].recommendedImageRectWidth;
-        info.height = config[eye].recommendedImageRectHeight;
+        info.width = scaleDimension(recommendedWidth);
+        info.height = scaleDimension(recommendedHeight);
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
-        constexpr auto maxDimension = static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
-        if (!info.width || !info.height || info.width > maxDimension || info.height > maxDimension) {
-            throw std::runtime_error("OpenXR reports an invalid recommended swapchain extent");
-        }
         sizes_[eye] = {static_cast<int32_t>(info.width), static_cast<int32_t>(info.height)};
         checkXr(instance_, xrCreateSwapchain(session_, &info, &swapchains_[eye]), "xrCreateSwapchain");
         const auto images = enumerate<XrSwapchainImageVulkan2KHR>(
@@ -830,27 +1181,6 @@ void XrApp::configureRefreshRate() {
     }
     try {
         getDisplayRefreshRate_ = xrFunction<PFN_xrGetDisplayRefreshRateFB>(instance_, "xrGetDisplayRefreshRateFB");
-        if (options_.baseline500MiB) {
-            const auto enumerateRates = xrFunction<PFN_xrEnumerateDisplayRefreshRatesFB>(
-                instance_, "xrEnumerateDisplayRefreshRatesFB");
-            const auto rates = enumerate<float>(
-                instance_, "xrEnumerateDisplayRefreshRatesFB",
-                [&](uint32_t capacity, uint32_t* count, float* data) {
-                    return enumerateRates(session_, capacity, count, data);
-                });
-            constexpr float targetHz = 90.0f;
-            const auto target = std::find_if(rates.begin(), rates.end(), [](float rate) {
-                return std::abs(rate - targetHz) < 0.1f;
-            });
-            if (target != rates.end()) {
-                const auto requestRate = xrFunction<PFN_xrRequestDisplayRefreshRateFB>(
-                    instance_, "xrRequestDisplayRefreshRateFB");
-                checkXr(instance_, requestRate(session_, *target), "xrRequestDisplayRefreshRateFB");
-                __android_log_print(ANDROID_LOG_INFO, logTag, "M2 display requested_hz=%.1f", *target);
-            } else {
-                __android_log_print(ANDROID_LOG_INFO, logTag, "M2 display 90 Hz unavailable");
-            }
-        }
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_WARN, logTag, "M2 display refresh rate configuration: %s", error.what());
     }
@@ -898,6 +1228,9 @@ bool XrApp::pollEvents() {
                 if (changed.session != session_) {
                     break;
                 }
+                if (changed.state != XR_SESSION_STATE_FOCUSED) {
+                    graphics_.cancelViewerInteraction();
+                }
                 switch (changed.state) {
                     case XR_SESSION_STATE_READY:
                         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR session READY");
@@ -936,6 +1269,16 @@ bool XrApp::pollEvents() {
             case XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB:
                 onPassthroughEvent(reinterpret_cast<const XrEventDataPassthroughStateChangedFB&>(event).flags,
                                    "OpenXR runtime");
+                break;
+            case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
+                const auto& change = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
+                if (change.session == session_ && change.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                    pendingLocalChanges_.push_back(change);
+                }
+                break;
+            }
+            case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
+                graphics_.cancelViewerInteraction();
                 break;
             case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
                 const auto& changed = reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB&>(event);
@@ -984,9 +1327,15 @@ std::optional<double> XrApp::renderEye(std::size_t eye, const XrView& view, cons
     return gpuMs;
 }
 
-bool XrApp::renderProjection(XrTime displayTime, bool passthrough,
+bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
                              std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
-                             std::optional<double>& gpuMs) {
+                             std::optional<double>& gpuMs, DicomInbox* inbox, const ViewerInput& input) {
+    const XrTime displayTime = frame.predictedDisplayTime;
+    while (!pendingLocalChanges_.empty() && displayTime >= pendingLocalChanges_.front().changeTime) {
+        const auto& change = pendingLocalChanges_.front();
+        graphics_.changeViewerLocalSpace(change.poseValid ? std::optional{change.poseInPreviousSpace} : std::nullopt);
+        pendingLocalChanges_.pop_front();
+    }
     XrViewLocateInfo locate{.type = XR_TYPE_VIEW_LOCATE_INFO};
     locate.viewConfigurationType = stereo;
     locate.displayTime = displayTime;
@@ -1010,6 +1359,21 @@ bool XrApp::renderProjection(XrTime displayTime, bool passthrough,
     if ((head.locationFlags & validHead) != validHead) {
         return false;
     }
+    constexpr auto trackedHead = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    if ((head.locationFlags & trackedHead) == trackedHead) {
+        if (graphics_.locateViewerTable(head.pose)) {
+            if (inbox) {
+                inbox->finishPlacement();
+            }
+        } else {
+            const auto controllers = input.actionsSynced ? locateViewerControllers(displayTime) : ViewerControllerInputs{};
+            graphics_.adjustViewerPose(head.pose, input.table, controllers, input.cycleVessels,
+                                       std::chrono::nanoseconds{frame.predictedDisplayPeriod});
+        }
+    } else {
+        graphics_.cancelViewerInteraction();
+    }
+    graphics_.updateViewerPresentation(views, head.pose);
 
     double gpuTotal = 0;
     bool allTimestamps = true;
@@ -1030,7 +1394,7 @@ bool XrApp::renderProjection(XrTime displayTime, bool passthrough,
     return true;
 }
 
-void XrApp::renderFrame(bool resumed) {
+void XrApp::renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& input) {
     const XrFrameWaitInfo wait{.type = XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState frame{.type = XR_TYPE_FRAME_STATE};
     const XrResult waited = xrWaitFrame(session_, &wait, &frame);
@@ -1054,7 +1418,7 @@ void XrApp::renderFrame(bool resumed) {
     try {
         // XR_FRAME_DISCARDED refers to the previous frame. This frame has begun.
         if (!lossPending && resumed && frame.shouldRender &&
-            renderProjection(frame.predictedDisplayTime, passthrough, views, gpuMs)) {
+            renderProjection(frame, passthrough, views, gpuMs, inbox, input)) {
             projection.space = localSpace_;
             projection.viewCount = static_cast<uint32_t>(views.size());
             projection.views = views.data();
@@ -1066,6 +1430,8 @@ void XrApp::renderFrame(bool resumed) {
             }
             layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
             end.layers = layers.data();
+        } else {
+            graphics_.cancelViewerInteraction();
         }
     } catch (...) {
         xrEndFrame(session_, &end);
@@ -1137,13 +1503,36 @@ extern "C" void android_main(android_app* app) {
         xr.initialize(pollStartupEvents);
         std::optional<DicomInbox> dicomInbox;
         if (options.dicomPickerEnabled()) {
-            dicomInbox.emplace(app->activity->clazz);
+            const bool transfer = options.volumeRenderOptions().transfer;
+            const auto filter = transfer ? liver::DicomReductionFilter::Mean
+                                         : liver::DicomReductionFilter::Maximum;
+            dicomInbox.emplace(app->activity->clazz, options.dicomVolumeFactor, filter);
+            if (options.dicomVolumeFactor != 1 || options.loadStagedRoi) {
+                __android_log_print(ANDROID_LOG_INFO, logTag, "M3 dicom_volume_factor=%u filter=%s",
+                                    options.dicomVolumeFactor, transfer ? "mean" : "maximum");
+            }
+#if LIVERNAV_CT_TRIAL_ENABLED
+            if (options.loadStagedRoi || options.loadStagedHybrid) {
+                DicomInbox::reportPickerStatus(env, app->activity->clazz, DicomImportStatus::Staging);
+                const bool started = options.loadStagedHybrid ?
+                    startStagedHybrid(env, app->activity->clazz) : startStagedDicomRoi(env, app->activity->clazz);
+                if (!started) {
+                    __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not start staged CT trial import");
+                    DicomInbox::reportPickerStatus(env, app->activity->clazz, DicomImportStatus::StageFailed);
+                }
+            }
+#endif
         }
         const auto pollUploadEvents = [&] {
             pollAndroid(app, 0);
             if (app->destroyRequested) {
                 throw ActivityDestroyed{};
             }
+            if (!xr.pollEvents()) {
+                ANativeActivity_finish(app->activity);
+                throw ActivityDestroyed{};
+            }
+            return state.resumed && xr.running();
         };
         while (!app->destroyRequested) {
             pollAndroid(app, xr.running() ? 0 : 50);
@@ -1155,11 +1544,16 @@ extern "C" void android_main(android_app* app) {
                 break;
             }
             if (xr.running()) {
+                ViewerInput input;
                 if (state.resumed && dicomInbox) {
                     xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
-                    xr.pollDicomPicker(env);
+                    if (state.resumed && xr.running()) {
+                        input = xr.pollViewerActions(env, *dicomInbox);
+                    }
                 }
-                xr.renderFrame(state.resumed);
+                if (xr.running()) {
+                    xr.renderFrame(state.resumed, dicomInbox ? &*dicomInbox : nullptr, input);
+                }
             }
         }
     } catch (const ActivityDestroyed&) {

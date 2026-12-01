@@ -1,5 +1,5 @@
 # LiverNavXR
-Autarker Forschungsprototyp für CT-Volumenvisualisierung auf Meta Quest 3. Langfristiges Forschungsziel: MR bei Leberpunktionen, ausschließlich Phantomversuche bis zur erforderlichen klinischen und regulatorischen Freigabe.
+Autarker Forschungsprototyp für CT-Volumenvisualisierung auf Meta Quest 3 mit lokaler CT-Vorbereitung auf macOS. Experimente zu Tracking, registrierten Überlagerungen und MR-gestützten Leberpunktionen finden ausschließlich an Phantomen statt. Klinische Nutzung und Patientenentscheidungen sind ausgeschlossen.
 
 ## Start auf macOS (M4, 24 GB)
 1. ZIP entpacken, Terminal im Projekt öffnen.
@@ -9,7 +9,9 @@ Autarker Forschungsprototyp für CT-Volumenvisualisierung auf Meta Quest 3. Lang
 5. Ordner in Codex öffnen und MASTER_PROMPT.md als Auftrag verwenden.
 6. Quest-Entwicklermodus und USB-Debugging einrichten; `adb devices` prüfen.
 
-Der Host-Build prüft den C++20-Core. Das [Android-Projekt](android/README.md) enthält die Build- und ADB-Befehle für die native OpenXR/Vulkan-App mit synthetischer Volumendarstellung und MPR. Der [Projektstand](docs/STATUS.md) weist den APK-Build und die Quest-Abnahme getrennt aus. Verwendung ausschließlich für Forschung mit synthetischen Daten und Phantomen.
+Der Host-Build prüft den C++20-Core. Die native OpenXR/Vulkan-App zeigt lokal ausgewählte DICOM-Serien als 3D-Volumen. Build- und ADB-Befehle stehen in der [Android-Anleitung](android/README.md). Der [Projektstand](docs/STATUS.md) weist den APK-Build und die Quest-Abnahme getrennt aus.
+
+Der Forschungsviewer verarbeitet synthetische CT-Serien, Phantomaufnahmen und für die Forschung freigegebene, vorab anonymisierte reale CT-Serien. Reale CT-Serien und daraus erzeugte Bilddaten bleiben lokal auf Mac und Quest. Diese Daten sowie patientenbezogene Angaben gehören weder in Codex noch in Git, Logs oder Cloud. Die Quest-App benötigt keine Netzwerkberechtigung.
 
 Referenzen: https://registry.khronos.org/OpenXR/ ; https://registry.khronos.org/vulkan/ ; https://developer.android.com/ndk ; https://developers.meta.com/horizon/ (API- und Versionsstand vor Implementierung prüfen).
 

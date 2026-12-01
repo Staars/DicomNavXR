@@ -95,21 +95,40 @@ inline void addStereoGeometry(std::vector<Vertex>& vertices) {
 inline std::array<uint8_t, 5> statusGlyph(char letter) {
     switch (letter) {
         case 'A': return {2, 5, 7, 5, 5};
+        case 'B': return {6, 5, 6, 5, 6};
         case 'C': return {7, 4, 4, 4, 7};
+        case 'D': return {6, 5, 5, 5, 6};
         case 'E': return {7, 4, 6, 4, 7};
+        case 'F': return {7, 4, 6, 4, 4};
         case 'G': return {7, 4, 5, 5, 7};
         case 'H': return {5, 5, 7, 5, 5};
         case 'I': return {7, 2, 2, 2, 7};
+        case 'K': return {5, 5, 6, 5, 5};
         case 'L': return {4, 4, 4, 4, 7};
-        case 'N': return {5, 7, 7, 5, 5};
+        case 'M': return {5, 7, 7, 5, 5};
+        case 'N': return {5, 7, 7, 7, 5};
         case 'O': return {7, 5, 5, 5, 7};
+        case 'P': return {6, 5, 6, 4, 4};
         case 'R': return {6, 5, 6, 5, 5};
         case 'S': return {7, 4, 7, 1, 7};
         case 'T': return {7, 2, 2, 2, 2};
         case 'U': return {5, 5, 5, 5, 7};
+        case 'V': return {5, 5, 5, 5, 2};
+        case 'W': return {5, 5, 7, 7, 5};
         case 'X': return {5, 5, 2, 5, 5};
         case 'Y': return {5, 5, 2, 2, 2};
         case 'Z': return {7, 1, 2, 4, 7};
+        case '0': return {7, 5, 5, 5, 7};
+        case '1': return {2, 6, 2, 2, 7};
+        case '2': return {7, 1, 7, 4, 7};
+        case '3': return {7, 1, 7, 1, 7};
+        case '4': return {5, 5, 7, 1, 1};
+        case '5': return {7, 4, 7, 1, 7};
+        case '6': return {7, 4, 7, 5, 7};
+        case '7': return {7, 1, 2, 2, 2};
+        case '8': return {7, 5, 7, 5, 7};
+        case '9': return {7, 5, 7, 1, 7};
+        case '-': return {0, 0, 7, 0, 0};
         default: return {};
     }
 }
@@ -137,11 +156,37 @@ inline void addStatusLine(std::vector<Vertex>& vertices, std::string_view text, 
     }
 }
 
-inline void addResearchStatus(std::vector<Vertex>& vertices, float verticalOffset = 0) {
-    addRectangle(vertices, -0.274f, 0.296f + verticalOffset, 0.548f, 0.126f, -0.8f,
+inline void addResearchStatus(std::vector<Vertex>& vertices, float verticalOffset = 0,
+                              std::string_view volumeLabel = {}, std::string_view pickerCue = {},
+                              std::string_view importStatus = {}, int progressPercent = -1) {
+    constexpr float lineHeight = 0.062f;
+    const int detailLines = !volumeLabel.empty() + !pickerCue.empty() + !importStatus.empty();
+    const float panelHeight = 0.126f + lineHeight * detailLines + (detailLines ? 0.010f : 0.0f) +
+        (progressPercent >= 0 ? 0.034f : 0.0f);
+    const float panelWidth = detailLines == 0 ? 0.548f : 0.94f;
+    addRectangle(vertices, -0.5f * panelWidth, 0.296f + verticalOffset, panelWidth, panelHeight, -0.8f,
                  {0.018f, 0.022f, 0.038f});
     addStatusLine(vertices, "RESEARCH ONLY", 0.282f + verticalOffset, {1.0f, 0.83f, 0.28f});
     addStatusLine(vertices, "NO CLINICAL USE", 0.224f + verticalOffset, {0.95f, 0.96f, 1.0f});
+    float top = 0.162f + verticalOffset;
+    const auto addDetail = [&](std::string_view text, const std::array<float, 3>& color) {
+        if (!text.empty()) {
+            addStatusLine(vertices, text, top, color, 0, -0.794f, 0.0105f);
+            top -= lineHeight;
+        }
+    };
+    addDetail(volumeLabel, {0.64f, 0.87f, 1.0f});
+    addDetail(pickerCue, {0.95f, 0.96f, 1.0f});
+    addDetail(importStatus, {1.0f, 0.83f, 0.28f});
+    if (progressPercent >= 0) {
+        constexpr float width = 0.62f;
+        constexpr float barHeight = 0.022f;
+        addRectangle(vertices, -0.5f * width, top, width, barHeight, -0.794f, {0.23f, 0.26f, 0.33f});
+        if (progressPercent > 0) {
+            addRectangle(vertices, -0.5f * width, top, width * progressPercent / 100.0f, barHeight,
+                         -0.792f, {1.0f, 0.83f, 0.28f});
+        }
+    }
 }
 
 }  // namespace livernav::xr

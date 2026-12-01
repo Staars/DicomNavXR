@@ -3,8 +3,11 @@ plugins {
 }
 
 def withDicom = providers.gradleProperty('withDicom').orElse('true').get().toBoolean()
+def withCameraProbe = providers.gradleProperty('withCameraProbe').orElse('false').get().toBoolean()
+def withCtTrial = providers.gradleProperty('withCtTrial').orElse('false').get().toBoolean()
 def dcmtkArchive = providers.gradleProperty('dcmtkArchive').orNull
 def dcmtkSourceDir = providers.gradleProperty('dcmtkSourceDir').orNull
+def apriltagArchive = providers.gradleProperty('apriltagArchive').orNull
 
 android {
     namespace 'org.livernavxr.research'
@@ -38,6 +41,26 @@ android {
     buildFeatures {
         prefab true
         shaders true
+    }
+
+    buildTypes.debug {
+        externalNativeBuild.cmake.arguments "-DLIVERNAV_ENABLE_CAMERA_MARKERS=${withCameraProbe ? 'ON' : 'OFF'}",
+            "-DLIVERNAV_APRILTAG_ARCHIVE=${apriltagArchive ? rootProject.file(apriltagArchive).absolutePath : ''}",
+            "-DLIVERNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}"
+        if (withCameraProbe) {
+            applicationIdSuffix '.cameraprobe'
+            versionNameSuffix '-camera-probe-apriltag'
+        } else if (withCtTrial) {
+            versionNameSuffix '-ct-viewer'
+        }
+    }
+    if (withCameraProbe) {
+        sourceSets.debug {
+            manifest.srcFile 'src/cameraProbe/AndroidManifest.xml'
+            java.srcDir 'src/cameraProbe/java'
+            res.srcDir 'src/cameraProbe/res'
+            assets.srcDir 'src/cameraProbe/assets'
+        }
     }
 
     externalNativeBuild {

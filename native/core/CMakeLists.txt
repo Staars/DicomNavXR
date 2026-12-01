@@ -5,7 +5,11 @@ add_library(livernav_core INTERFACE)
 target_include_directories(livernav_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(livernav_core INTERFACE cxx_std_20)
 
-add_library(livernav_dicom STATIC dicom_series.cpp dicom_validation.cpp)
+add_library(livernav_dicom STATIC dicom_series.cpp dicom_validation.cpp dicom_reduction.cpp)
+if(ANDROID)
+    # Large imported series still need practical reduction times in Debug APKs.
+    set_source_files_properties(dicom_reduction.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+endif()
 set_target_properties(livernav_dicom PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
 target_link_libraries(livernav_dicom PUBLIC livernav_core)
 target_compile_definitions(livernav_dicom PRIVATE LIVERNAV_ENABLE_DICOM=$<BOOL:${LIVERNAV_ENABLE_DICOM}>)

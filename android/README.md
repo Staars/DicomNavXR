@@ -1,6 +1,6 @@
 # Android-Build für Meta Quest 3
 
-Der Forschungsprototyp zeigt ein synthetisches CT mit Volumenprojektion und drei MPR-Schnitten. Die M1-Stereo-Testszene ist per Startoption verfügbar. Das Debug-APK hat die Paket-ID `org.livernavxr.research` und verwendet `.MainActivity` als immersiven Einstieg.
+Der Forschungsprototyp zeigt lokal ausgewählte DICOM-Serien als zentriertes 3D-Volumen. Die M1-Stereo-Testszene ist per Startoption verfügbar. Das Debug-APK hat die Paket-ID `org.livernavxr.research` und verwendet `.MainActivity` als immersiven Einstieg.
 
 ## Toolchain
 
@@ -53,29 +53,22 @@ adb shell am start -W -a android.intent.action.MAIN \
 ```
 
 Für den immersiven Kaltstart zusätzlich über den Quest-App-Launcher öffnen.
-Die App zeigt die Vorschau mit 128 × 128 × 250 Voxeln. Die
-[Host-Referenzen](../docs/VALIDATION.md) dienen dem Sichtvergleich.
-Den großen Datensatz separat und mit angeschlossenem USB-Debugging starten.
-
-```bash
-adb shell am force-stop org.livernavxr.research
-adb shell am start -W -a android.intent.action.MAIN \
-  -c com.oculus.intent.category.VR -n org.livernavxr.research/.MainActivity \
-  --ez baseline_500mib true
-adb logcat -v threadtime -s LiverNavXR:I
-```
+Die App zeigt **NO DICOM LOADED** und **PRESS A TO LOAD DICOM**.
+**A** am rechten Touch-Controller öffnet die lokale Ordnerauswahl.
+Die [Host-Referenzen und synthetischen Serien](../docs/VALIDATION.md)
+dienen dem Sichtvergleich und den Leistungstests.
 
 Für den Benchmark die tatsächlich gemeldete Bildwiederholrate, die
 Testdauer, den Start-Thermalstatus und die Bewegungsperspektive
-protokollieren. `M2 image` meldet Format, Texturgrenzen und
-Speicherzuweisung. `M2 mip` dokumentiert den Traversierungspfad und die Blocktextur. `M2 frame` trennt CPU-Threadzeit, Wall-Zeit und
+protokollieren. `DICOM image` meldet Format, Texturgrenzen und
+Speicherzuweisung. `DICOM mip` dokumentiert den Traversierungspfad und die Blocktextur. `M2 frame` trennt CPU-Threadzeit, Wall-Zeit und
 Vulkan-Timestamps. In der Wall-Zeit nach `xrWaitFrame` liegen auch
 Synchronisationswartezeiten. `M2 compositor` meldet den tatsächlichen
 Runtime-Zähler, sofern verfügbar. Geschätzte Lücken aus den
 OpenXR-Anzeigezeiten sind eine separate Kennzahl. `M2 thermal` meldet
-Androids Thermalstatus und Headroom, sofern verfügbar. Der große Datensatz
-fordert 90 Hz an, wenn die Runtime diesen Modus anbietet. Maßgeblich ist
-die gemeldete aktive Rate. Die Messungen beziehen sich auf die Debug-APK.
+Androids Thermalstatus und Headroom, sofern verfügbar. Die Anzeige läuft
+mit der aktiven Bildwiederholrate der Runtime. Die Messungen beziehen sich
+auf die Debug-APK.
 
 ### M1-Regressionsmodi
 
@@ -120,7 +113,8 @@ Die erwartete SHA-256 lautet
 `4158ecde05904b075204db1ce07b0f82922dd62ab79586a5ad50cea22e92be08`.
 Der Import muss für einen Regressionstest ohne bereitgestelltes Archiv
 explizit deaktiviert werden. `-PwithDicom=false` erzeugt die Variante
-`0.3.0-nodicom`. Sie ist für M2-Regression und Shader-Prüfung geeignet.
+`0.3.0-nodicom`. Sie zeigt **DICOM IMPORT DISABLED** und unterstützt die
+expliziten M1-Regressionsmodi.
 
 ### Lokale synthetische Serien
 
@@ -151,11 +145,120 @@ werden mit Diagnose abgelehnt.
 
 ### Startoptionen für die Darstellung
 
-`--ez volume_transfer true` aktiviert die Front-to-back-Transferfunktion.
+Der immersive Viewer verwendet beim normalen Start die
+Front-to-back-Transferfunktion. Für einen Vergleich aktiviert
+`--ez volume_mip true` die Maximumintensitätsprojektion.
 Mit `--ez volume_clip true --ei clip_offset_mm 0` wird die Volumenhälfte
 mit negativer lokaler Schichtkoordinate ausgeblendet. `clip_offset_mm`
 verschiebt die Ebene relativ zur Volumenmitte. Für einen neuen Satz
-Startoptionen die App vorher beenden. Der normale Start nutzt weiterhin MIP.
+Startoptionen die App vorher beenden.
+
+Während des Imports zeigt das kopfbezogene Statusfeld die aktuelle Phase.
+Nach jedem erfolgreichen Upload erscheint die Liege in der dann aktuellen
+horizontalen Blickrichtung. Das Fußende startet 60 cm vor dem Betrachter
+und die Oberkante 50 cm unter Augenhöhe.
+
+- **Rechter Daumenstick** bewegt CT und Liege gemeinsam. Nach unten zieht
+  er sie entlang der horizontalen Blickrichtung zurück, nach oben schiebt
+  er sie vor, links und rechts versetzen sie seitlich. Die Szene kann
+  dabei durch die Betrachterposition bewegt werden.
+- **Linkes X** halten und den **rechten Daumenstick** nach oben oder unten
+  bewegen, um CT und Liege gemeinsam zu heben oder zu senken.
+- **Linker Daumenstick** dreht CT und Liege mit links oder rechts um ihre
+  gemeinsame vertikale Achse. Nach oben vergrößert er beide, nach unten
+  verkleinert er sie.
+- **Beide seitlichen Grifftasten** halten und die Controller wie einen
+  gemeinsam gehaltenen Gegenstand drehen. Das CT dreht sich frei um seine
+  Mitte. Solange es gegenüber seiner Auflage gedreht ist, ist die Liege
+  ausgeblendet. Beim Loslassen bleibt das CT in der gewählten Ausrichtung.
+- **RESET** mit einem der sichtbaren Controllerstrahlen anvisieren und
+  den Zeigefinger-Trigger drücken. Die Szene startet erneut vor der
+  aktuellen Kopfposition und horizontalen Blickrichtung. Zoom 1×,
+  CT-Ausrichtung, Hybridfenster, Hautanzeige und HU-Modus werden zurückgesetzt.
+- **HAUT AN / HAUT AUS** schaltet im Hybridmodus die Körperhülle um.
+  Beim Annähern verblasst die sichtbare Hülle und bleibt innerhalb des
+  Körpermodells ausgeblendet. CT und VOI-Rahmen bleiben bedienbar.
+- **Linkes Y** wechselt pro Klick zwischen der Startdarstellung und den
+  HU-Fenstern 120–500, 180–650 und 250–1200 HU. Nach dem letzten
+  Fenster folgt wieder die Startdarstellung. Das aktuelle Fenster
+  steht unter den Schaltflächen. Dieselbe Auswahl wirkt auf das
+  gesamte CT oder auf das Hybrid-VOI. Die Fenster selektieren nach
+  HU und können Strukturen wie Knochen ebenfalls erfassen.
+
+Jeder erfolgreiche Import startet bei 1:1. Der Anzeigezoom reicht von
+0,5× bis 2× und skaliert um die Liegenmitte. Beim Loslassen bleiben
+Position, Ausrichtung und Anzeigezoom im OpenXR-LOCAL-Raum erhalten.
+
+Im Hybridmodus (`load_staged_hybrid=true`) mit einem der beiden
+Touch-Controller auf das CT-Fenster (VOI) zielen. Der Rahmen leuchtet gelb.
+Die seitliche Grifftaste gedrückt halten, den Controller im Raum bewegen
+und die Taste zum Ablegen loslassen. Beim Ziehen ist der Rahmen grün.
+Das Fenster bleibt am CT-Raster ausgerichtet und endet an dessen Rand.
+Bei unterbrochenem Tracking den Griff loslassen und erneut zielen.
+Für die alternative Bedienung den rechten Zeigefinger-Trigger abseits
+der Schaltflächen halten und das Fenster mit den Daumensticks verschieben.
+Diese Geste hat auch bei gehaltenem X Vorrang.
+
+`--ei table_clearance_mm 5` setzt den Abstand der geschätzten posterioren
+Kontaktfläche über der Liegenoberkante in Millimetern. Ohne Angabe gilt
+5 mm. Bei zu wenigen zusammenhängenden Gewebeproben erscheint die Serie
+ohne Liege.
+
+Die reguläre APK und die Trial-APK starten pro Auge mit der vollständigen
+OpenXR-Swapchain-Auflösung, die die Runtime empfiehlt. Für einen separaten
+Vergleich setzt `--ei render_scale_percent 25` beide Maße auf 25 Prozent
+der Empfehlung. Gültig sind ganze Zahlen von 20 bis 100.
+Die Pixelmaße werden abgerundet und betragen mindestens je 1 Pixel.
+Die Projektion übernimmt Pose und Sichtfeld weiterhin aus `xrLocateViews`.
+Im Startprotokoll stehen `OpenXR render_scale_percent` und die tatsächlichen
+Pixelmaße pro Auge. [OpenXR-Bildmaße](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrViewConfigurationView.html) · [OpenXR-Projektion](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrCompositionLayerProjectionView.html)
+
+`--ei dicom_volume_factor` akzeptiert `1`, `2`, `4`, `8` oder `16` für das
+Voxelraster einer über den DICOM-Picker importierten Serie. Die reguläre APK
+verwendet Faktor `1` und damit das volle Raster. Pro Achse wird die Zahl der
+Voxel durch den Faktor geteilt und aufgerundet. Die physische LPS-Ausdehnung
+bleibt erhalten. MIP verwendet das Maximum jeder Ausgabezelle, die
+Transferfunktion ein nach Überlappung gewichtetes Mittel, gerundet auf ganze HU.
+
+Die mit `-PwithCtTrial=true` erzeugte Debug-APK `0.3.0-ct-viewer` startet
+den immersiven DICOM-Viewer für einen Leistungstest mit Volumenfaktor `16`,
+auch aus der Quest-Bibliothek. Das gröbere Raster verliert feine Strukturen.
+Der Vulkan-Offscreen-Test mit der freigegebenen Serie erreichte bei
+1680 × 1760 Pixeln pro Auge in fester Nahperspektive 13,98 ms GPU-Zeit
+pro Stereopaar im 95. Perzentil. Bei 72 Hz stehen 13,89 ms je Bild zur
+Verfügung. Die immersive Bildrate muss auf der Quest gemessen werden.
+Explizite Startparameter überschreiben die Vorgaben für den jeweiligen Lauf.
+
+#### Vorbereiteten CT-Ausschnitt starten
+
+Die Debug-APK mit `-PwithCtTrial=true` lädt bei einem Kaltstart mit
+`--ez load_staged_roi true` einen vorbereiteten Ausschnitt aus dem festen,
+app-privaten Verzeichnis `no_backup/ct-trial-roi`. Der Start erwartet 300
+Dateien `slice-<nummer>.dcm` und prüft das Quellraster von 138 × 138 × 300
+Voxeln vor der Reduktion und dem Upload. Ohne weitere Startparameter
+verwendet dieser Lauf den Faktor 2 und die volle Augenauflösung. Nach der
+Platzierung zeigt die Statusanzeige `ROI 69X69X150`. Die Zahlen geben das
+tatsächlich hochgeladene Raster an. Der normale Ordnerdialog bleibt
+verfügbar und zeigt seine geladenen Raster mit der Kennung `DICOM` an.
+[App-interner Speicher ohne Backup](https://developer.android.com/reference/android/content/Context#getNoBackupFilesDir()) · [Android run-as](https://android.googlesource.com/platform/system/core/+/master/run-as/run-as.cpp)
+
+`roi_dir` auf den vom Mac-Tool `ct_roi` erzeugten Ausschnitt setzen. Der
+ADB-Befehl überträgt das Archiv über die Standardeingabe direkt in das
+private App-Verzeichnis. Er erwartet einen freien Zielordner und veröffentlicht
+ihn erst nach erfolgreicher Extraktion.
+
+```bash
+COPYFILE_DISABLE=1 tar -C "$roi_dir" -cf - . | adb shell -T \
+  'run-as org.livernavxr.research sh -c "set -e; umask 077; mkdir -p no_backup; test ! -e no_backup/ct-trial-roi; mkdir no_backup/ct-trial-roi.incoming; tar -xf - -C no_backup/ct-trial-roi.incoming; mv -T no_backup/ct-trial-roi.incoming no_backup/ct-trial-roi"'
+adb shell am start -S -W -a android.intent.action.MAIN -c com.oculus.intent.category.VR \
+  -n org.livernavxr.research/.MainActivity --ez load_staged_roi true --ei render_scale_percent 100
+```
+
+Das Startprotokoll meldet `M3 unregistered DICOM volume ready`.
+Das Headset zeigt beim Faktor 1 `ROI 138X138X300`. Erst nach der
+Platzierung die Frame-Messwerte der
+immersiven App auswerten. Der vorbereitete Ausschnitt dient als
+geometrisch definierter Ausschnitt der Eingabeserie.
 
 Für einen ausdrücklich gewählten lokalen Quellbaum akzeptiert der
 Gradle-Build auch `-PdcmtkSourceDir=/absoluter/pfad/dcmtk-3.7.0`.
@@ -168,3 +271,63 @@ project_dir="$PWD"
 (cd /absoluter/pfad/dcmtk-3.7.0 &&
   cmake -P "$project_dir/native/core/dcmtk_no_emulator.cmake")
 ```
+
+## M4 · Kameraprobe auf der Quest 3
+
+`-PwithCameraProbe=true` baut das Debug-Paket
+`org.livernavxr.research.cameraprobe` mit der Versionskennung
+`0.3.0-camera-probe-apriltag`. Es kann neben der regulären App installiert
+werden. Der Marker-Detektor verwendet AprilTag v3.4.5 (`94be783`),
+BSD-2-Clause, mit der Familie `tag36h11`. Das APK enthält die unveränderte
+Lizenz als `assets/licenses/AprilTag-BSD-2-Clause.txt`.
+[AprilTag-Release](https://github.com/AprilRobotics/apriltag/releases/tag/v3.4.5) · [Upstream-Lizenz](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/LICENSE.md)
+
+CMake prüft beim Download und bei lokaler Bereitstellung dieselbe
+SHA-256 `3749f48220db78c29c375a373861f4e1f4138e5dbae3c298584e96cfcc556515`.
+Der Offline-Build verwendet das unveränderte [AprilTag-Quellarchiv](https://codeload.github.com/AprilRobotics/apriltag/tar.gz/refs/tags/v3.4.5)
+und hier den optionalen lokalen DCMTK-Quellbaum.
+
+```bash
+./android/gradlew --project-dir android --offline --no-daemon \
+  -PwithCameraProbe=true -PapriltagArchive=/absoluter/pfad/apriltag-v3.4.5.tar.gz \
+  -PdcmtkSourceDir=/absoluter/pfad/dcmtk-3.7.0 :app:assembleDebug
+apk=android/app/build/outputs/apk/debug/app-debug.apk
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+python3 android/verify_apk.py --camera-probe "$apk"
+```
+
+Beide Debug-Builds schreiben an denselben Ausgabepfad. Für beide APKs
+die zuerst gebaute Datei separat ablegen.
+
+Nach Freigabe der Geräteinstallation die geprüfte Probe per ADB installieren
+und die 2D-Diagnose direkt öffnen:
+
+```bash
+adb install -r "$apk"
+adb shell am start -W \
+  -n org.livernavxr.research.cameraprobe/org.livernavxr.research.CameraProbeActivity
+adb logcat -v threadtime -s LiverNavXR-Camera:I
+```
+
+System-Passthrough einschalten und das Headset auf einen leeren Testbereich
+oder ein Phantom richten. Im Diagnosefenster zuerst
+**Request headset camera access** wählen und die Android-Abfrage bestätigen.
+**Start camera probe** startet danach einen einzelnen Burst. Das Log
+meldet Geräte-Build, erkannte Kameraquellen, YUV-Format, Frame-Zeitstempel
+und vorhandene Kalibrierungsmetadaten. `marker_frame` meldet die Anzahl der
+2D-Funde für ein analysiertes Bild. `marker` nennt die ID und die vier
+Ecken als Pixelpaare. `end` zählt analysierte, übersprungene und
+fehlerhafte Bilder. Das [Abnahmeprotokoll](../docs/VALIDATION.md)
+beschreibt die einzelnen Gerätetests.
+
+### Passiven Marker vorbereiten
+
+1. [A4-Druckvorlage für `tag36h11`, ID 0](../docs/fixtures/apriltag-tag36h11-id0-a4.pdf)
+   in Schwarzweiß bei **100 % / tatsächlicher Größe** drucken.
+2. Das äußere schwarze Quadrat horizontal und vertikal nachmessen. Die
+   Sollkante beträgt 80 mm. Den umlaufenden weißen Rand auf dem Blatt
+   lassen und den Ausdruck plan befestigen.
+3. Den Marker in einer leeren Testumgebung oder am Phantom platzieren,
+   gleichmäßig beleuchten und vollständig anvisieren. Einen Burst mit
+   Marker und einen Burst in der leeren Testumgebung starten.
+   Im Positivlauf nach `family=tag36h11 id=0` suchen.

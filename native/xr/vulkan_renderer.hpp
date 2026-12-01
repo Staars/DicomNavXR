@@ -1,7 +1,11 @@
 #pragma once
 
 #include "dicom_series.hpp"
+#include "hybrid_envelope.hpp"
 #include "transform.hpp"
+#include "viewer_direction.hpp"
+#include "viewer_table.hpp"
+#include "viewer_voi.hpp"
 #include "xr_checks.hpp"
 
 #include <android/asset_manager.h>
@@ -12,17 +16,21 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace livernav::xr {
 
 inline constexpr std::size_t eyeCount = 2;
 
-struct VolumeSpace {};
+enum class DicomImportStatus;
+enum class SceneMode { DicomViewer, DicomDisabled, StereoTest, OffscreenBenchmark };
 
 struct VolumeRenderOptions {
     bool transfer = false;
+    bool hybrid = false;
     std::optional<float> clipOffsetMetres;
+    float tableClearanceMetres = defaultTableClearanceMm / millimetresPerMetre;
 };
 
 class VulkanRenderer {
@@ -35,9 +43,19 @@ public:
     void createDevice(XrInstance instance, XrSystemId system);
     XrGraphicsBindingVulkan2KHR graphicsBinding() const;
     bool supportsColorFormat(VkFormat format, bool requireBlend) const;
-    void createScene(VkFormat colorFormat, AAssetManager* assets, const liver::PhantomGeometry* phantom,
-                     VolumeRenderOptions options, const std::function<void()>& pollStartupEvents);
-    void setDicomVolume(const liver::DicomVolume& volume, const std::function<void()>& pollEvents);
+    void createScene(VkFormat colorFormat, AAssetManager* assets, SceneMode mode,
+                     VolumeRenderOptions options);
+    void setDicomVolume(const liver::DicomVolume& volume, const std::function<void(int)>& reportProgress,
+                        const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
+                        const std::optional<HybridEnvelope>& envelope = std::nullopt);
+    void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
+    bool locateViewerTable(const XrPosef& headInLocalSpace);
+    void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
+                          bool cycleVessels, std::chrono::duration<float> framePeriod);
+    void cancelViewerInteraction();
+    void changeViewerLocalSpace(std::optional<XrPosef> localInPreviousSpace);
+    void updateViewerPresentation(const std::array<XrView, eyeCount>& viewsInLocalSpace,
+                                  const XrPosef& headInLocalSpace);
     void createEye(std::size_t eye, VkExtent2D extent,
                    const std::vector<XrSwapchainImageVulkan2KHR>& images);
     std::optional<double> draw(std::size_t eye, uint32_t imageIndex, const XrView& viewInLocalSpace,
@@ -45,6 +63,10 @@ public:
     void destroyEyeTargets() noexcept;
 
 private:
+    friend class OffscreenCtBenchmark;
+
+    using ShaderReader = std::function<std::vector<uint32_t>(const char*)>;
+
     struct Target {
         VkImageView color = VK_NULL_HANDLE;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
@@ -73,11 +95,21 @@ private:
         VkDevice device;
         VolumeTexture voxels;
         VolumeTexture brickMaxima;
+        VkBuffer tableBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory tableMemory = VK_NULL_HANDLE;
+        TableDraw table;
         Transform<LocalSpace, VolumeSpace> localFromVolume;
         Transform<VolumeSpace, LocalSpace> volumeFromLocal;
         std::array<float, 4> extentMetres{};
-        bool imported = false;
+        std::string gridLabel;
+        std::optional<ViewerVoi> voi;
+        std::vector<std::array<float, 3>> envelopeVertices;
+        std::optional<HybridEnvelopeSurface> envelopeSurface;
     };
+
+    static constexpr std::array<std::array<std::uint16_t, 2>, 4> viewerVesselWindows{{
+        {0, 0}, {120, 500}, {180, 650}, {250, 1200},
+    }};
 
     struct Geometry {
         explicit Geometry(VkDevice device) : device(device) {}
@@ -90,20 +122,47 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         uint32_t sceneVertices = 0;
         uint32_t statusVertices = 0;
+        uint32_t directionVertices = 0;
+        uint32_t envelopeVertices = 0;
+        uint32_t frameVertices = 0;
+
+        struct Range {
+            uint32_t first = 0;
+            uint32_t count = 0;
+        };
+        std::array<std::array<Range, 4>, viewerButtons.size()> buttons;
+        std::array<Range, 2> aimBeams;
+        std::array<Range, viewerVesselWindows.size()> vesselLabels;
     };
 
+    enum class PipelineKind { Geometry, Volume, Vessels, Envelope };
+
+    struct ViewerAim {
+        Transform<LocalSpace, ControllerAimSpace> localFromAim;
+        std::optional<ViewerButtonHit> button;
+    };
+
+    void selectGraphicsQueue(const VkPhysicalDeviceProperties& deviceProperties);
+    void createCommandResources();
+    void createScene(VkFormat colorFormat, const ShaderReader& readShader, SceneMode mode,
+                     VolumeRenderOptions options);
     void createRenderPass();
-    void createPipeline(AAssetManager* assets);
-    VkPipeline createGraphicsPipeline(AAssetManager* assets, VkPipelineLayout layout, bool phantom);
-    std::unique_ptr<Geometry> createGeometry(const Volume* volume);
+    void createPipeline(const ShaderReader& readShader);
+    VkPipeline createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,
+                                      PipelineKind kind);
+    std::unique_ptr<Geometry> createGeometry(const Volume* volume, DicomImportStatus status,
+                                             int progressPercent = -1);
     void createVolumeTextures(Volume& volume, liver::Extent3u dimensions);
     void createVolumeTexture(Volume& volume, VkExtent3D extent, VkDeviceSize maxResourceSize,
                              bool bricks);
     void uploadVolume(Volume& volume, liver::Extent3u dimensions,
-                      const std::function<void(uint32_t, std::span<int16_t>)>& fillSlice,
-                      const std::function<void()>& pollEvents);
+                      std::span<const int16_t> voxels,
+                      const std::function<void(int)>& reportProgress);
     void createVolumeDescriptors();
+    void createTableUniform(Volume& volume);
     void writeVolumeDescriptors(const Volume& volume);
+    void updateViewerVolumePose(Volume& volume) const;
+    void resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head);
     void beginCommands();
     void submitCommands();
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect,
@@ -126,14 +185,31 @@ private:
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkPipelineLayout phantomPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline phantomPipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout volumePipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline volumePipeline_ = VK_NULL_HANDLE;
+    VkPipeline vesselPipeline_ = VK_NULL_HANDLE;
+    VkPipeline envelopePipeline_ = VK_NULL_HANDLE;
     std::unique_ptr<Volume> volume_;
     VkSampler volumeSampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout volumeSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool volumeDescriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet volumeDescriptor_ = VK_NULL_HANDLE;
+    SceneMode sceneMode_ = SceneMode::DicomDisabled;
     VolumeRenderOptions volumeOptions_;
+    std::optional<Transform<LocalSpace, TableSpace>> localFromTable_;
+    float viewerZoom_ = viewerDefaultZoom;
+    ViewerRotation viewerRotation_ = viewerDefaultRotation;
+    ViewerVolumeGrab viewerVolumeGrab_;
+    std::array<ViewerButtonTrigger, 2> viewerButtonTriggers_;
+    std::array<std::optional<ViewerAim>, 2> viewerAims_;
+    std::size_t viewerVesselWindow_ = 0;
+    bool viewerSkinEnabled_ = true;
+    float viewerSkinVisibility_ = 0.0f;
+    ViewerVoiGrab viewerVoiGrab_;
+    VoiFrameStyle voiFrameStyle_ = VoiFrameStyle::Idle;
+    std::optional<Transform<HeadSpace, DirectionArrowSpace>> headFromDirectionArrow_;
+    DicomImportStatus dicomImportStatus_{};
+    int dicomProgressPercent_ = -1;
     std::unique_ptr<Geometry> geometry_;
     std::array<Eye, eyeCount> eyes_;
 };

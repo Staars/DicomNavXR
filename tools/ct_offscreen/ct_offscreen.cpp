@@ -1,0 +1,547 @@
+#include "vulkan_renderer.hpp"
+
+#include "dicom_reduction.hpp"
+#include "scene.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <string_view>
+
+namespace livernav::xr {
+namespace {
+
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+constexpr VkFormat colorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+constexpr uint32_t warmupPairs = 12;
+
+double millisecondsSince(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+std::vector<uint32_t> readShaderFile(const fs::path& directory, const char* assetPath) {
+    const fs::path path = directory / fs::path(assetPath).filename();
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto size = file.tellg();
+    if (size < std::streamoff{4} || size > std::numeric_limits<int>::max() || size % 4 != 0) {
+        throw std::runtime_error("Cannot read SPIR-V file: " + path.string());
+    }
+    std::vector<uint32_t> words(static_cast<std::size_t>(size) / sizeof(uint32_t));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(words.data()), size)) {
+        throw std::runtime_error("Cannot read SPIR-V file: " + path.string());
+    }
+    return words;
+}
+
+uint32_t positiveInteger(std::string_view text) {
+    uint32_t value = 0;
+    const auto end = text.data() + text.size();
+    const auto [ptr, error] = std::from_chars(text.data(), end, value);
+    if (error != std::errc{} || ptr != end || value == 0) {
+        throw std::runtime_error("Expected a positive integer");
+    }
+    return value;
+}
+
+std::vector<fs::path> dicomFiles(const fs::path& directory) {
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".dcm") {
+            files.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+void printTiming(const char* name, std::vector<double>& times) {
+    std::ranges::sort(times);
+    const auto percentile = [&times](double fraction) {
+        return times[static_cast<std::size_t>(std::ceil(fraction * times.size())) - 1];
+    };
+    std::cout << ' ' << name << "_p50_ms=" << percentile(0.5)
+              << ' ' << name << "_p95_ms=" << percentile(0.95)
+              << ' ' << name << "_max_ms=" << times.back();
+}
+
+}  // namespace
+
+class OffscreenCtBenchmark {
+public:
+    explicit OffscreenCtBenchmark(fs::path shaders, VkExtent2D extent)
+        : readShader_([shaders](const char* path) { return readShaderFile(shaders, path); }), extent_(extent) {}
+
+    ~OffscreenCtBenchmark() {
+        const auto device = renderer_.device_;
+        if (device == VK_NULL_HANDLE) {
+            return;
+        }
+        renderer_.destroyEyeTargets();
+        for (const auto& target : colors_) {
+            vkDestroyImage(device, target.image, nullptr);
+            vkFreeMemory(device, target.memory, nullptr);
+        }
+        vkDestroyBuffer(device, readback_, nullptr);
+        vkFreeMemory(device, readbackMemory_, nullptr);
+    }
+
+    void initialize(SceneMode mode = SceneMode::OffscreenBenchmark, VolumeRenderOptions options = {}) {
+        createDevice();
+        if (!renderer_.supportsColorFormat(colorFormat, true)) {
+            throw std::runtime_error("Vulkan device does not support RGBA8 sRGB color attachment blending");
+        }
+        renderer_.createScene(colorFormat, readShader_, mode, options);
+        createTargets();
+    }
+
+    void upload(const liver::DicomVolume& volume, const std::optional<TissueBounds>& tissueBounds = std::nullopt) {
+        const auto uploadStart = Clock::now();
+        renderer_.setDicomVolume(volume, [](int) {}, tissueBounds);
+        std::cout << "dicom_upload_ms=" << millisecondsSince(uploadStart) << '\n';
+    }
+
+    void setCloseViewerPose() {
+        constexpr XrPosef initialHead{.orientation = {0, 0, 0, 1}, .position = {0, 0, 0}};
+        if (!renderer_.locateViewerTable(initialHead)) {
+            throw std::runtime_error("Cannot place the DICOM viewer scene");
+        }
+        const auto& volume = *renderer_.volume_;
+        const auto& couch = volume.table;
+        const auto& localFromTable = renderer_.localFromTable_->matrix;
+        const auto& tableFromVolume = couch.tableFromVolume.matrix;
+        const auto& extent = volume.extentMetres;
+        const bool hasCouch = couch.minimum[3] != 0.0f;
+        const float volumeRight = tableFromVolume[12] + 0.5f * (
+            std::abs(tableFromVolume[0]) * extent[0] + std::abs(tableFromVolume[4]) * extent[1] +
+            std::abs(tableFromVolume[8]) * extent[2]);
+        const float rightEdge = hasCouch ? std::max(couch.maximum[0], volumeRight) : volumeRight;
+        constexpr float benchmarkSideGapMetres = 0.25f;
+        const float sideX = rightEdge + benchmarkSideGapMetres;
+        const float eyeY = (hasCouch ? couch.maximum[1] : tableFromVolume[13]) + viewerTableTopBelowEyeMetres;
+        const float run = sideX - tableFromVolume[12];
+        const float drop = eyeY - tableFromVolume[13];
+        const float halfPitch = -0.5f * std::atan2(drop, run);
+        constexpr float sinCosHalfYaw = 0.707106781f;
+        const float sinPitch = std::sin(halfPitch) * sinCosHalfYaw;
+        const float cosPitch = std::cos(halfPitch) * sinCosHalfYaw;
+        viewerHead_ = XrPosef{
+            .orientation = {sinPitch, cosPitch, -sinPitch, cosPitch},
+            .position = {localFromTable[12] + sideX, localFromTable[13] + eyeY,
+                         localFromTable[14] + tableFromVolume[14]},
+        };
+        std::cout << "viewer_couch_present=" << hasCouch << " side_gap_m=" << benchmarkSideGapMetres
+                  << " center_distance_m=" << std::hypot(run, drop) << '\n';
+    }
+
+    void run(const char* name, VolumeRenderOptions options, uint32_t samples) {
+        if (options.transfer != renderer_.volumeOptions_.transfer ||
+            options.clipOffsetMetres != renderer_.volumeOptions_.clipOffsetMetres) {
+            renderer_.volumeOptions_ = options;
+            const VkPipeline replacement = renderer_.createGraphicsPipeline(
+                readShader_, renderer_.volumePipelineLayout_, VulkanRenderer::PipelineKind::Volume);
+            vkDestroyPipeline(renderer_.device_, renderer_.volumePipeline_, nullptr);
+            renderer_.volumePipeline_ = replacement;
+        }
+
+        std::cout << "running=" << name << std::endl;
+        for (uint32_t i = 0; i < warmupPairs; ++i) {
+            drawPair();
+        }
+        std::vector<double> left, right, stereo, wall;
+        for (auto* times : {&left, &right, &stereo, &wall}) {
+            times->reserve(samples);
+        }
+        for (uint32_t i = 0; i < samples; ++i) {
+            const auto start = Clock::now();
+            const auto [leftMs, rightMs] = drawPair();
+            wall.push_back(millisecondsSince(start));
+            left.push_back(leftMs);
+            right.push_back(rightMs);
+            stereo.push_back(leftMs + rightMs);
+        }
+        const auto leftImage = readback(0);
+        const auto rightImage = readback(1);
+        std::cout << "mode=" << name << " stereo_samples=" << samples;
+        printTiming("left_gpu", left);
+        printTiming("right_gpu", right);
+        printTiming("stereo_gpu_sum", stereo);
+        printTiming("stereo_wall", wall);
+        printReadback("left", leftImage);
+        printReadback("right", rightImage);
+        std::cout << std::endl;
+    }
+
+    void verifyViewerTable() {
+        constexpr liver::Extent3u dimensions{13, 15, 14};
+        const liver::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {100, -30, 500},
+                                                  {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        liver::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 14, -1000)};
+        const auto index = [](int x, int y, int z) { return (z * 15 + y) * 13 + x; };
+        for (int z = 3; z <= 9; ++z) {
+            for (int y = 1; y <= 5; ++y) {
+                for (int x = 2; x <= 7; ++x) {
+                    volume.hu[index(x, y, z)] = 0;
+                }
+            }
+        }
+        for (int x = 8; x <= 10; ++x) {
+            volume.hu[index(x, 3, 7)] = 150;
+        }
+        const auto bounds = sampleTissueBounds(volume);
+        constexpr XrPosef startup{.orientation = {0, 0.707106781f, 0, 0.707106781f}, .position = {3, 2, 4}};
+        constexpr XrPosef anchor{
+            .orientation = {0, 0, 0, 1}, .position = {0, 0.495f, 0.58f + viewerFootDistanceMetres},
+        };
+        if (renderer_.locateViewerTable(startup)) {
+            throw std::runtime_error("An empty viewer must not anchor the couch");
+        }
+        renderer_.setDicomVolume(volume, [](int) {}, bounds);
+        if (renderer_.localFromTable_ || !renderer_.locateViewerTable(anchor) || renderer_.locateViewerTable(startup)) {
+            throw std::runtime_error("The couch must take the pose after upload and remain anchored as the viewer moves");
+        }
+        const auto drawFromAbove = [&] {
+            std::array<Readback, eyeCount> views{};
+            for (std::size_t eye = 0; eye < views.size(); ++eye) {
+                views[eye] = drawTableView(eye, 0.45f, eye == 0 ? -0.005f : 0.005f);
+            }
+            return views;
+        };
+        const auto reference = drawFromAbove();
+        // Insert dense voxels inside the table under the same two rays. The front
+        // tissue is translucent, so the reference changes if the ray is not cut.
+        volume.hu[index(4, 7, 6)] = 1200;
+        renderer_.setDicomVolume(volume, [](int) {}, bounds);
+        if (renderer_.localFromTable_ || !renderer_.locateViewerTable(anchor)) {
+            throw std::runtime_error("The replacement volume must use a fresh tracked pose");
+        }
+        const auto occluded = drawFromAbove();
+        for (std::size_t eye = 0; eye < reference.size(); ++eye) {
+            const auto& rgba = reference[eye].center;
+            if (reference[eye].hash != occluded[eye].hash || rgba[0] <= rgba[2]) {
+                throw std::runtime_error("Table must hide buried tissue while showing tissue above it");
+            }
+            const auto underside = drawTableView(eye, -0.45f, eye == 0 ? -0.005f : 0.005f);
+            if (underside.center[2] <= underside.center[0] || underside.center[3] != 255) {
+                throw std::runtime_error("Opaque table must hide tissue from below");
+            }
+        }
+        std::cout << "viewer_table_occlusion=passed eyes=2\n";
+    }
+
+private:
+    struct ColorTarget {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+
+    struct Readback {
+        uint64_t hash;
+        std::array<uint8_t, 4> center;
+    };
+
+    Readback drawTableView(std::size_t eye, float height, float offset) {
+        constexpr float halfTurn = 0.707106781f;
+        const XrPosef pose{.orientation = {height > 0 ? -halfTurn : halfTurn, 0, 0, halfTurn},
+                           .position = {-0.04f + offset, height, 0.002f}};
+        const XrView view{.type = XR_TYPE_VIEW, .pose = pose, .fov = {-0.6f, 0.6f, 0.6f, -0.6f}};
+        renderer_.draw(eye, 0, view, pose, true);
+        return readback(eye);
+    }
+
+    void createDevice() {
+        constexpr VkApplicationInfo application{
+            .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+            .pApplicationName = "LiverNavXR offscreen CT benchmark",
+            .apiVersion = VK_API_VERSION_1_0,
+        };
+        const VkInstanceCreateInfo instanceInfo{
+            .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            .pApplicationInfo = &application,
+        };
+        checkVk(vkCreateInstance(&instanceInfo, nullptr, &renderer_.instance_), "vkCreateInstance");
+        uint32_t count = 0;
+        checkVk(vkEnumeratePhysicalDevices(renderer_.instance_, &count, nullptr), "vkEnumeratePhysicalDevices");
+        std::vector<VkPhysicalDevice> devices(count);
+        checkVk(vkEnumeratePhysicalDevices(renderer_.instance_, &count, devices.data()), "vkEnumeratePhysicalDevices");
+        if (count == 0) {
+            throw std::runtime_error("Vulkan loader exposes no physical device");
+        }
+        renderer_.physicalDevice_ = devices.front();
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(renderer_.physicalDevice_, &properties);
+        renderer_.selectGraphicsQueue(properties);
+        if (renderer_.timestampBits_ == 0) {
+            throw std::runtime_error("Vulkan graphics queue lacks GPU timestamps");
+        }
+        if (extent_.width > properties.limits.maxFramebufferWidth ||
+            extent_.height > properties.limits.maxFramebufferHeight) {
+            throw std::runtime_error("Requested dimensions exceed Vulkan framebuffer limits");
+        }
+        const float priority = 1.0f;
+        const VkDeviceQueueCreateInfo queueInfo{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            .queueFamilyIndex = renderer_.queueFamily_,
+            .queueCount = 1,
+            .pQueuePriorities = &priority,
+        };
+        const VkDeviceCreateInfo deviceInfo{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &queueInfo,
+        };
+        checkVk(vkCreateDevice(renderer_.physicalDevice_, &deviceInfo, nullptr, &renderer_.device_),
+                "vkCreateDevice");
+        renderer_.createCommandResources();
+        std::cout << "vulkan_device=" << std::quoted(properties.deviceName)
+                  << " device_type=" << properties.deviceType
+                  << " vendor_id=" << properties.vendorID << " device_id=" << properties.deviceID
+                  << " driver_version=" << properties.driverVersion
+                  << " timestamp_bits=" << renderer_.timestampBits_
+                  << " timestamp_period_ns=" << renderer_.timestampPeriodNs_ << '\n';
+    }
+
+    VkDeviceMemory allocate(VkMemoryRequirements requirements, VkMemoryPropertyFlags flags) {
+        const VkMemoryAllocateInfo info{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize = requirements.size,
+            .memoryTypeIndex = renderer_.memoryType(requirements.memoryTypeBits, flags),
+        };
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        checkVk(vkAllocateMemory(renderer_.device_, &info, nullptr, &memory), "vkAllocateMemory (offscreen)");
+        return memory;
+    }
+
+    void createTargets() {
+        const auto device = renderer_.device_;
+        const VkImageCreateInfo imageInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = colorFormat,
+            .extent = {extent_.width, extent_.height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+        for (std::size_t i = 0; i < colors_.size(); ++i) {
+            auto& color = colors_[i];
+            checkVk(vkCreateImage(device, &imageInfo, nullptr, &color.image), "vkCreateImage (offscreen color)");
+            VkMemoryRequirements requirements{};
+            vkGetImageMemoryRequirements(device, color.image, &requirements);
+            color.memory = allocate(requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            checkVk(vkBindImageMemory(device, color.image, color.memory, 0), "vkBindImageMemory (offscreen color)");
+            renderer_.createEye(i, extent_, {{.type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR, .image = color.image}});
+        }
+
+        const VkBufferCreateInfo bufferInfo{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = imageBytes(),
+            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        checkVk(vkCreateBuffer(device, &bufferInfo, nullptr, &readback_), "vkCreateBuffer (offscreen readback)");
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(device, readback_, &requirements);
+        readbackMemory_ = allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        checkVk(vkBindBufferMemory(device, readback_, readbackMemory_, 0), "vkBindBufferMemory (offscreen readback)");
+    }
+
+    std::array<double, eyeCount> drawPair() {
+        constexpr XrPosef fixedHead{.orientation = {0, 0, 0, 1}, .position = {-0.41f, 0.06f, 0}};
+        constexpr float centerDistanceMetres = 1.45f;
+        constexpr float halfFovRadians = 0.65f;
+        const XrPosef head = viewerHead_.value_or(fixedHead);
+        const auto headOrientation = localFromHead(head).matrix;
+        const float halfFovTangent = std::tan(halfFovRadians);
+        std::array<double, eyeCount> timings{};
+        for (std::size_t i = 0; i < timings.size(); ++i) {
+            const float offsetMetres = i == 0 ? -0.032f : 0.032f;
+            const float shift = viewerHead_ ? 0.0f : offsetMetres / centerDistanceMetres;
+            XrView view{
+                .type = XR_TYPE_VIEW,
+                .pose = head,
+                .fov = {std::atan(-halfFovTangent - shift), std::atan(halfFovTangent - shift),
+                        halfFovRadians, -halfFovRadians},
+            };
+            view.pose.position.x += headOrientation[0] * offsetMetres;
+            view.pose.position.y += headOrientation[1] * offsetMetres;
+            view.pose.position.z += headOrientation[2] * offsetMetres;
+            const auto elapsed = renderer_.draw(i, 0, view, head, viewerHead_.has_value());
+            if (!elapsed || !std::isfinite(*elapsed) || *elapsed <= 0) {
+                throw std::runtime_error("Vulkan renderer did not return a positive GPU timing");
+            }
+            timings[i] = *elapsed;
+        }
+        return timings;
+    }
+
+    VkDeviceSize imageBytes() const {
+        return VkDeviceSize{extent_.width} * extent_.height * 4;
+    }
+
+    Readback readback(std::size_t eye) {
+        const VkImageMemoryBarrier transfer{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = colors_.at(eye).image,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        const VkBufferImageCopy region{
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageExtent = {extent_.width, extent_.height, 1},
+        };
+        const VkMemoryBarrier hostRead{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+        };
+        renderer_.beginCommands();
+        vkCmdPipelineBarrier(renderer_.commands_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &transfer);
+        vkCmdCopyImageToBuffer(renderer_.commands_, colors_[eye].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               readback_, 1, &region);
+        vkCmdPipelineBarrier(renderer_.commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &hostRead, 0, nullptr, 0, nullptr);
+        renderer_.submitCommands();
+
+        void* mapped = nullptr;
+        const auto bytes = imageBytes();
+        checkVk(vkMapMemory(renderer_.device_, readbackMemory_, 0, bytes, 0, &mapped), "vkMapMemory (readback)");
+        const auto* pixels = static_cast<const uint8_t*>(mapped);
+        Readback output{.hash = 14695981039346656037ULL};
+        for (const auto byte : std::span(pixels, bytes)) {
+            output.hash = (output.hash ^ byte) * 1099511628211ULL;
+        }
+        const auto centerPixel = (std::size_t{extent_.height / 2} * extent_.width + extent_.width / 2) * 4;
+        std::copy_n(pixels + centerPixel, output.center.size(), output.center.begin());
+        vkUnmapMemory(renderer_.device_, readbackMemory_);
+        return output;
+    }
+
+    static void printReadback(const char* eye, const Readback& image) {
+        const auto& [r, g, b, a] = image.center;
+        std::cout << ' ' << eye << "_rgba_fnv1a64=" << std::hex << image.hash << std::dec
+                  << ' ' << eye << "_center_rgba=" << int(r) << ',' << int(g) << ',' << int(b) << ',' << int(a);
+    }
+
+    VulkanRenderer renderer_;
+    VulkanRenderer::ShaderReader readShader_;
+    VkExtent2D extent_;
+    std::optional<XrPosef> viewerHead_;
+    std::array<ColorTarget, eyeCount> colors_{};
+    VkBuffer readback_ = VK_NULL_HANDLE;
+    VkDeviceMemory readbackMemory_ = VK_NULL_HANDLE;
+};
+
+int benchmarkMain(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-viewer-table") {
+        OffscreenCtBenchmark benchmark(argv[2], {256, 256});
+        benchmark.initialize(SceneMode::DicomViewer, {.transfer = true});
+        benchmark.verifyViewerTable();
+        return 0;
+    }
+    if (argc < 3 || argc == 4 || argc > 8) {
+        std::cerr << "Usage: ct_offscreen <synthetic-dicom-dir> <shader-dir>"
+                     " [width height [samples [volume_factor=1|2|4|8|16 [viewer-close]]]]\n"
+                     "       ct_offscreen --verify-viewer-table <shader-dir>\n";
+        return 2;
+    }
+    const VkExtent2D extent = argc >= 5 ? VkExtent2D{positiveInteger(argv[3]), positiveInteger(argv[4])}
+                                        : VkExtent2D{1024, 1024};
+    const uint32_t samples = argc >= 6 ? positiveInteger(argv[5]) : 60;
+    const uint32_t factor = argc >= 7 ? positiveInteger(argv[6]) : 1;
+    if (!liver::valid_dicom_reduction_factor(factor)) {
+        throw std::runtime_error("DICOM reduction factor must be 1, 2, 4, 8 or 16");
+    }
+    const bool closeViewer = argc == 8 && std::string_view(argv[7]) == "viewer-close";
+    if (argc == 8 && !closeViewer) {
+        throw std::runtime_error("Expected viewer-close as the final argument");
+    }
+    const auto files = dicomFiles(argv[1]);
+    const auto start = Clock::now();
+    auto import = liver::import_dicom_series(files);
+    if (!import.volume) {
+        throw std::runtime_error("Synthetic series import failed: " + import.diagnostic);
+    }
+    const auto& [width, height, depth] = import.volume->geometry.dimensions;
+    const auto& spacing = import.volume->geometry.spacing;
+    std::cout << std::fixed << std::setprecision(3)
+              << "dicom_dimensions=" << width << 'x' << height << 'x' << depth
+              << " spacing_mm=" << spacing.x << ',' << spacing.y << ',' << spacing.z
+              << " hu_bytes=" << import.volume->hu.size() * sizeof(int16_t)
+              << " dicom_import_ms=" << millisecondsSince(start) << '\n'
+              << "eye_extent=" << extent.width << 'x' << extent.height << " color=R8G8B8A8_SRGB"
+              << " warmup_stereo_pairs=" << warmupPairs << " clip_offset_mm=" << (closeViewer ? "off" : "0")
+              << " camera_profile=" << (closeViewer ? "viewer-close" : "fixed-reference") << '\n';
+    OffscreenCtBenchmark benchmark(argv[2], extent);
+    benchmark.initialize(closeViewer ? SceneMode::DicomViewer : SceneMode::OffscreenBenchmark,
+                         {.transfer = closeViewer});
+    const auto tissueBounds = closeViewer ? sampleTissueBounds(*import.volume) : std::nullopt;
+    const auto uploadReduced = [&](liver::DicomReductionFilter filter, const char* name) {
+        const auto reductionStart = Clock::now();
+        const auto reduced = liver::reduce_dicom_volume(*import.volume, factor, filter);
+        const auto [x, y, z] = reduced.geometry.dimensions;
+        const auto [sx, sy, sz] = reduced.geometry.spacing;
+        std::cout << "dicom_reduction_factor=" << factor << " filter=" << name
+                  << " rendered_dimensions=" << x << 'x' << y << 'x' << z
+                  << " rendered_spacing_mm=" << sx << ',' << sy << ',' << sz
+                  << " rendered_hu_bytes=" << reduced.hu.size() * sizeof(int16_t)
+                  << " dicom_reduction_ms=" << millisecondsSince(reductionStart) << '\n';
+        benchmark.upload(reduced, tissueBounds);
+    };
+    if (closeViewer) {
+        if (factor == 1) {
+            benchmark.upload(*import.volume, tissueBounds);
+        } else {
+            uploadReduced(liver::DicomReductionFilter::Mean, "mean");
+        }
+        import.volume.reset();
+        benchmark.setCloseViewerPose();
+        benchmark.run("viewer_transfer", {.transfer = true}, samples);
+        return 0;
+    }
+    if (factor == 1) {
+        benchmark.upload(*import.volume);
+        import.volume.reset();
+    } else {
+        uploadReduced(liver::DicomReductionFilter::Maximum, "maximum");
+    }
+    benchmark.run("mip", {}, samples);
+    benchmark.run("mip_clipped", {.clipOffsetMetres = 0.0f}, samples);
+    if (factor != 1) {
+        uploadReduced(liver::DicomReductionFilter::Mean, "mean");
+        import.volume.reset();
+    }
+    benchmark.run("transfer", {.transfer = true}, samples);
+    benchmark.run("transfer_clipped", {.transfer = true, .clipOffsetMetres = 0.0f}, samples);
+    return 0;
+}
+
+}  // namespace livernav::xr
+
+int main(int argc, char** argv) {
+    try {
+        return livernav::xr::benchmarkMain(argc, argv);
+    } catch (const std::exception& error) {
+        std::cerr << "ct_offscreen: " << error.what() << '\n';
+        return 1;
+    }
+}

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cinttypes>
+#include <cstring>
 #include <span>
 
 namespace livernav::xr {
@@ -34,11 +35,37 @@ struct StagingBuffer {
 }  // namespace
 
 VulkanRenderer::Volume::~Volume() {
+    vkDestroyBuffer(device, tableBuffer, nullptr);
+    vkFreeMemory(device, tableMemory, nullptr);
     for (const auto& texture : {voxels, brickMaxima}) {
         vkDestroyImageView(device, texture.view, nullptr);
         vkDestroyImage(device, texture.image, nullptr);
         vkFreeMemory(device, texture.memory, nullptr);
     }
+}
+
+void VulkanRenderer::createTableUniform(Volume& volume) {
+    const VkBufferCreateInfo buffer{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = sizeof(TableDraw),
+        .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    checkVk(vkCreateBuffer(device_, &buffer, nullptr, &volume.tableBuffer), "vkCreateBuffer (table uniform)");
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(device_, volume.tableBuffer, &requirements);
+    const VkMemoryAllocateInfo memory{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = requirements.size,
+        .memoryTypeIndex = memoryType(requirements.memoryTypeBits,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+    };
+    checkVk(vkAllocateMemory(device_, &memory, nullptr, &volume.tableMemory), "vkAllocateMemory (table uniform)");
+    checkVk(vkBindBufferMemory(device_, volume.tableBuffer, volume.tableMemory, 0), "vkBindBufferMemory (table uniform)");
+    void* mapped = nullptr;
+    checkVk(vkMapMemory(device_, volume.tableMemory, 0, sizeof(TableDraw), 0, &mapped), "vkMapMemory (table uniform)");
+    std::memcpy(mapped, &volume.table, sizeof(TableDraw));
+    vkUnmapMemory(device_, volume.tableMemory);
 }
 
 void VulkanRenderer::createVolumeTextures(Volume& volume, liver::Extent3u dimensions) {
@@ -51,26 +78,16 @@ void VulkanRenderer::createVolumeTextures(Volume& volume, liver::Extent3u dimens
     const VkResult support = vkGetPhysicalDeviceImageFormatProperties(
         physicalDevice_, volumeFormat, VK_IMAGE_TYPE_3D, VK_IMAGE_TILING_OPTIMAL, volumeUsage, 0,
         &imageProperties);
-    if (!volume.imported) {
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 image format=R16_SINT features=0x%" PRIx32 " result=%d "
-                            "extent=%ux%ux%u max_extent=%ux%ux%u voxel_bytes=%" PRIu64 " max_resource_bytes=%" PRIu64,
-                            formatProperties.optimalTilingFeatures, support, extent.width, extent.height, extent.depth,
-                            imageProperties.maxExtent.width, imageProperties.maxExtent.height,
-                            imageProperties.maxExtent.depth, voxelBytes, imageProperties.maxResourceSize);
-    }
+    __android_log_print(ANDROID_LOG_INFO, logTag,
+                        "DICOM image format=R16_SINT features=0x%" PRIx32 " result=%d "
+                        "max_extent=%ux%ux%u max_resource_bytes=%" PRIu64,
+                        formatProperties.optimalTilingFeatures, support,
+                        imageProperties.maxExtent.width, imageProperties.maxExtent.height,
+                        imageProperties.maxExtent.depth, imageProperties.maxResourceSize);
     checkVk(support, "R16_SINT 3D sampled/transfer-destination image support");
     if (extent.width > imageProperties.maxExtent.width || extent.height > imageProperties.maxExtent.height ||
         extent.depth > imageProperties.maxExtent.depth || voxelBytes > imageProperties.maxResourceSize) {
         throw std::runtime_error("Requested volume exceeds the Vulkan 3D image format limits");
-    }
-    if (!volume.imported) {
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 image spacing_mm=%.3fx%.3fx%.3f extent_m=%.3fx%.3fx%.3f",
-                            volume.extentMetres[0] * 1000.0 / dimensions.x,
-                            volume.extentMetres[1] * 1000.0 / dimensions.y,
-                            volume.extentMetres[2] * 1000.0 / dimensions.z,
-                            volume.extentMetres[0], volume.extentMetres[1], volume.extentMetres[2]);
     }
 
     const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
@@ -94,7 +111,7 @@ void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    checkVk(vkCreateImage(device_, &image, nullptr, &texture.image), "vkCreateImage (phantom texture)");
+    checkVk(vkCreateImage(device_, &image, nullptr, &texture.image), "vkCreateImage (volume texture)");
 
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(device_, texture.image, &requirements);
@@ -106,33 +123,26 @@ void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
     VkPhysicalDeviceMemoryProperties physicalMemory{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &physicalMemory);
     const uint32_t imageHeap = physicalMemory.memoryTypes[memory.memoryTypeIndex].heapIndex;
-    if (!volume.imported && !bricks) {
+    if (!bricks) {
         for (uint32_t i = 0; i < physicalMemory.memoryHeapCount; ++i) {
             const auto& heap = physicalMemory.memoryHeaps[i];
             __android_log_print(ANDROID_LOG_INFO, logTag,
-                                "M2 image heap=%u heap_bytes=%" PRIu64 " device_local=%d image_heap=%d",
+                                "DICOM image heap=%u heap_bytes=%" PRIu64 " device_local=%d image_heap=%d",
                                 i, heap.size, (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0, i == imageHeap);
         }
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 image allocation_bytes=%" PRIu64 " alignment_bytes=%" PRIu64 " memory_type=%u",
-                            requirements.size, requirements.alignment, memory.memoryTypeIndex);
-    } else if (!volume.imported) {
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 mip brick_allocation_bytes=%" PRIu64 " alignment_bytes=%" PRIu64 " memory_type=%u",
-                            requirements.size, requirements.alignment, memory.memoryTypeIndex);
     }
     if (requirements.size > maxResourceSize ||
         requirements.size > physicalMemory.memoryHeaps[imageHeap].size) {
         throw std::runtime_error("Requested volume allocation exceeds the Vulkan image or heap limit");
     }
-    checkVk(vkAllocateMemory(device_, &memory, nullptr, &texture.memory), "vkAllocateMemory (phantom texture)");
-    checkVk(vkBindImageMemory(device_, texture.image, texture.memory, 0), "vkBindImageMemory (phantom texture)");
+    checkVk(vkAllocateMemory(device_, &memory, nullptr, &texture.memory), "vkAllocateMemory (volume texture)");
+    checkVk(vkBindImageMemory(device_, texture.image, texture.memory, 0), "vkBindImageMemory (volume texture)");
     texture.view = createImageView(texture.image, volumeFormat, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
 }
 
 void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
-                                  const std::function<void(uint32_t, std::span<int16_t>)>& fillSlice,
-                                  const std::function<void()>& pollEvents) {
+                                  std::span<const int16_t> voxels,
+                                  const std::function<void(int)>& reportProgress) {
     const auto start = std::chrono::steady_clock::now();
     const auto [width, height, depth] = dimensions;
     const std::size_t sliceVoxels = static_cast<std::size_t>(width) * height;
@@ -140,6 +150,7 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
     const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
     MipBricks bricks(dimensions);
     const VkDeviceSize brickBytes = bricks.maxima().size_bytes();
+    const VkDeviceSize totalBytes = sliceBytes * depth + brickBytes;
     constexpr VkDeviceSize stagingTargetBytes = 16 * 1024 * 1024;
     const auto batchDepth = static_cast<uint32_t>(
         std::clamp<VkDeviceSize>(stagingTargetBytes / sliceBytes, 1, depth));
@@ -151,7 +162,7 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    checkVk(vkCreateBuffer(device_, &buffer, nullptr, &staging.buffer), "vkCreateBuffer (phantom staging)");
+    checkVk(vkCreateBuffer(device_, &buffer, nullptr, &staging.buffer), "vkCreateBuffer (volume staging)");
     VkMemoryRequirements requirements{};
     vkGetBufferMemoryRequirements(device_, staging.buffer, &requirements);
     const VkMemoryAllocateInfo memory{
@@ -160,9 +171,9 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
         .memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
     };
-    checkVk(vkAllocateMemory(device_, &memory, nullptr, &staging.memory), "vkAllocateMemory (phantom staging)");
-    checkVk(vkBindBufferMemory(device_, staging.buffer, staging.memory, 0), "vkBindBufferMemory (phantom staging)");
-    checkVk(vkMapMemory(device_, staging.memory, 0, stagingBytes, 0, &staging.mapped), "vkMapMemory (phantom staging)");
+    checkVk(vkAllocateMemory(device_, &memory, nullptr, &staging.memory), "vkAllocateMemory (volume staging)");
+    checkVk(vkBindBufferMemory(device_, staging.buffer, staging.memory, 0), "vkBindBufferMemory (volume staging)");
+    checkVk(vkMapMemory(device_, staging.memory, 0, stagingBytes, 0, &staging.mapped), "vkMapMemory (volume staging)");
 
     VkImageMemoryBarrier transition{
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -174,13 +185,12 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
         .image = volume.voxels.image,
         .subresourceRange = volumeSubresource,
     };
-    auto* voxels = static_cast<int16_t*>(staging.mapped);
+    auto* mapped = static_cast<int16_t*>(staging.mapped);
     for (uint32_t z = 0; z < depth;) {
-        pollEvents();
         const uint32_t sliceCount = std::min(batchDepth, depth - z);
         for (uint32_t i = 0; i < sliceCount; ++i) {
-            const std::span<int16_t> slice(voxels + i * sliceVoxels, sliceVoxels);
-            fillSlice(z + i, slice);
+            const auto slice = voxels.subspan((z + i) * sliceVoxels, sliceVoxels);
+            std::ranges::copy(slice, mapped + i * sliceVoxels);
             bricks.includeSlice(z + i, slice);
         }
 
@@ -207,9 +217,9 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
         }
         // The fence completes each copy before the host overwrites the shared staging buffer.
         submitCommands();
+        reportProgress(static_cast<int>(100.0 * (sliceBytes * z) / totalBytes));
     }
-    pollEvents();
-    std::ranges::copy(bricks.maxima(), voxels);
+    std::ranges::copy(bricks.maxima(), mapped);
     beginCommands();
     transition.srcAccessMask = 0;
     transition.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -231,16 +241,9 @@ void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
     vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &transition);
     submitCommands();
-    pollEvents();
-    if (!volume.imported) {
-        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 image staging_allocation_bytes=%" PRIu64 " generation_upload_ms=%.2f",
-                            requirements.size, elapsed.count());
-        __android_log_print(ANDROID_LOG_INFO, logTag,
-                            "M2 mip traversal=brick_dda brick_edge=%u brick_extent=%ux%ux%u brick_bytes=%" PRIu64,
-                            mipBrickEdge, bx, by, bz, brickBytes);
-    }
+    reportProgress(100);
+    const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+    __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM image upload_ms=%.2f", elapsed.count());
 }
 
 void VulkanRenderer::createVolumeDescriptors() {
@@ -253,40 +256,38 @@ void VulkanRenderer::createVolumeDescriptors() {
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
     };
-    checkVk(vkCreateSampler(device_, &sampler, nullptr, &volumeSampler_), "vkCreateSampler (phantom)");
-    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
-    for (uint32_t i = 0; i < bindings.size(); ++i) {
-        bindings[i] = {
-            .binding = i,
-            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-        };
-    }
+    checkVk(vkCreateSampler(device_, &sampler, nullptr, &volumeSampler_), "vkCreateSampler (volume)");
+    const std::array bindings{
+        VkDescriptorSetLayoutBinding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT},
+        VkDescriptorSetLayoutBinding{1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT},
+        VkDescriptorSetLayoutBinding{2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT},
+    };
     const VkDescriptorSetLayoutCreateInfo layout{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .bindingCount = static_cast<uint32_t>(bindings.size()),
         .pBindings = bindings.data(),
     };
     checkVk(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &volumeSetLayout_),
-            "vkCreateDescriptorSetLayout (phantom)");
-    const VkDescriptorPoolSize combinedSampler{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                               static_cast<uint32_t>(bindings.size())};
+            "vkCreateDescriptorSetLayout (volume)");
+    const std::array poolSizes{
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2},
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+    };
     const VkDescriptorPoolCreateInfo pool{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .maxSets = 1,
-        .poolSizeCount = 1,
-        .pPoolSizes = &combinedSampler,
+        .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
+        .pPoolSizes = poolSizes.data(),
     };
     checkVk(vkCreateDescriptorPool(device_, &pool, nullptr, &volumeDescriptorPool_),
-            "vkCreateDescriptorPool (phantom)");
+            "vkCreateDescriptorPool (volume)");
     const VkDescriptorSetAllocateInfo allocate{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = volumeDescriptorPool_,
         .descriptorSetCount = 1,
         .pSetLayouts = &volumeSetLayout_,
     };
-    checkVk(vkAllocateDescriptorSets(device_, &allocate, &volumeDescriptor_), "vkAllocateDescriptorSets (phantom)");
+    checkVk(vkAllocateDescriptorSets(device_, &allocate, &volumeDescriptor_), "vkAllocateDescriptorSets (volume)");
 }
 
 void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
@@ -294,8 +295,8 @@ void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
         VkDescriptorImageInfo{volumeSampler_, volume.voxels.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         VkDescriptorImageInfo{volumeSampler_, volume.brickMaxima.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
-    std::array<VkWriteDescriptorSet, images.size()> updates{};
-    for (uint32_t i = 0; i < updates.size(); ++i) {
+    std::array<VkWriteDescriptorSet, 3> updates{};
+    for (uint32_t i = 0; i < images.size(); ++i) {
         updates[i] = {
             .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
             .dstSet = volumeDescriptor_,
@@ -305,6 +306,15 @@ void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
             .pImageInfo = &images[i],
         };
     }
+    const VkDescriptorBufferInfo table{volume.tableBuffer, 0, sizeof(TableDraw)};
+    updates[2] = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = volumeDescriptor_,
+        .dstBinding = 2,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo = &table,
+    };
     vkUpdateDescriptorSets(device_, static_cast<uint32_t>(updates.size()), updates.data(), 0, nullptr);
 }
 

@@ -1,11 +1,13 @@
 #pragma once
 
-#include "phantom.hpp"
+#include "extent.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace liver {
@@ -54,6 +56,17 @@ struct DicomImportResult {
     std::string diagnostic;
 };
 
-DicomImportResult import_dicom_series(std::span<const std::filesystem::path> files);
+using DicomGeometryCallback = void (*)(const DicomSeriesGeometry&);
+using DicomProgressCallback = std::function<void(std::size_t completed, std::size_t total)>;
+
+struct DicomSeriesMatch {
+    std::string_view uid;
+    bool synthetic_only = false;
+};
+
+DicomImportResult import_dicom_series(std::span<const std::filesystem::path> files,
+                                     DicomGeometryCallback on_geometry_validated = nullptr,
+                                     const DicomProgressCallback& on_progress = {},
+                                     DicomSeriesMatch expected_series = {});
 
 }  // namespace liver

@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
+import android.util.Log;
 import android.widget.Toast;
 
 import java.io.IOException;
@@ -19,9 +20,27 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends NativeActivity {
+    private static final String LOG_TAG = "LiverNavXR";
     private static final int PICK_DICOM_FOLDER = 1;
+    // These values match DicomImportStatus in dicom_bridge.hpp.
+    private static final int DICOM_IDLE = 0;
+    private static final int DICOM_SELECTING = 1;
+    private static final int DICOM_STAGING = 2;
+    private static final int DICOM_PICKER_FAILED = 3;
+    private static final int DICOM_STAGE_FAILED = 4;
     // A recreated Activity must not remove staging files while its predecessor is importing.
     private static final ExecutorService DICOM_WORKER = Executors.newSingleThreadExecutor();
+    private enum ImportSource {
+        PICKER(R.string.dicom_folder_unreadable),
+        TRIAL_ROI(R.string.dicom_trial_roi_unreadable),
+        TRIAL_HYBRID(R.string.dicom_trial_hybrid_unreadable);
+
+        final int readError;
+
+        ImportSource(int readError) {
+            this.readError = readError;
+        }
+    }
 
     static {
         // Register the library with this class loader for Java-to-native JNI lookup.
@@ -40,6 +59,7 @@ public final class MainActivity extends NativeActivity {
             try {
                 LocalDicomFiles.clearStage(stage);
             } catch (IOException | SecurityException error) {
+                Log.w(LOG_TAG, "DICOM startup staging cleanup failed");
                 showDicomUploadError(getString(R.string.dicom_staging_cleanup_failed));
             }
         });
@@ -57,17 +77,19 @@ public final class MainActivity extends NativeActivity {
             ResolveInfo handler = getPackageManager().resolveActivity(picker,
                     PackageManager.MATCH_DEFAULT_ONLY | PackageManager.MATCH_SYSTEM_ONLY);
             if (handler == null || handler.activityInfo == null) {
-                showDicomUploadError(getString(R.string.dicom_picker_unavailable));
+                showDicomPickerError(DICOM_PICKER_FAILED, R.string.dicom_picker_unavailable);
                 return;
             }
             picker.setComponent(new ComponentName(handler.activityInfo.packageName,
                     handler.activityInfo.name));
             try {
                 pickerOpen = true;
+                reportDicomPickerStatus(DICOM_SELECTING);
                 startActivityForResult(picker, PICK_DICOM_FOLDER);
+                Log.i(LOG_TAG, "DICOM picker opened");
             } catch (ActivityNotFoundException | SecurityException error) {
                 pickerOpen = false;
-                showDicomUploadError(getString(R.string.dicom_picker_unavailable));
+                showDicomPickerError(DICOM_PICKER_FAILED, R.string.dicom_picker_unavailable);
             }
         });
     }
@@ -79,37 +101,98 @@ public final class MainActivity extends NativeActivity {
             return;
         }
         pickerOpen = false;
-        if (resultCode != RESULT_OK || isFinishing() || isDestroyed() || dicomImport != null) {
+        Log.i(LOG_TAG, "DICOM picker returned: result=" + resultCode);
+        if (isFinishing() || isDestroyed() || dicomImport != null) {
+            return;
+        }
+        if (resultCode != RESULT_OK) {
+            reportDicomPickerStatus(DICOM_IDLE);
             return;
         }
         if (data == null || (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
-            showDicomUploadError(getString(R.string.dicom_unverified_source));
+            showDicomPickerError(DICOM_PICKER_FAILED, R.string.dicom_unverified_source);
             return;
         }
-        Uri tree = data.getData();
+        beginDicomImport(data.getData(), ImportSource.PICKER);
+    }
+
+    // Called only by the opt-in native CT Trial startup, after the DICOM inbox is ready.
+    private void startStagedDicomRoi() {
+        startStagedImport(ImportSource.TRIAL_ROI);
+    }
+
+    private void startStagedHybrid() {
+        startStagedImport(ImportSource.TRIAL_HYBRID);
+    }
+
+    private void startStagedImport(ImportSource source) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed() && dicomImport == null) {
+                beginDicomImport(null, source);
+            }
+        });
+    }
+
+    private void beginDicomImport(Uri tree, ImportSource source) {
         CancellationSignal cancellation = new CancellationSignal();
         dicomImport = cancellation;
+        reportDicomPickerStatus(DICOM_STAGING);
         DICOM_WORKER.execute(() -> {
-            try (LocalDicomFiles staged = LocalDicomFiles.stage(this, tree, cancellation)) {
-                cancellation.throwIfCanceled();
-                String diagnostic = importDicomSeries(staged.paths());
-                if (diagnostic != null) {
-                    showDicomUploadError(diagnostic);
+            try {
+                switch (source) {
+                    case TRIAL_ROI -> decodeDicom(LocalDicomFiles.trialRoiPaths(this, cancellation,
+                            this::reportDicomStagingProgress), cancellation, true, null);
+                    case TRIAL_HYBRID -> {
+                        LocalDicomFiles.HybridPaths paths = LocalDicomFiles.trialHybridPaths(
+                                this, cancellation, this::reportDicomStagingProgress);
+                        decodeDicom(paths.dicom(), cancellation, false, paths.envelope());
+                    }
+                    case PICKER -> {
+                        try (LocalDicomFiles staged = LocalDicomFiles.stage(this, tree, cancellation,
+                                this::reportDicomStagingProgress)) {
+                            decodeDicom(staged.paths(), cancellation, false, null);
+                        }
+                    }
                 }
             } catch (OperationCanceledException ignored) {
-                // Activity destruction cancels directory reads and staging.
+                Log.i(LOG_TAG, "DICOM stage cancelled");
             } catch (LocalDicomFiles.ImportProblem error) {
-                showDicomUploadError(getString(error.messageId));
+                if (error.messageId == R.string.dicom_staging_cleanup_failed) {
+                    Log.w(LOG_TAG, "DICOM staging cleanup failed");
+                    showDicomUploadError(getString(error.messageId));
+                } else {
+                    showDicomPickerError(DICOM_STAGE_FAILED, error.messageId);
+                }
             } catch (IOException | SecurityException | IllegalArgumentException error) {
-                showDicomUploadError(getString(R.string.dicom_folder_unreadable));
+                Log.w(LOG_TAG, "DICOM staging exception: " + error.getClass().getSimpleName());
+                showDicomPickerError(DICOM_STAGE_FAILED, source.readError);
             } finally {
                 runOnUiThread(() -> dicomImport = null);
             }
         });
     }
 
+    private void decodeDicom(String[] paths, CancellationSignal cancellation, boolean trialRoi,
+                             String envelopePath) {
+        cancellation.throwIfCanceled();
+        String diagnostic = importDicomSeries(paths, trialRoi, envelopePath);
+        if (diagnostic != null) {
+            showDicomUploadError(diagnostic);
+        }
+    }
+
     // The paths are valid only for the duration of this call.
-    private native String importDicomSeries(String[] paths);
+    private native String importDicomSeries(String[] paths, boolean trialRoi, String envelopePath);
+    private native void reportDicomPickerStatus(int status);
+    private native void reportDicomStagingProgress(int percent);
+
+    private void showDicomPickerError(int status, int messageId) {
+        String message = getString(messageId);
+        Log.w(LOG_TAG, "DICOM " + (status == DICOM_PICKER_FAILED ? "picker" : "stage")
+                + " failed: " + message);
+        reportDicomPickerStatus(status);
+        showDicomUploadError(message);
+    }
 
     // Called from the import worker or the OpenXR thread after a recoverable failure.
     public void showDicomUploadError(String message) {

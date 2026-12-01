@@ -169,7 +169,10 @@ DicomImportResult failed(std::string_view diagnostic) {
     return {std::nullopt, std::string(diagnostic)};
 }
 
-DicomImportResult load_series(std::span<const std::filesystem::path> files) {
+DicomImportResult load_series(std::span<const std::filesystem::path> files,
+                              DicomGeometryCallback on_geometry_validated,
+                              const DicomProgressCallback& on_progress,
+                              DicomSeriesMatch expected_series) {
     if (files.size() < 2 || files.size() > std::numeric_limits<std::uint32_t>::max()) {
         return failed("A CT series requires at least two slice files and a supported slice count.");
     }
@@ -220,6 +223,12 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files) {
         if (!study || !series || !frame) {
             return failed("Missing or invalid Study, Series or Frame of Reference UID.");
         }
+        if ((!expected_series.uid.empty() && *series != expected_series.uid) ||
+            (expected_series.synthetic_only &&
+             (string_value(dataset, DCM_PatientName, EVR_PN) != "SYNTHETIC^PHANTOM" ||
+              string_value(dataset, DCM_PatientID, EVR_LO) != "LIVERNAVXR-TEST"))) {
+            return failed("The CT series does not match the hybrid envelope.");
+        }
         const SeriesIdentity identity{*study, *series, *frame};
         if (series_identity && *series_identity != identity) {
             return failed("All CT slices must belong to one study, one series and one Frame of Reference.");
@@ -243,11 +252,17 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files) {
         }
         slice_geometry.push_back(geometry);
         slices.push_back(std::move(slice));
+        if (on_progress) {
+            on_progress(slices.size(), 2 * files.size());
+        }
     }
 
     auto checked = detail::validate_dicom_geometry(slice_geometry);
     if (!checked.diagnostic.empty()) {
         return failed(checked.diagnostic);
+    }
+    if (on_geometry_validated) {
+        on_geometry_validated(checked.geometry);
     }
     const auto& dims = checked.geometry.dimensions;
     const auto count = volume_bytes(dims.x, dims.y, dims.z, 1);
@@ -271,15 +286,21 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files) {
             return failed("Rescaled HU must be exactly representable as signed 16-bit integers.");
         }
         slice.file.reset();
+        if (on_progress) {
+            on_progress(files.size() + z + 1, 2 * files.size());
+        }
     }
     return {std::move(result), {}};
 }
 
 }  // namespace
 
-DicomImportResult import_dicom_series(std::span<const std::filesystem::path> files) {
+DicomImportResult import_dicom_series(std::span<const std::filesystem::path> files,
+                                     DicomGeometryCallback on_geometry_validated,
+                                     const DicomProgressCallback& on_progress,
+                                     DicomSeriesMatch expected_series) {
     try {
-        return load_series(files);
+        return load_series(files, on_geometry_validated, on_progress, expected_series);
     } catch (const std::bad_alloc&) {
         return failed("There is insufficient memory to import the CT series.");
     } catch (const std::length_error&) {
@@ -291,7 +312,8 @@ DicomImportResult import_dicom_series(std::span<const std::filesystem::path> fil
 #else
 namespace liver {
 
-DicomImportResult import_dicom_series(std::span<const std::filesystem::path>) {
+DicomImportResult import_dicom_series(std::span<const std::filesystem::path>, DicomGeometryCallback,
+                                     const DicomProgressCallback&, DicomSeriesMatch) {
     return {std::nullopt, "DICOM import is unavailable in this build."};
 }
 

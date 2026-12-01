@@ -10,6 +10,7 @@ import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,17 +18,32 @@ import java.io.OutputStream;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.IntConsumer;
 
 final class LocalDicomFiles implements AutoCloseable {
+    private static final String LOG_TAG = "LiverNavXR";
     private static final String STORAGE_PACKAGE = "com.android.externalstorage";
     private static final String STORAGE_AUTHORITY = "com.android.externalstorage.documents";
     private static final String STORAGE_PROVIDER = STORAGE_PACKAGE + ".ExternalStorageProvider";
     private static final int MAX_FILES = 4096;
+    private static final int TRIAL_ROI_SLICES = 300;
     // Allow the 500 MiB benchmark's pixel data plus DICOM file metadata.
     private static final long MAX_BYTES = 768L * 1024 * 1024;
+    private static final long MIB = 1024L * 1024;
+    // Keep the 4x fixture's byte allowance while accommodating finer axial sampling.
+    private static final int SYNTHETIC_HYBRID_MAX_FILES = 512;
+    private static final int LOCAL_HYBRID_MAX_FILES = 1024;
+    private static final long HYBRID_MAX_BYTES = 160 * MIB;
+    private static final Map<Integer, Long> SYNTHETIC_HYBRID_LIMITS = Map.of(
+            128, 32 * MIB, 256, 32 * MIB, SYNTHETIC_HYBRID_MAX_FILES, HYBRID_MAX_BYTES);
+    private static final String SYNTHETIC_ENVELOPE = "# LiverNavXR synthetic envelope; DICOM LPS mm";
+    private static final long MAX_ENVELOPE_BYTES = 2L * 1024 * 1024;
 
     private final Path directory;
     private final String[] paths;
@@ -41,24 +57,100 @@ final class LocalDicomFiles implements AutoCloseable {
         return context.getCacheDir().toPath().resolve("dicom-import");
     }
 
-    static LocalDicomFiles stage(Context context, Uri tree, CancellationSignal cancellation)
+    static String[] trialRoiPaths(Context context, CancellationSignal cancellation,
+                                  IntConsumer reportProgress) throws IOException {
+        Path directory = context.getNoBackupFilesDir().toPath().resolve("ct-trial-roi");
+        return stagedSlicePaths(directory, TRIAL_ROI_SLICES, TRIAL_ROI_SLICES, MAX_BYTES, Map.of(),
+                R.string.dicom_trial_roi_unreadable, cancellation, reportProgress);
+    }
+
+    record HybridPaths(String[] dicom, String envelope) {}
+
+    static HybridPaths trialHybridPaths(Context context, CancellationSignal cancellation,
+                                       IntConsumer reportProgress) throws IOException {
+        int error = R.string.dicom_trial_hybrid_unreadable;
+        Path directory = context.getNoBackupFilesDir().toPath().resolve("ct-hybrid");
+        Path envelope = directory.resolve("envelope.obj");
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(envelope, LinkOption.NOFOLLOW_LINKS)
+                || Files.size(envelope) <= 0 || Files.size(envelope) > MAX_ENVELOPE_BYTES) {
+            throw new ImportProblem(error);
+        }
+        boolean synthetic;
+        try (var reader = Files.newBufferedReader(envelope)) {
+            synthetic = SYNTHETIC_ENVELOPE.equals(reader.readLine());
+        }
+        int maxFiles = synthetic ? SYNTHETIC_HYBRID_MAX_FILES : LOCAL_HYBRID_MAX_FILES;
+        String[] dicom = stagedSlicePaths(directory.resolve("dicom"), 2, maxFiles,
+                HYBRID_MAX_BYTES, synthetic ? SYNTHETIC_HYBRID_LIMITS : Map.of(),
+                error, cancellation, reportProgress);
+        return new HybridPaths(dicom, envelope.toString());
+    }
+
+    private static String[] stagedSlicePaths(Path directory, int minCount, int maxCount, long maxBytes,
+                                             Map<Integer, Long> byteLimitByCount,
+                                             int readError, CancellationSignal cancellation,
+                                             IntConsumer reportProgress)
+            throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new ImportProblem(readError);
+        }
+        long remaining = maxBytes;
+        List<String> paths = new ArrayList<>(maxCount);
+        try (DirectoryStream<Path> children = Files.newDirectoryStream(directory)) {
+            for (Path child : children) {
+                cancellation.throwIfCanceled();
+                BasicFileAttributes attributes = Files.readAttributes(child, BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                if (paths.size() == maxCount || !attributes.isRegularFile()
+                        || !child.getFileName().toString().matches("slice-[0-9]+\\.dcm")
+                        || attributes.size() <= 0 || attributes.size() > remaining) {
+                    throw new ImportProblem(readError);
+                }
+                remaining -= attributes.size();
+                paths.add(child.toString());
+                reportProgress.accept(Math.min(99, 100 * paths.size() / maxCount));
+            }
+        } catch (DirectoryIteratorException error) {
+            throw error.getCause();
+        }
+        if (paths.size() < minCount || (!byteLimitByCount.isEmpty()
+                && maxBytes - remaining > byteLimitByCount.getOrDefault(paths.size(), 0L))) {
+            throw new ImportProblem(readError);
+        }
+        reportProgress.accept(100);
+        Log.i(LOG_TAG, "DICOM trial staged");
+        return paths.toArray(new String[0]);
+    }
+
+    static LocalDicomFiles stage(Context context, Uri tree, CancellationSignal cancellation,
+                                 IntConsumer reportProgress)
             throws IOException {
         String treeId = verifiedTreeId(context.getPackageManager(), tree);
         ContentResolver resolver = context.getContentResolver();
         List<Uri> children = directFiles(resolver, tree, treeId, cancellation);
+        Log.i(LOG_TAG, "DICOM stage started");
         Path directory = stagingDirectory(context);
         clearStage(directory);
         LocalDicomFiles staged = new LocalDicomFiles(directory, children.size());
         try {
             byte[] buffer = new byte[64 * 1024];
             long remaining = MAX_BYTES;
+            int progress = 0;
+            reportProgress.accept(progress);
             for (int index = 0; index < children.size(); ++index) {
                 cancellation.throwIfCanceled();
                 Path target = directory.resolve(index + ".dcm");
                 remaining = copy(resolver, children.get(index), target, buffer, remaining,
                         cancellation);
                 staged.paths[index] = target.toString();
+                int completed = 100 * (index + 1) / children.size();
+                if (completed != progress) {
+                    progress = completed;
+                    reportProgress.accept(progress);
+                }
             }
+            Log.i(LOG_TAG, "DICOM stage complete");
             return staged;
         } catch (IOException | RuntimeException error) {
             try {

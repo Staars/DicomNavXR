@@ -13,6 +13,10 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 NAME = ANDROID + "name"
 PACKAGE = "org.livernavxr.research"
 LAUNCHER = PACKAGE + ".MainActivity"
+CAMERA_PROBE = PACKAGE + ".CameraProbeActivity"
+HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA"
+CAMERA_MARKERS = "lib/arm64-v8a/liblivernav_camera_markers.so"
+APRILTAG_LICENSE = "assets/licenses/AprilTag-BSD-2-Clause.txt"
 
 
 def require(condition, message):
@@ -20,14 +24,30 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def verify_manifest(manifest):
-    require(manifest.get("package") == PACKAGE, f"Unexpected package ID (expected {PACKAGE})")
+def verify_manifest(manifest, camera_probe=False):
+    expected_package = PACKAGE + ".cameraprobe" if camera_probe else PACKAGE
+    require(manifest.get("package") == expected_package,
+            f"Unexpected package ID (expected {expected_package})")
     permissions = {
         node.get(NAME) for node in manifest if node.tag.startswith("uses-permission")
     }
     require("android.permission.INTERNET" not in permissions, "APK requests internet access")
+    require({"android.permission.CAMERA", "horizonos.permission.AVATAR_CAMERA"}.isdisjoint(permissions),
+            "APK requests broader camera access")
+    require((HEADSET_CAMERA in permissions) == camera_probe,
+            "Headset camera permission must appear only in the camera-probe APK")
     require("org.khronos.openxr.permission.OPENXR_SYSTEM" in permissions,
             "Missing OpenXR system broker permission")
+
+    probe_activity = manifest.find(f"application/activity[@{NAME}='{CAMERA_PROBE}']")
+    require((probe_activity is not None) == camera_probe,
+            "Camera probe activity must appear only in the camera-probe APK")
+    if probe_activity is not None:
+        require(probe_activity.get(ANDROID + "exported") == "true"
+                and probe_activity.find("intent-filter") is None,
+                "Camera probe must be started by an explicit component")
+        require(manifest.find("application").get(ANDROID + "debuggable") == "true",
+                "Camera probe must be debuggable")
 
     providers = {
         authority
@@ -61,7 +81,7 @@ def verify_manifest(manifest):
             "NativeActivity must load liblivernavxr.so")
 
 
-def verify_payload(apk):
+def verify_payload(apk, camera_probe=False):
     with zipfile.ZipFile(apk) as archive:
         library_entries = [path for path in archive.namelist()
                            if path.startswith("lib/") and path.endswith(".so")]
@@ -72,13 +92,17 @@ def verify_payload(apk):
         require({"lib/arm64-v8a/liblivernavxr.so", "lib/arm64-v8a/libopenxr_loader.so",
                  "lib/arm64-v8a/libc++_shared.so"} <= libraries,
                 "Missing app shared library, OpenXR loader, or shared C++ runtime")
+        require((CAMERA_MARKERS in libraries) == camera_probe,
+                "AprilTag detector must appear only in the camera-probe APK")
+        require((APRILTAG_LICENSE in archive.namelist()) == camera_probe,
+                "AprilTag license must accompany the camera-probe detector")
         for path in sorted(libraries):
             with archive.open(path) as library:
                 header = library.read(20)
             require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\xb7\x00",
                     f"Expected little-endian ELF64/AArch64 in {path}")
 
-        for scene in ("stereo", "phantom"):
+        for scene in ("stereo", "phantom", "envelope"):
             for stage in ("vert", "frag"):
                 path = f"assets/shaders/{scene}.{stage}.spv"
                 with archive.open(path) as shader:
@@ -90,19 +114,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--apkanalyzer", default="apkanalyzer")
+    parser.add_argument("--camera-probe", action="store_true",
+                        help="expect the opt-in debug package and headset camera permission")
     args = parser.parse_args()
 
     try:
-        verify_payload(args.apk)
+        verify_payload(args.apk, camera_probe=args.camera_probe)
         manifest_xml = subprocess.check_output([args.apkanalyzer, "manifest", "print", args.apk])
-        verify_manifest(ET.fromstring(manifest_xml))
+        verify_manifest(ET.fromstring(manifest_xml), camera_probe=args.camera_probe)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, ET.ParseError,
             subprocess.CalledProcessError) as error:
         print(f"APK verification failed: {error}", file=sys.stderr)
         return 1
 
     print("APK verified: arm64-v8a, OpenXR loader, shaders, immersive launcher, "
-          "OpenXR and local picker queries, and no internet permission")
+          "OpenXR and local picker queries, no internet permission, and expected probe payload")
     return 0
 
 

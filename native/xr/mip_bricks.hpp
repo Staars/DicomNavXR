@@ -1,9 +1,10 @@
 #pragma once
 
-#include "phantom.hpp"
+#include "extent.hpp"
 
 #include <algorithm>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace livernav::xr {

@@ -25,9 +25,94 @@ Deterministisches 16-Bit-Phantom als 3D-Textur, GPU-Ray-Casting und orthogonale 
 
 DCMTK für Android evaluieren, pinnen und lizenzieren. Dateiauswahl über das Storage Access Framework auf lokale Quellen begrenzen. Cloudbasierte und nicht als lokal verifizierbare Quellen vor dem Öffnen ablehnen. Abnahme mit erfolgreichem Offline-Import und einem abgelehnten Cloud-Provider. Synthetische DICOM-Serien für Rescale Slope/Intercept, Reihenfolge, Orientierung, Schichtabstand und fehlende oder inkonsistente Geometrie verwenden. DICOM-LPS in Millimetern und XR in Metern typisieren. Irreguläre Geometrie mit Diagnose ablehnen, bis ein expliziter Resampling-Pfad validiert ist. HU-Treue, 1:1-Skalierung, Transferfunktion und Clipping gegen Referenzdaten abnehmen. Performance-Varianten wie Early Termination, Min/Max-Bricks und Multiview gegen dieselbe Baseline messen. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
 
+## Vorrang vor M4 · Renderleistung importierter CT-Volumen
+
+Ein reproduzierbares synthetisches 512 × 512 × 1000-DICOM-Volumen
+mit M2 vergleichbarer Geometrie erzeugen. Import, GPU-Upload und
+Renderkosten getrennt erfassen. MIP, Transferfunktion und Clipping
+bei identischer Ansichtsgeometrie vergleichen. Ohne getragenes Headset
+kann ein Offscreen-Vulkan-Lauf auf der Quest die GPU-Kosten messen.
+Für Stereo, Passthrough, Compositor und Bildausfälle ist ein späterer
+OpenXR-Lauf erforderlich. Schon vor dem Marker-Gerätetest die
+Renderleistung mit dem großen importierten Datensatz belegen.
+
+### Nächster Viewer-Test · CT auf einer Liege
+
+1. Die freigegebene CT-Serie mit direktem Volumenrendering darstellen.
+   Für den ersten Lauf Volumenfaktor 2, 25 % Renderauflösung und 72 Hz
+   als Ausgangspunkt verwenden. Die bisherige immersive Bestätigung
+   gilt für MIP. Die Transferfunktion muss am Gerät separat bewertet
+   werden. Beim Laden nur das importierte Volumen und den Status zeigen.
+2. Liege und Volumen bei der ersten gültigen Kopfpose gemeinsam im
+   OpenXR-LOCAL-Raum platzieren. Für die Ausrichtung nur die horizontale
+   Blickrichtung verwenden. Danach bleibt die Liege im Raum stehen.
+   In der Liegeperspektive zeigt DICOM-L nach rechts, A nach oben und
+   S nach vorn vom Betrachter weg. Das ist die rechtshändige Abbildung
+   `(L, -P, -S)`. Slice-Richtungen und mm-zu-m-Konvertierung bleiben
+   explizit. Ortswechsel und Blickwechsel verändern die Perspektive.
+3. Die Liege als einzelnen opaken Quader ergänzen. Ihre Oberkante
+   über einen expliziten Abstand zum posterioren Körperbereich
+   platzieren. Die luftgefüllte CT-Box eignet sich dafür nicht als
+   Kontaktfläche. Liege zuerst zeichnen und Volumenstrahlen am
+   ersten Liegenkontakt begrenzen. Die Tiefenprüfung der
+   rasterisierten Volumenaustrittsfläche allein kann sichtbare
+   Anatomie verdecken. Lage und gegenseitige Verdeckung mit einer
+   asymmetrischen synthetischen Referenz prüfen.
+4. Im Headset vom Fußende, von der Seite und leicht von oben auf
+   dieselbe CT-Serie schauen. Prüfen, ob die Anatomie plausibel liegt,
+   ob Körper und Liege sich korrekt verdecken und welche Gefäßverläufe
+   bzw. Abzweigungen tatsächlich erkennbar sind. Die Messung erst
+   nach bestätigtem GPU-Upload beginnen. Frametime-Spitzen und Lücken
+   während dieser Sichtprüfung protokollieren. Falls Strukturdetails
+   fehlen, zuerst Transferkurve und Auflösung am selben Ausschnitt
+   vergleichen. Den Mesh-Pfad erst danach für dieselbe Sichtaufgabe
+   bewerten.
+
+### Hybrid-Viewer · Mac-Aufbereitung und verschiebliches CT-Fenster
+
+1. Der Mac erzeugt aus der freigegebenen lokalen Serie ein geprüftes,
+   vereinfachtes Hautmesh und ein Paket mit unveränderten HU-Blöcken,
+   optional gröberen Auflösungsstufen und einer Belegungsstruktur.
+   Mesh und Voxel tragen dieselbe LPS-Geometrie in Millimetern und
+   einen gemeinsamen Bezug zum geprüften Quellraster. Die derzeit
+   separat exportierten DICOM-Ausschnitte erhalten jeweils neue
+   Referenz-UIDs. Für den Hybridpfad führt ein gemeinsames Paket die
+   Transformation und Blockpositionen explizit mit.
+2. Die Quest zeichnet eine dezente, teiltransparente Körperkontur und
+   rendert nur das begrenzte, vom Nutzer verschiebbare Volumenfenster
+   aus beiden aktuellen Augenposen. Beim Verschieben bleiben Mesh,
+   Liege und CT im selben Koordinatensystem. Die Quest verwendet
+   weiterhin die von OpenXR empfohlenen Auflösungen pro Auge.
+   Für die Überblendung die vordere Hautfläche im aktiven Fenster
+   ausnehmen oder Tiefenreihenfolge und Transparenz separat prüfen.
+3. Als erster drahtloser Durchlauf ein lokales Paket über gekoppeltes
+   Wireless ADB übertragen und zusammenhängende benachbarte Blöcke
+   vorladen. Die Ansicht bleibt mit bereits geladenen Daten bedienbar,
+   auch wenn die Verbindung unterbrochen wird. Noch fehlende Blöcke
+   bleiben erkennbar ungefüllt, bis die korrekten Daten vorliegen.
+   Voraussetzung für den ersten Pakettest ist ein synthetischer
+   Datensatz. Die APK behält ihre bisherigen Berechtigungen.
+   [Android-WLAN-Debugging](https://developer.android.com/tools/adb#wireless)
+   · [Android-LAN-Berechtigungen](https://developer.android.com/privacy-and-security/local-network-permission)
+   · [macOS-LAN-Datenschutz](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+4. Als Vergleich denselben ausgewählten Gefäßabschnitt verwenden:
+   klarer Verlauf und erkennbare Abzweigungen, korrekte Lage relativ
+   zur Körperoberfläche beim Verschieben, flüssige Stereoansicht und
+   keine sichtbaren Blockgrenzen. GPU-Zeit pro Bildpaar und Dauer bis
+   zum sichtbaren neuen Fenster bei Cache-Treffer, Cache-Fehler und
+   unterbrochener Verbindung separat messen.
+
 ## M4 · Machbarkeit mit Quest-Sensorik
 
+Die vorhandene Kameraprobe bleibt dokumentiert. Die AprilTag-Installation
+und die Markerprüfung am Gerät sind bis zur CT-Leistungsprüfung zurückgestellt.
+
 Kamera-API separat anhand der installierten Horizon-OS-Version prüfen. Zugriff, Intrinsics, Extrinsics, Zeitbasis, Latenz und Verdeckungen mit passiven Phantommarkern untersuchen. Unabhängige Phantomreferenz für die Evaluation vorsehen. Einbau in den Navigationspfad hängt von reproduzierbaren Messungen und dokumentierten Unsicherheiten ab. [Meta Camera2-Funktionen auf Horizon OS](https://developers.meta.com/vr/documentation/android-apps/features-overview/)
+
+1. Den Kamerazugriff separat und explizit starten. Am Gerät die Berechtigungsanfrage, eine per Meta-Metadaten identifizierte Passthrough-RGB-Kamera und einen kurzen Bildstrom mit Format und Zeitstempeln nachweisen. Ablehnung der Berechtigung, Unterbrechung und Wiederstart prüfen. Bilder im Arbeitsspeicher verarbeiten und nur Diagnosewerte protokollieren. [Meta Passthrough Camera API](https://developers.meta.com/vr/documentation/native/android/pca-native-overview/)
+2. Intrinsics, Verzerrung, Sensorbereich und tatsächlichen Bildausschnitt erfassen. Die Zuordnung zu den Pixelkoordinaten des Streams mit einem vermessenen passiven Kalibriermuster prüfen. Kamera-Extrinsics samt Referenzrahmen protokollieren. Eine Kamera- oder Gyroskopreferenz allein bestimmt keine Transformation zum OpenXR-View-Raum. [Android CameraCharacteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics)
+3. Die 2D-Erkennung mit AprilTag 3.4.5 (`tag36h11`, BSD-2-Clause) in der separaten Kameraprobe mit [gedrucktem Marker](fixtures/apriltag-tag36h11-id0-a4.pdf) und leerer Szene prüfen. Die physische Kante des schwarzen Markerquadrats nachmessen. Für spätere Poseversuche die Phantomhalterung unabhängig vermessen. Erst nach geprüfter Kalibrierung die Pose relativ zur Kamera bestimmen und Mehrdeutigkeiten bei nahezu frontaler Sicht erfassen. Statische Wiederholungen, Bewegungssequenzen und Szenen ohne Marker getrennt auswerten. Format, Auflösung, Distanz, Winkel, Beleuchtung und Unsicherheit der Referenz festhalten. Ausfallrate, falsche Detektionen, Wiedererfassungsdauer sowie Distanz- und Winkelfehler über mehrere unabhängige Starts berichten. [AprilTag-Release](https://github.com/AprilRobotics/apriltag/releases/tag/v3.4.5) · [Lizenz](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/LICENSE.md)
+4. Aufnahme- und Callback-Zeiten getrennt erfassen. Bei `REALTIME` die Kamera-Zeitbasis mit `elapsedRealtimeNanos` vergleichen. Für OpenXR eine separat geprüfte Abbildung auf `CLOCK_MONOTONIC` mit Unsicherheit und erneuter Prüfung nach Suspend verwenden. Bei unbekannter Zeitbasis bleiben Auswertungen auf Zeitdifferenzen derselben Kamera beschränkt. Markerdetektion und Messung bleiben in M4 vom registrierten Rendering getrennt. [Android CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult#SENSOR_TIMESTAMP) · [OpenXR-Zeitkonvertierung](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrConvertTimespecTimeToTimeKHR.html)
 
 ## M5 · Experimentelle Phantomregistrierung
 

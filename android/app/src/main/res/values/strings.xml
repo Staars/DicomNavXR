@@ -4,9 +4,11 @@
     <string name="startup_error_title">LiverNavXR could not start</string>
     <string name="close_app">Close app</string>
     <string name="dicom_picker_unavailable">The system folder picker is unavailable.</string>
-    <string name="dicom_unverified_source">Use internal shared storage for phantom DICOM.</string>
+    <string name="dicom_unverified_source">Choose a DICOM folder in internal shared storage.</string>
     <string name="dicom_folder_unreadable">Could not read the selected DICOM folder.</string>
     <string name="dicom_too_few_files">Choose a folder with at least two DICOM slices.</string>
     <string name="dicom_staging_limit">The series exceeds the import limit of 4,096 files or 768 MiB.</string>
     <string name="dicom_staging_cleanup_failed">Temporary DICOM import files could not be cleared.</string>
+    <string name="dicom_trial_roi_unreadable">The private CT trial folder must contain 300 staged DICOM slices.</string>
+    <string name="dicom_trial_hybrid_unreadable">The private hybrid CT folder must contain a synthetic DICOM series and its envelope.</string>
 </resources>

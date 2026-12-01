@@ -2,20 +2,33 @@
 
 layout(set = 0, binding = 0) uniform isampler3D phantom;
 layout(set = 0, binding = 1) uniform isampler3D brickMaxima;
+layout(std140, set = 0, binding = 2) uniform TableDraw {
+    mat4 tableFromVolume;
+    vec4 minimum;
+    vec4 maximum;
+} table;
 layout(location = 0) in vec3 modelCoordinate;
+layout(location = 1) flat in int exitAxis;
 layout(location = 0) out vec4 outColor;
 
 layout(constant_id = 0) const int brickEdge = 8;
 layout(constant_id = 1) const bool useTransfer = false;
 layout(constant_id = 2) const bool useClipping = false;
+layout(constant_id = 3) const bool useTable = false;
+layout(constant_id = 4) const bool useVoi = false;
+layout(constant_id = 5) const bool vesselsOnly = false;
 const int visibleMinimumHu = -200;
 
 layout(push_constant) uniform VolumeDraw {
     mat4 clipFromModel;
-    vec4 eyeInVolumeMetres;
-    vec4 extentMetres;
-    int mode;
+    vec3 eyeInVolumeMetres;
     float clipOffsetMetres;
+    vec3 extentMetres;
+    int mode;
+    vec3 voiMinimum;
+    uint hideTable;
+    vec3 voiMaximum;
+    uint vesselWindowHu;
 } draw;
 
 ivec3 voxelAt(vec3 uvw, ivec3 dimensions) {
@@ -41,7 +54,15 @@ vec4 grayscale(int hu) {
     return vec4(vec3(gray), 1.0);
 }
 
-vec4 sampleTransfer(int hu, float lengthMm) {
+vec4 sampleTransfer(int hu, float lengthMm, ivec2 windowHu) {
+    if (vesselsOnly) {
+        float rise = smoothstep(float(windowHu.x), float(windowHu.x + 40), float(hu));
+        float fall = 1.0 - smoothstep(float(windowHu.y - 75), float(windowHu.y), float(hu));
+        float alpha = 1.0 - exp(-0.055 * rise * fall * lengthMm);
+        float dense = float(hu - windowHu.x) / float(windowHu.y - windowHu.x);
+        vec3 color = mix(vec3(0.82, 0.17, 0.12), vec3(1.0, 0.57, 0.40), dense);
+        return vec4(color * alpha, alpha);
+    }
     float soft = clamp((float(hu) + 200.0) / 280.0, 0.0, 1.0);
     float dense = clamp((float(hu) - 120.0) / 480.0, 0.0, 1.0);
     float extinctionPerMm = 0.008 * soft + 0.042 * dense;
@@ -93,10 +114,31 @@ struct RayResult {
     vec4 premultiplied;
 };
 
+float tableContact(vec3 exitMetres, vec3 eyeMetres, float nearClip) {
+    vec3 start = (table.tableFromVolume * vec4(exitMetres, 1)).xyz;
+    vec3 direction = (table.tableFromVolume * vec4(eyeMetres - exitMetres, 0)).xyz;
+    float enter = 0.0;
+    float leave = nearClip;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (direction[axis] == 0.0) {
+            if (start[axis] < table.minimum[axis] || start[axis] > table.maximum[axis]) {
+                return 0.0;
+            }
+        } else {
+            float a = (table.minimum[axis] - start[axis]) / direction[axis];
+            float b = (table.maximum[axis] - start[axis]) / direction[axis];
+            enter = max(enter, min(a, b));
+            leave = min(leave, max(a, b));
+        }
+    }
+    // Parameter t runs from the exit face toward the eye, so the larger hit is nearest.
+    return leave >= enter ? leave : 0.0;
+}
+
 // Remaining transmittance below one 8-bit alpha step.
 const float opaqueEnough = 254.0 / 255.0;
 
-void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar, int upperHu,
+void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar, int upperHu, ivec2 windowHu,
                float rayLengthMm, inout RayResult result) {
     ivec3 voxel = cellJustBelow(ray, segmentNear, 1, dimensions);
     while (segmentNear > brickFar) {
@@ -106,8 +148,8 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
         if (segmentNear > segmentFar) {
             int hu = texelFetch(phantom, voxel, 0).r;
             if (useTransfer) {
-                if (hu > visibleMinimumHu) {
-                    vec4 sampleColor = sampleTransfer(hu, (segmentNear - segmentFar) * rayLengthMm);
+                if (hu > windowHu.x && (!vesselsOnly || hu < windowHu.y)) {
+                    vec4 sampleColor = sampleTransfer(hu, (segmentNear - segmentFar) * rayLengthMm, windowHu);
                     if (result.premultiplied.a == 0.0 && sampleColor.a > 0.0) {
                         result.depthTime = segmentNear;
                     }
@@ -133,7 +175,19 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
 vec4 rayColor(ivec3 dimensions, out float depth) {
     vec3 extent = draw.extentMetres.xyz;
     vec3 eyeMetres = draw.eyeInVolumeMetres.xyz;
+    ivec3 minimum = ivec3(0);
+    ivec3 maximum = dimensions;
     vec3 exit = clamp(modelCoordinate, 0.0, 1.0);
+    vec3 start = exit * vec3(dimensions);
+    if (useVoi) {
+        minimum = ivec3(round(draw.voiMinimum * vec3(dimensions)));
+        maximum = ivec3(round(draw.voiMaximum * vec3(dimensions)));
+        start = clamp(start, vec3(minimum), vec3(maximum));
+        // The proxy exit is exactly on a voxel boundary. Preserve that boundary
+        // when interpolation or normalized coordinates round to nearby values.
+        start[exitAxis] = round(start[exitAxis]);
+        exit = start / vec3(dimensions);
+    }
     vec3 exitMetres = (exit - 0.5) * extent;
     vec4 clipAtEye = draw.clipFromModel * vec4(eyeMetres, 1);
     vec4 clipAtExit = draw.clipFromModel * vec4(exitMetres, 1);
@@ -141,14 +195,16 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
         discard;
     }
     float nearClip = clipAtEye.z < 0.0 ? clipAtExit.z / (clipAtExit.z - clipAtEye.z) : 1.0;
-    vec3 start = exit * vec3(dimensions);
     vec3 eye = (eyeMetres / extent + 0.5) * vec3(dimensions);
     vec3 direction = eye - start;
     GridRay ray = GridRay(start, direction, ivec3(sign(direction)));
-    ivec3 entryPlanes = mix(ivec3(0), dimensions, greaterThan(ray.step, ivec3(0)));
+    ivec3 entryPlanes = mix(minimum, maximum, greaterThan(ray.step, ivec3(0)));
     vec3 boxEntry = crossingTimes(ray, entryPlanes, 1.0);
     float segmentNear = min(nearClip, min(boxEntry.x, min(boxEntry.y, boxEntry.z)));
     float rayFar = 0.0;
+    if (useTable && draw.hideTable == 0 && table.minimum.w != 0.0) {
+        rayFar = tableContact(exitMetres, eyeMetres, nearClip);
+    }
     if (useClipping) {
         float distanceAtExit = exitMetres.z - draw.clipOffsetMetres;
         float slope = eyeMetres.z - exitMetres.z;
@@ -164,6 +220,8 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     // Values below the display threshold are discarded. Visit near-to-far so
     // equal maxima retain the nearest visible voxel and later equal bricks can be skipped.
     RayResult result = RayResult(visibleMinimumHu - 1, 0.0, vec4(0));
+    ivec2 windowHu = vesselsOnly ? ivec2(draw.vesselWindowHu & 0xffffu, draw.vesselWindowHu >> 16)
+                                  : ivec2(visibleMinimumHu, 0);
     float rayLengthMm = useTransfer ? length(eyeMetres - exitMetres) * 1000.0 : 0.0;
     if (segmentNear > rayFar) {
         ivec3 brick = cellJustBelow(ray, segmentNear, brickEdge, dimensions);
@@ -173,9 +231,9 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
             float segmentFar = max(crossing, rayFar);
             if (segmentNear > segmentFar) {
                 int upperHu = texelFetch(brickMaxima, brick, 0).r;
-                int threshold = useTransfer ? visibleMinimumHu : result.maximum;
+                int threshold = useTransfer ? windowHu.x : result.maximum;
                 if (upperHu > threshold) {
-                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperHu, rayLengthMm, result);
+                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperHu, windowHu, rayLengthMm, result);
                     if (useTransfer && result.premultiplied.a >= opaqueEnough) {
                         break;
                     }

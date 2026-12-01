@@ -1,17 +1,13 @@
 #pragma once
 
+#include "extent.hpp"
+
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
 namespace liver {
-
-struct Extent3u {
-    std::uint32_t x;
-    std::uint32_t y;
-    std::uint32_t z;
-};
 
 struct PhantomMillimeters {
     float x;
@@ -60,7 +56,7 @@ constexpr bool inside_ellipsoid(double x, double y, double z, double x_factor, d
 
 constexpr std::int16_t phantom_hu_at(PhantomMillimeters point) {
     // The dyadic voxel spacing and integer shape factors keep these comparisons exact
-    // in double precision for the two built-in grids, including points on a surface.
+    // in double precision for the two fixture grids, including points on a surface.
     const double x = point.x;
     const double y = point.y;
     const double z = point.z;
