@@ -381,7 +381,7 @@ eine triangulierte Abschlussfläche und die Innenlage in der Körperhülle
 außerhalb eines separat zugeschnittenen CT-Rasters.
 
 1. Im Headset das synthetische Hybridpaket starten. Mit beiden Controllern
-   einzeln auf **RESET**, **HAUT AN** und den VOI-Rahmen zielen.
+   einzeln auf **B RESET**, **HAUT AN** und den VOI-Rahmen zielen.
    Strahlende und Hervorhebung müssen dem jeweils getroffenen Ziel folgen.
 2. Beide Griffe halten. Die Controller um mehrere Achsen drehen.
    Hülle und VOI sollen gemeinsam um die CT-Mitte drehen und die Liege
@@ -389,15 +389,19 @@ außerhalb eines separat zugeschnittenen CT-Rasters.
    bleibt erhalten und der gehaltene Griff übernimmt das VOI nicht.
 3. Beide Griffe loslassen, die Szene per Stick verschieben, drehen und
    zoomen. Mit linkem **X** und rechtem Stick auch beide Höhenrichtungen
-   prüfen. Einige Schritte gehen, die Blickrichtung ändern und **RESET**
+   prüfen. Einige Schritte gehen, die Blickrichtung ändern und **B RESET**
    klicken. Die Startplatzierung muss vor der aktuellen Kopfpose
    erscheinen. Sichtbare Liege, Zoom 1×, initiales VOI, Startdarstellung
    und eingeschaltete Haut prüfen.
    Nach dem Klick den Trigger halten und den Strahl vom Knopf wegbewegen.
    Dabei darf der Trigger das VOI nicht bewegen.
+   Die Platzierung erneut verschieben und ohne Zielstrahl rechts **B** drücken.
+   Den gleichen Ausgangszustand prüfen. Die linke Menütaste ebenso prüfen,
+   wenn die Laufzeit sie an die App liefert.
 4. Bei sichtbarem CT abwechselnd **HAUT AN/AUS** und linkes **Y** betätigen.
-   Die Hautschaltfläche betrifft nur die Hülle. Vier Y-Klicks müssen
-   120–500, 180–650, 250–1200 HU und die Startdarstellung wählen.
+   Die Hautschaltfläche betrifft nur die Hülle. Fünf Y-Klicks müssen
+   120–500, 180–650, 250–1200 HU, **SOFT 300+ HU** und die Startdarstellung
+   wählen.
    Langes Halten zählt als ein Klick. In den HU-Fenstern bleibt das
    synthetische Weichgewebe mit 44 HU transparent. Die in der
    Startposition sichtbaren hellen Gefäßäste erscheinen im dritten
@@ -506,3 +510,28 @@ zugehörige `image`-Eintrag. Bei diesem Geräte-Build gilt die zuvor
 gemessene Zeitbasis `UNKNOWN_sensor_only`. Die Eckwerte bleiben in den
 gelieferten Bildpixeln und haben keinen Bezug zur XR-Uhr, der Kamerapose
 oder zum Referenzraum der Darstellung.
+
+## Quest-Sichtprüfung für VOI ONLY und SOFT 300+ HU
+
+1. Hybridpaket im normalen Modus laden, das VOI aus der Mitte verschieben und
+   ein HU-Preset auswählen. Mit dem Controller auf **VOI ONLY** rechts neben
+   **B RESET** zielen und auslösen.
+2. Prüfen, dass der gewählte Ausschnitt aufrecht, frontal und bei 1,5×
+   auf Augenhöhe steht. Die vorderste Begrenzung der VOI-Box liegt in
+   horizontaler Blickrichtung 30 cm vor der Kopfposition. Körperhülle und
+   Liege sind ausgeblendet. Der VOI-Rahmen bleibt sichtbar, der Ausschnitt
+   bleibt beim Seitwärtsschritt im Raum stehen.
+3. Das Fenster per Griff und anschließend mit rechtem Trigger plus
+   Daumensticks verschieben. Danach Hautschalter, Zoom und Drehung prüfen.
+   **VOI ONLY** erneut auslösen und prüfen, dass der verschobene Ausschnitt
+   wieder bei 1,5× vor der aktuellen Kopfposition steht. Rechts **B**
+   drücken und die Startplatzierung prüfen.
+4. Mit linkem **Y** durch alle HU-Presets schalten. Der synthetische
+   Offscreen-Test `ct_offscreen --verify-shaded-vessels <shader-dir>` prüft
+   in beiden Augen den weichen Deckkraftverlauf oberhalb 300 HU, die
+   Farbänderung und die Überlagerung hintereinanderliegender Strukturen.
+   In der freigegebenen Forschungsserie Gefäßverläufe, Rauschen und den
+   Eindruck der Schattierung lokal beurteilen.
+5. Bei gleicher VOI-Größe und nativer Augenauflösung GPU-Bildzeiten und
+   Bildausfälle für **SOFT 300+ HU** und **250–1200 HU** getrennt erfassen.
+   Das Headset sowohl von außen als auch bei Eintritt in das VOI bewegen.

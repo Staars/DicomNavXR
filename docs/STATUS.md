@@ -1027,3 +1027,67 @@ installiert und mit `load_staged_hybrid=true` bei 100 % Renderauflösung
 gestartet. ADB meldete Erfolg für Installation und Start. Die Bedienung,
 HU-Fenster und Innenansicht im getragenen Headset sind noch zu prüfen.
 [Sichtprüfung](VALIDATION.md#strahlen-freie-drehung-und-hu-preset)
+
+### CT-Viewer · VOI ONLY und SOLID 300+ HU
+
+Der Hybrid-Viewer stellt mit **VOI ONLY** den gewählten Ausschnitt frontal
+und aufrecht bei 1,5× dar. Linkes **Y** bietet zusätzlich **SOLID 300+ HU**
+mit schattierter, deckender Darstellung am ersten Schwellentreffer.
+
+- Host mit DCMTK und synthetischen Testdaten: 15/15 CTests bestanden.
+  Die neuen Prüfungen decken Button-Treffer, unveränderte Auswahl, aufrechte
+  Orientierung, Skalierung und Abstand bei geneigter und gedrehter Kopfpose ab.
+- Android ARM64: Offline-Build, APK-Prüfung und Signaturprüfung bestanden.
+  APK: `build/ct-trial/app-ct-hybrid-voi-only.apk`.
+  SHA-256: `fab5cd2efe375846e2f7a2a33ad7a53503ae9f382f4d715dbd8e944cb3168a46`.
+- Die Shader-Validierung und der Build des ARM64-Offscreen-Tests
+  `ct_offscreen --verify-solid-vessels <shader-dir>` waren erfolgreich.
+  GPU-Schwellenprüfung und Sichtprüfung auf der Quest stehen aus.
+- Quest 3: Installation per USB-ADB erfolgreich. Der Kaltstart mit
+  `load_staged_hybrid=true` und `render_scale_percent=100` meldete `Status: ok`.
+
+### CT-Viewer · Controller-Auswahl und direktes Rücksetzen
+
+Nach der Rückmeldung, dass CT und Bewegung sichtbar waren, die Controller
+aber keine Schaltfläche auswählten, wurde die OpenXR-Bindungsauswahl
+überarbeitet. Eine abgelehnte Bindung konnte im bisherigen Startpfad
+alle Ziel- und Triggerbindungen entfernen. Die Wiederholungsversuche
+übernehmen jetzt jede akzeptierte Bindung einzeln und protokollieren
+Ablehnungen. Rechtes **B** platziert das CT auch ohne Zielstrahl vor der
+aktuellen Kopfpose. Die linke Menütaste löst ebenfalls **B RESET** aus,
+wenn OpenXR sie an die App liefert.
+[Sichtprüfung](VALIDATION.md#strahlen-freie-drehung-und-hu-preset)
+
+- Host ohne DCMTK: 6/6 CTests bestanden. Mit DCMTK 3.7.0 und synthetischen
+  Testdaten: 15/15 CTests bestanden.
+- Android ARM64: Offline-Build, Paketprüfung, Signaturprüfung und Build
+  des Offscreen-Werkzeugs erfolgreich.
+  APK: `build/ct-trial/app-ct-hybrid-controller-fix.apk`.
+  SHA-256: `f17d91ea90499b9c5981f91bcaeaa1a229d02a011562f69d60e9dfe2a2780234`.
+- Quest 3: USB-Installation meldete `Success`. Der Hybrid-Kaltstart
+  meldete `Status: ok` nach 287 ms. Die Bestätigung der Controller-Aktionen
+  und der Sichttest im getragenen Headset stehen aus.
+
+### CT-Viewer · Aufrechte VOI-Platzierung und SOFT 300+ HU
+
+**VOI ONLY** platziert das gewählte Rasterfenster aufrecht bei 1,5× auf
+Augenhöhe. Die vorderste Begrenzung der VOI-Box liegt in horizontaler
+Blickrichtung 30 cm vor der Kopfposition. Die Schaltfläche schaltet die
+Haut aus. Der VOI-Rahmen und die regulären Steuerungen bleiben bedienbar.
+**SOFT 300+ HU** blendet Deckkraft oberhalb 300 HU allmählich ein und
+nutzt einen HU-Farbverlauf mit Schattierung.
+[Sichtprüfung](VALIDATION.md#quest-sichtprüfung-für-voi-only-und-soft-300-hu)
+
+- Host ohne DCMTK: 6/6 CTests bestanden. Mit DCMTK 3.7.0 und
+  synthetischen Testdaten: 15/15 CTests bestanden.
+- Android ARM64: Offline-Build, Paketprüfung, Signaturprüfung,
+  Offscreen-Build und SPIR-V-Validierung bestanden.
+  APK: `build/ct-trial/app-ct-hybrid-voi-shortcut-soft-vessels.apk`.
+  SHA-256: `772780525c5e14470520aef0790369b40fe58a01df174bc28db93472e8d77fc9`.
+- Quest 3: USB-Installation erfolgreich. Der Hybrid-Kaltstart bei voller
+  Renderauflösung meldete `Status: ok` nach 277 ms.
+- GPU-Offscreen-Prüfung und Sichtprüfung im Headset stehen aus.
+
+Der [Umstiegsplan](ROADMAP.md#geplanter-umstieg-auf-den-mac-als-steuerungsrechner)
+beschreibt die schrittweise Verlagerung der DICOM-Verarbeitung auf den Mac.
+Der aktuelle Import auf der Quest bleibt verfügbar.

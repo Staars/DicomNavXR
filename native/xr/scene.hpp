@@ -129,6 +129,7 @@ inline std::array<uint8_t, 5> statusGlyph(char letter) {
         case '8': return {7, 5, 7, 5, 7};
         case '9': return {7, 5, 7, 1, 7};
         case '-': return {0, 0, 7, 0, 0};
+        case '+': return {0, 2, 7, 2, 0};
         default: return {};
     }
 }

@@ -17,6 +17,7 @@ layout(constant_id = 2) const bool useClipping = false;
 layout(constant_id = 3) const bool useTable = false;
 layout(constant_id = 4) const bool useVoi = false;
 layout(constant_id = 5) const bool vesselsOnly = false;
+layout(constant_id = 6) const bool shadedVessels = false;
 const int visibleMinimumHu = -200;
 
 layout(push_constant) uniform VolumeDraw {
@@ -54,7 +55,18 @@ vec4 grayscale(int hu) {
     return vec4(vec3(gray), 1.0);
 }
 
+float vesselDensity(int hu, int startHu) {
+    return smoothstep(float(startHu), float(startHu + 180), float(hu));
+}
+
 vec4 sampleTransfer(int hu, float lengthMm, ivec2 windowHu) {
+    if (shadedVessels) {
+        float density = vesselDensity(hu, windowHu.x);
+        float alpha = 1.0 - exp(-0.16 * density * lengthMm);
+        float highlight = smoothstep(float(windowHu.x), float(windowHu.x + 450), float(hu));
+        vec3 color = mix(vec3(0.82, 0.19, 0.14), vec3(1.0, 0.74, 0.50), highlight);
+        return vec4(color * alpha, alpha);
+    }
     if (vesselsOnly) {
         float rise = smoothstep(float(windowHu.x), float(windowHu.x + 40), float(hu));
         float fall = 1.0 - smoothstep(float(windowHu.y - 75), float(windowHu.y), float(hu));
@@ -77,6 +89,26 @@ struct GridRay {
     vec3 direction;
     ivec3 step;
 };
+
+const float vesselAmbient = 0.62;
+
+float vesselLighting(ivec3 voxel, ivec3 dimensions, GridRay ray, int startHu) {
+    vec3 normal;
+    for (int axis = 0; axis < 3; ++axis) {
+        ivec3 before = voxel;
+        ivec3 after = voxel;
+        before[axis] = max(voxel[axis] - 1, 0);
+        after[axis] = min(voxel[axis] + 1, dimensions[axis] - 1);
+        normal[axis] = vesselDensity(texelFetch(phantom, before, 0).r, startHu) -
+                       vesselDensity(texelFetch(phantom, after, 0).r, startHu);
+    }
+    vec3 voxelMetres = draw.extentMetres / vec3(dimensions);
+    normal /= 2000.0 * voxelMetres;
+    vec3 toEye = normalize(ray.direction * voxelMetres);
+    // Keep weak occupancy gradients from getting the same contrast as a vessel edge.
+    float diffuse = max(dot(normal, toEye), 0.0) / max(length(normal), 0.15);
+    return mix(vesselAmbient, 1.0, diffuse);
+}
 
 float lastCrossing(vec3 times) {
     return max(times.x, max(times.y, times.z));
@@ -112,6 +144,7 @@ struct RayResult {
     int maximum;
     float depthTime;
     vec4 premultiplied;
+    float lighting;
 };
 
 float tableContact(vec3 exitMetres, vec3 eyeMetres, float nearClip) {
@@ -148,12 +181,18 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
         if (segmentNear > segmentFar) {
             int hu = texelFetch(phantom, voxel, 0).r;
             if (useTransfer) {
-                if (hu > windowHu.x && (!vesselsOnly || hu < windowHu.y)) {
+                if (hu > windowHu.x && (shadedVessels || !vesselsOnly || hu < windowHu.y)) {
                     vec4 sampleColor = sampleTransfer(hu, (segmentNear - segmentFar) * rayLengthMm, windowHu);
-                    if (result.premultiplied.a == 0.0 && sampleColor.a > 0.0) {
+                    float previousAlpha = result.premultiplied.a;
+                    if (previousAlpha == 0.0 && sampleColor.a > 0.0) {
                         result.depthTime = segmentNear;
                     }
-                    result.premultiplied += (1.0 - result.premultiplied.a) * sampleColor;
+                    result.premultiplied += (1.0 - previousAlpha) * sampleColor;
+                    // Shade once per ray, after the accumulated opacity becomes visible.
+                    const float lightingAlpha = 0.20;
+                    if (shadedVessels && previousAlpha < lightingAlpha && result.premultiplied.a >= lightingAlpha) {
+                        result.lighting = vesselLighting(voxel, dimensions, ray, windowHu.x);
+                    }
                     if (result.premultiplied.a >= opaqueEnough) {
                         break;
                     }
@@ -219,7 +258,7 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
 
     // Values below the display threshold are discarded. Visit near-to-far so
     // equal maxima retain the nearest visible voxel and later equal bricks can be skipped.
-    RayResult result = RayResult(visibleMinimumHu - 1, 0.0, vec4(0));
+    RayResult result = RayResult(visibleMinimumHu - 1, 0.0, vec4(0), vesselAmbient);
     ivec2 windowHu = vesselsOnly ? ivec2(draw.vesselWindowHu & 0xffffu, draw.vesselWindowHu >> 16)
                                   : ivec2(visibleMinimumHu, 0);
     float rayLengthMm = useTransfer ? length(eyeMetres - exitMetres) * 1000.0 : 0.0;
@@ -248,6 +287,9 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     }
     vec4 clipAtResult = mix(clipAtExit, clipAtEye, result.depthTime);
     depth = clamp(clipAtResult.z / clipAtResult.w, 0.0, 1.0);
+    if (shadedVessels) {
+        result.premultiplied.rgb *= result.lighting;
+    }
     return useTransfer ? result.premultiplied : grayscale(result.maximum);
 }
 

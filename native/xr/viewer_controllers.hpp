@@ -22,15 +22,16 @@ inline constexpr float viewerAimRangeMetres = 3.0f;
 inline constexpr float viewerGrabThreshold = 0.65f;
 inline constexpr float viewerReleaseThreshold = 0.45f;
 
-enum class ViewerButton : std::size_t { Reset, Skin };
+enum class ViewerButton : std::size_t { Reset, VoiOnly, Skin };
 
 struct ViewerButtonBounds {
     float centerX;
     float width;
 };
 
-inline constexpr std::array viewerButtons{ViewerButtonBounds{-0.185f, 0.225f},
-                                          ViewerButtonBounds{0.12f, 0.34f}};
+inline constexpr std::array viewerButtons{ViewerButtonBounds{-0.300f, 0.18f},
+                                          ViewerButtonBounds{-0.054f, 0.288f},
+                                          ViewerButtonBounds{0.246f, 0.288f}};
 inline constexpr float viewerButtonsTop = 0.132f;
 inline constexpr float viewerButtonsBottom = 0.060f;
 inline constexpr float viewerButtonsZ = -0.8f;
@@ -40,8 +41,13 @@ struct ViewerButtonHit {
     float distanceMetres;
 };
 
+inline bool viewerButtonAvailable(ViewerButton button, bool skinAvailable, bool voiAvailable) {
+    return button == ViewerButton::Reset || (button == ViewerButton::VoiOnly && voiAvailable) ||
+           (button == ViewerButton::Skin && skinAvailable);
+}
+
 inline std::optional<ViewerButtonHit> viewerButtonHit(
-    const Transform<HeadSpace, ControllerAimSpace>& headFromAim, bool skinAvailable = true) {
+    const Transform<HeadSpace, ControllerAimSpace>& headFromAim, bool skinAvailable, bool voiAvailable) {
     const auto& aim = headFromAim.matrix;
     if (aim[10] <= 0.0f) {
         return std::nullopt;
@@ -55,11 +61,12 @@ inline std::optional<ViewerButtonHit> viewerButtonHit(
         return std::nullopt;
     }
     const float x = aim[12] - distance * aim[8];
-    const auto buttonCount = skinAvailable ? viewerButtons.size() : std::size_t{1};
-    for (std::size_t index = 0; index < buttonCount; ++index) {
+    for (std::size_t index = 0; index < viewerButtons.size(); ++index) {
+        const auto button = static_cast<ViewerButton>(index);
         const auto bounds = viewerButtons[index];
-        if (std::abs(x - bounds.centerX) <= bounds.width / 2.0f) {
-            return ViewerButtonHit{static_cast<ViewerButton>(index), distance};
+        if (viewerButtonAvailable(button, skinAvailable, voiAvailable) &&
+            std::abs(x - bounds.centerX) <= bounds.width / 2.0f) {
+            return ViewerButtonHit{button, distance};
         }
     }
     return std::nullopt;

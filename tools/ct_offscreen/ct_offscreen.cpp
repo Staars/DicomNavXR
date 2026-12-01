@@ -237,6 +237,72 @@ public:
         std::cout << "viewer_table_occlusion=passed eyes=2\n";
     }
 
+    void verifyShadedVessels() {
+        constexpr liver::Extent3u dimensions{13, 15, 17};
+        const liver::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {0, 0, 0},
+                                                  {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        liver::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 17, -1000)};
+        const auto addSlab = [&](int z, int16_t hu) {
+            for (int y = 6; y <= 8; ++y) {
+                for (int x = 5; x <= 7; ++x) {
+                    volume.hu[(z * 15 + y) * 13 + x] = hu;
+                }
+            }
+        };
+        constexpr XrPosef anchor{
+            .orientation = {0, 0, 0, 1}, .position = {0, 0.50f, viewerFootDistanceMetres + 0.17f},
+        };
+        const auto uploadAndSelect = [&] {
+            renderer_.setDicomVolume(volume, [](int) {});
+            if (!renderer_.locateViewerTable(anchor)) {
+                throw std::runtime_error("The synthetic vessel volume could not be placed");
+            }
+            for (std::size_t click = 1; click < renderer_.viewerVesselPresets.size(); ++click) {
+                renderer_.adjustViewerPose(anchor, {}, {}, true, false, std::chrono::milliseconds{14});
+            }
+        };
+        const auto drawBothEyes = [&] {
+            std::array<Readback, eyeCount> views{};
+            for (std::size_t eye = 0; eye < views.size(); ++eye) {
+                const XrPosef pose{.orientation = {0, 0, 0, 1},
+                                   .position = {eye == 0 ? -0.005f : 0.005f, 0, 0.65f}};
+                const XrView view{.type = XR_TYPE_VIEW, .pose = pose, .fov = {-0.6f, 0.6f, 0.6f, -0.6f}};
+                renderer_.draw(eye, 0, view, anchor, true);
+                views[eye] = readback(eye);
+            }
+            return views;
+        };
+
+        addSlab(8, 300);
+        uploadAndSelect();
+        const auto belowThreshold = drawBothEyes();
+        addSlab(8, 320);
+        uploadAndSelect();
+        const auto faint = drawBothEyes();
+        addSlab(8, 400);
+        uploadAndSelect();
+        const auto medium = drawBothEyes();
+        addSlab(8, 650);
+        uploadAndSelect();
+        const auto dense = drawBothEyes();
+        addSlab(16, 2800);
+        uploadAndSelect();
+        const auto denseWithRearSlab = drawBothEyes();
+        for (std::size_t eye = 0; eye < dense.size(); ++eye) {
+            const auto& weak = faint[eye].center;
+            const auto& middle = medium[eye].center;
+            const auto& strong = dense[eye].center;
+            if (belowThreshold[eye].center[3] != 0 || weak[3] == 0 || weak[3] >= 64 ||
+                middle[3] <= weak[3] || strong[3] <= middle[3] || strong[3] == 255 ||
+                strong[0] <= strong[1] || strong[1] <= strong[2] ||
+                strong[1] * middle[0] <= middle[1] * strong[0] ||
+                denseWithRearSlab[eye].center[3] <= strong[3]) {
+                throw std::runtime_error("Shaded vessels must gradually gain opacity and warm highlights with HU");
+            }
+        }
+        std::cout << "shaded_vessels=passed eyes=2\n";
+    }
+
 private:
     struct ColorTarget {
         VkImage image = VK_NULL_HANDLE;
@@ -458,10 +524,17 @@ int benchmarkMain(int argc, char** argv) {
         benchmark.verifyViewerTable();
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-shaded-vessels") {
+        OffscreenCtBenchmark benchmark(argv[2], {256, 256});
+        benchmark.initialize(SceneMode::DicomViewer, {.transfer = true});
+        benchmark.verifyShadedVessels();
+        return 0;
+    }
     if (argc < 3 || argc == 4 || argc > 8) {
         std::cerr << "Usage: ct_offscreen <synthetic-dicom-dir> <shader-dir>"
                      " [width height [samples [volume_factor=1|2|4|8|16 [viewer-close]]]]\n"
-                     "       ct_offscreen --verify-viewer-table <shader-dir>\n";
+                     "       ct_offscreen --verify-viewer-table <shader-dir>\n"
+                     "       ct_offscreen --verify-shaded-vessels <shader-dir>\n";
         return 2;
     }
     const VkExtent2D extent = argc >= 5 ? VkExtent2D{positiveInteger(argv[3]), positiveInteger(argv[4])}

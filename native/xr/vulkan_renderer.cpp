@@ -49,9 +49,11 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
     addRectangle(vertices, left, viewerButtonsTop, bounds.width, height, viewerButtonsZ, border);
     addRectangle(vertices, left + inset, viewerButtonsTop - inset, bounds.width - 2 * inset,
                  height - 2 * inset, viewerButtonsZ + 0.001f, background);
-    const auto caption = button == ViewerButton::Reset ? "RESET" : selected ? "HAUT AN" : "HAUT AUS";
+    const auto caption = button == ViewerButton::Reset ? "B RESET" :
+        button == ViewerButton::VoiOnly ? "VOI ONLY" : selected ? "HAUT AN" : "HAUT AUS";
     addStatusLine(vertices, caption,
-                  viewerButtonsTop - 0.016f, {0.95f, 0.96f, 1.0f}, bounds.centerX, viewerButtonsZ + 0.002f);
+                  viewerButtonsTop - 0.016f, {0.95f, 0.96f, 1.0f}, bounds.centerX, viewerButtonsZ + 0.002f,
+                  button == ViewerButton::Reset ? 0.006f : 0.008f);
 }
 
 void addVoiFrame(std::vector<Vertex>& vertices) {
@@ -208,6 +210,7 @@ VulkanRenderer::~VulkanRenderer() {
         vkDestroyQueryPool(device_, timestampQueries_, nullptr);
         vkDestroyPipeline(device_, envelopePipeline_, nullptr);
         vkDestroyPipeline(device_, vesselPipeline_, nullptr);
+        vkDestroyPipeline(device_, shadedVesselPipeline_, nullptr);
         vkDestroyPipeline(device_, volumePipeline_, nullptr);
         vkDestroyPipelineLayout(device_, volumePipelineLayout_, nullptr);
         vkDestroyDescriptorPool(device_, volumeDescriptorPool_, nullptr);
@@ -340,12 +343,13 @@ void VulkanRenderer::setDicomImportStatus(DicomImportStatus status, int progress
 }
 
 void VulkanRenderer::updateViewerVolumePose(Volume& volume) const {
-    if (localFromTable_) {
-        const auto localFromDisplayTable = viewerDisplayTable(*localFromTable_, viewerZoom_);
-        const auto displayTable = viewerRotatedTable(volume.table, viewerRotation_);
-        volume.localFromVolume = multiply(localFromDisplayTable, displayTable.tableFromVolume);
-        volume.volumeFromLocal = inverseVolumePose(volume.localFromVolume);
+    if (!localFromTable_) {
+        return;
     }
+    const auto localFromDisplayTable = viewerDisplayTable(*localFromTable_, viewerZoom_);
+    const auto displayTable = viewerRotatedTable(volume.table, viewerRotation_);
+    volume.localFromVolume = multiply(localFromDisplayTable, displayTable.tableFromVolume);
+    volume.volumeFromLocal = inverseVolumePose(volume.localFromVolume);
 }
 
 bool VulkanRenderer::locateViewerTable(const XrPosef& headInLocalSpace) {
@@ -367,7 +371,7 @@ bool VulkanRenderer::locateViewerTable(const XrPosef& headInLocalSpace) {
 }
 
 void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input,
-                                      ViewerControllerInputs controllers, bool cycleVessels,
+                                      ViewerControllerInputs controllers, bool cycleVessels, bool resetPlacement,
                                       std::chrono::duration<float> framePeriod) {
     if (sceneMode_ != SceneMode::DicomViewer || dicomImportInProgress(dicomImportStatus_)) {
         return;
@@ -382,7 +386,8 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
         viewerAims_[hand].reset();
         if (controller.aim) {
             if (controlsAvailable) {
-                hit = viewerButtonHit(multiply(headFromLocal, *controller.aim), volume_->envelopeSurface.has_value());
+                const bool skinAvailable = volume_->envelopeSurface.has_value();
+                hit = viewerButtonHit(multiply(headFromLocal, *controller.aim), skinAvailable, volume_->voi.has_value());
             }
             viewerAims_[hand] = ViewerAim{*controller.aim, hit};
             if (hit) {
@@ -397,7 +402,7 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     if (!controlsAvailable) {
         return;
     }
-    if (selected == ViewerButton::Reset) {
+    if (resetPlacement || selected == ViewerButton::Reset) {
         resetViewerPlacement(head);
         return;
     }
@@ -405,7 +410,21 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
         viewerSkinEnabled_ = !viewerSkinEnabled_;
     }
     if (cycleVessels) {
-        viewerVesselWindow_ = (viewerVesselWindow_ + 1) % viewerVesselWindows.size();
+        viewerVesselPreset_ = (viewerVesselPreset_ + 1) % viewerVesselPresets.size();
+    }
+    if (selected == ViewerButton::VoiOnly) {
+        const auto placement = viewerVoiTablePose(head, volume_->table, *volume_->voi, volume_->extentMetres);
+        if (placement) {
+            localFromTable_ = *placement;
+            viewerZoom_ = viewerVoiOnlyZoom;
+            viewerRotation_ = viewerVoiUprightRotation;
+            viewerSkinEnabled_ = false;
+            viewerVolumeGrab_ = {};
+            viewerVoiGrab_ = {};
+            voiFrameStyle_ = VoiFrameStyle::Idle;
+            updateViewerVolumePose(*volume_);
+        }
+        return;
     }
     if (viewerVolumeGrab_.update(controllers, *localFromTable_, viewerRotation_)) {
         viewerVoiGrab_ = {};
@@ -443,7 +462,7 @@ void VulkanRenderer::resetViewerPlacement(const Transform<LocalSpace, HeadSpace>
     localFromTable_ = placement;
     viewerZoom_ = viewerDefaultZoom;
     viewerRotation_ = viewerDefaultRotation;
-    viewerVesselWindow_ = 0;
+    viewerVesselPreset_ = 0;
     viewerSkinEnabled_ = true;
     viewerVolumeGrab_ = {};
     viewerVoiGrab_ = {};
@@ -453,6 +472,7 @@ void VulkanRenderer::resetViewerPlacement(const Transform<LocalSpace, HeadSpace>
         volume_->voi = makeViewerVoi({width, height, depth}, volume_->extentMetres);
     }
     updateViewerVolumePose(*volume_);
+    __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer placement reset");
 }
 
 void VulkanRenderer::cancelViewerInteraction() {
@@ -557,7 +577,7 @@ void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
     localFromTable_.reset();
     viewerZoom_ = viewerDefaultZoom;
     viewerRotation_ = viewerDefaultRotation;
-    viewerVesselWindow_ = 0;
+    viewerVesselPreset_ = 0;
     viewerSkinEnabled_ = true;
     dicomImportStatus_ = status;
     dicomProgressPercent_ = -1;
@@ -621,6 +641,7 @@ void VulkanRenderer::createPipeline(const ShaderReader& readShader) {
         volumePipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::Volume);
         if (sceneMode_ == SceneMode::DicomViewer) {
             vesselPipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::Vessels);
+            shadedVesselPipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::ShadedVessels);
         }
         if (volumeOptions_.hybrid) {
             envelopePipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::Envelope);
@@ -634,7 +655,8 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
         vkDestroyShaderModule(device_, shader, nullptr);
     };
     using Shader = std::unique_ptr<std::remove_pointer_t<VkShaderModule>, decltype(destroyShader)>;
-    const bool vessels = kind == PipelineKind::Vessels;
+    const bool shadedVessels = kind == PipelineKind::ShadedVessels;
+    const bool vessels = kind == PipelineKind::Vessels || shadedVessels;
     const bool volumePipeline = kind == PipelineKind::Volume || vessels;
     const bool envelopePipeline = kind == PipelineKind::Envelope;
     const char* vertexPath = volumePipeline ? "shaders/phantom.vert.spv" :
@@ -643,17 +665,18 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
                                envelopePipeline ? "shaders/envelope.frag.spv" : "shaders/stereo.frag.spv";
     const Shader vertex(createShaderModule(device_, readShader(vertexPath), vertexPath), destroyShader);
     const Shader fragment(createShaderModule(device_, readShader(fragmentPath), fragmentPath), destroyShader);
-    const std::array<uint32_t, 6> volumeConstants{
+    const std::array<uint32_t, 7> volumeConstants{
         mipBrickEdge, volumeOptions_.transfer || vessels, volumeOptions_.clipOffsetMetres.has_value(),
-        sceneMode_ == SceneMode::DicomViewer, volumeOptions_.hybrid, vessels,
+        sceneMode_ == SceneMode::DicomViewer, volumeOptions_.hybrid, vessels, shadedVessels,
     };
-    const std::array<VkSpecializationMapEntry, 6> volumeEntries{{
+    const std::array<VkSpecializationMapEntry, 7> volumeEntries{{
         {0, 0, sizeof(uint32_t)},
         {1, 4, sizeof(VkBool32)},
         {2, 8, sizeof(VkBool32)},
         {3, 12, sizeof(VkBool32)},
         {4, 16, sizeof(VkBool32)},
         {5, 20, sizeof(VkBool32)},
+        {6, 24, sizeof(VkBool32)},
     }};
     const VkSpecializationInfo volumeSpecialization{
         static_cast<uint32_t>(volumeEntries.size()), volumeEntries.data(),
@@ -828,13 +851,14 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
                 addBox(vertices, {-0.0015f, -0.0015f, -1.0f}, {0.0015f, 0.0015f, 0.0f}, color);
             });
         }
-        for (std::size_t preset = 0; preset < viewerVesselWindows.size(); ++preset) {
+        for (std::size_t preset = 0; preset < viewerVesselPresets.size(); ++preset) {
             appendRange(geometry->vesselLabels[preset], [&] {
                 constexpr float top = 0.051f;
                 addRectangle(vertices, -0.164f, top, 0.328f, 0.042f, viewerButtonsZ,
                              {0.018f, 0.022f, 0.038f});
-                const auto [low, high] = viewerVesselWindows[preset];
-                const std::string label = preset == 0 ? "Y VESSELS OFF" :
+                const auto [low, high, shaded] = viewerVesselPresets[preset];
+                const std::string label = preset == 0 ? "Y VESSELS OFF" : shaded ?
+                    "Y SOFT " + std::to_string(low) + "+ HU" :
                     "Y " + std::to_string(low) + "-" + std::to_string(high) + " HU";
                 addStatusLine(vertices, label, top - 0.006f, {0.64f, 0.87f, 1.0f}, 0.0f,
                               viewerButtonsZ + 0.002f, 0.006f);
@@ -1034,8 +1058,8 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
         vkCmdDraw(commands_, geometry_->sceneVertices, 1, 0, 0);
     };
     const bool volumePlaced = localFromTable_ && dicomImportStatus_ != DicomImportStatus::Uploading;
-    const bool rotated = viewerRotation_.matrix != viewerDefaultRotation.matrix;
-    if (showViewer && volumePlaced && !rotated && geometry_->sceneVertices != 0) {
+    const bool hideTable = viewerRotation_.matrix != viewerDefaultRotation.matrix;
+    if (showViewer && volumePlaced && !hideTable && geometry_->sceneVertices != 0) {
         bindGeometry();
         drawScene(multiply(clipFromLocal, viewerDisplayTable(*localFromTable_, viewerZoom_)).matrix);
     }
@@ -1043,18 +1067,19 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
         const auto volumeFromEye = multiply(volume_->volumeFromLocal, localFromEye(viewInLocalSpace));
         const auto& extent = volume_->extentMetres;
         const auto bounds = volume_->voi ? volume_->voi->bounds() : VoiBounds{};
-        const auto [vesselLow, vesselHigh] = viewerVesselWindows[viewerVesselWindow_];
+        const auto [vesselLow, vesselHigh, shadedVessels] = viewerVesselPresets[viewerVesselPreset_];
         VolumeDraw draw{
             .eyeInVolumeMetres = {volumeFromEye.matrix[12], volumeFromEye.matrix[13],
                                  volumeFromEye.matrix[14]},
             .clipOffsetMetres = volumeOptions_.clipOffsetMetres.value_or(0.0f),
             .extentMetres = {extent[0], extent[1], extent[2]},
             .voiMinimum = {bounds.minimum[0], bounds.minimum[1], bounds.minimum[2]},
-            .hideTable = rotated,
+            .hideTable = hideTable,
             .voiMaximum = {bounds.maximum[0], bounds.maximum[1], bounds.maximum[2]},
             .displayValue = (uint32_t{vesselHigh} << 16) | vesselLow,
         };
-        const VkPipeline rayPipeline = viewerVesselWindow_ != 0 ? vesselPipeline_ : volumePipeline_;
+        const VkPipeline rayPipeline = shadedVessels ? shadedVesselPipeline_ :
+            viewerVesselPreset_ != 0 ? vesselPipeline_ : volumePipeline_;
         vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, rayPipeline);
         vkCmdBindDescriptorSets(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, volumePipelineLayout_, 0, 1,
                                 &volumeDescriptor_, 0, nullptr);
@@ -1119,7 +1144,8 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                                sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
             for (std::size_t index = 0; index < geometry_->buttons.size(); ++index) {
                 const auto button = static_cast<ViewerButton>(index);
-                if (button == ViewerButton::Skin && !volume_->envelopeSurface) {
+                const bool skinAvailable = volume_->envelopeSurface.has_value();
+                if (!viewerButtonAvailable(button, skinAvailable, volume_->voi.has_value())) {
                     continue;
                 }
                 const bool hovered = std::any_of(viewerAims_.begin(), viewerAims_.end(), [button](const auto& aim) {
@@ -1129,7 +1155,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                 const auto range = geometry_->buttons[index][2 * selected + hovered];
                 vkCmdDraw(commands_, range.count, 1, range.first, 0);
             }
-            const auto label = geometry_->vesselLabels[viewerVesselWindow_];
+            const auto label = geometry_->vesselLabels[viewerVesselPreset_];
             vkCmdDraw(commands_, label.count, 1, label.first, 0);
         }
         for (const auto& aim : viewerAims_) {

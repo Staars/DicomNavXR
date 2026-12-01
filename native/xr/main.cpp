@@ -369,7 +369,13 @@ std::optional<Milliseconds> threadCpuTime() {
 struct ViewerInput {
     ViewerTableInput table;
     bool cycleVessels = false;
+    bool resetPlacement = false;
     bool actionsSynced = false;
+};
+
+struct ViewerControllerBindings {
+    std::vector<XrActionSuggestedBinding> touch;
+    std::vector<XrActionSuggestedBinding> simple;
 };
 
 class XrApp {
@@ -390,8 +396,9 @@ private:
     void initializeInstance();
     std::vector<XrViewConfigurationView> initializeSystem();
     void initializeViewerActions();
-    std::vector<XrActionSuggestedBinding> initializeViewerControllerActions();
-    ViewerControllerInputs locateViewerControllers(XrTime displayTime) const;
+    ViewerControllerBindings initializeViewerControllerActions();
+    ViewerControllerInputs locateViewerControllers(XrTime displayTime);
+    void reportViewerInteractionProfiles() const;
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
                           const std::function<void()>& pollStartupEvents);
     XrSpace createSpace(XrReferenceSpaceType type) const;
@@ -412,6 +419,7 @@ private:
         XrPath hand = XR_NULL_PATH;
         XrSpace aim = XR_NULL_HANDLE;
         XrSpace grip = XR_NULL_HANDLE;
+        std::optional<std::array<bool, 2>> reportedActivity;
     };
 
     ANativeActivity* activity_;
@@ -429,8 +437,10 @@ private:
     XrAction tableZoom_ = XR_NULL_HANDLE;
     XrAction tableHeight_ = XR_NULL_HANDLE;
     XrAction vesselPreset_ = XR_NULL_HANDLE;
+    XrAction resetViewer_ = XR_NULL_HANDLE;
     XrAction controllerSqueeze_ = XR_NULL_HANDLE;
     XrAction controllerTrigger_ = XR_NULL_HANDLE;
+    XrAction controllerAim_ = XR_NULL_HANDLE;
     std::array<ViewerController, 2> viewerControllers_{};
     std::array<XrSwapchain, eyeCount> swapchains_{};
     std::array<XrExtent2Di, eyeCount> sizes_{};
@@ -715,19 +725,27 @@ void XrApp::initializeViewerActions() {
         .localizedActionName = "Cycle vessel HU windows",
     };
     checkXr(instance_, xrCreateAction(dicomActions_, &vessels, &vesselPreset_), "xrCreateAction (vessel preset)");
-    std::vector<XrActionSuggestedBinding> controllerBindings;
+    const XrActionCreateInfo reset{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "reset_viewer",
+        .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .localizedActionName = "Reset CT placement",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &reset, &resetViewer_), "xrCreateAction (viewer reset)");
+    ViewerControllerBindings controllerBindings;
     try {
         controllerBindings = initializeViewerControllerActions();
     } catch (const std::exception& error) {
         controllerSqueeze_ = XR_NULL_HANDLE;
         controllerTrigger_ = XR_NULL_HANDLE;
+        controllerAim_ = XR_NULL_HANDLE;
         __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer controller input unavailable: %s", error.what());
     }
     constexpr char touchPicker[] = "/user/hand/right/input/a/click";
     struct Profile {
         const char* path;
         const char* picker;
-        bool hasThumbstick;
+        bool touch;
     };
     std::vector<Profile> profiles{
         {"/interaction_profiles/oculus/touch_controller", touchPicker, true},
@@ -736,55 +754,65 @@ void XrApp::initializeViewerActions() {
     if (touchPlusAvailable_) {
         profiles.push_back({"/interaction_profiles/meta/touch_controller_plus", touchPicker, true});
     }
-    XrPath movePath = XR_NULL_PATH;
-    XrPath yawPath = XR_NULL_PATH;
-    XrPath zoomPath = XR_NULL_PATH;
-    XrPath heightPath = XR_NULL_PATH;
-    XrPath vesselPath = XR_NULL_PATH;
-    checkXr(instance_, xrStringToPath(instance_, "/user/hand/right/input/thumbstick", &movePath),
-            "xrStringToPath (right thumbstick)");
-    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/thumbstick/x", &yawPath),
-            "xrStringToPath (left thumbstick X)");
-    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/thumbstick/y", &zoomPath),
-            "xrStringToPath (left thumbstick Y)");
-    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/x/click", &heightPath),
-            "xrStringToPath (left X click)");
-    checkXr(instance_, xrStringToPath(instance_, "/user/hand/left/input/y/click", &vesselPath),
-            "xrStringToPath (left Y click)");
+    const auto toPath = [&](const char* name) {
+        XrPath path = XR_NULL_PATH;
+        checkXr(instance_, xrStringToPath(instance_, name, &path), "xrStringToPath (viewer binding)");
+        return path;
+    };
+    const std::array touchBindings{
+        XrActionSuggestedBinding{resetViewer_, toPath("/user/hand/right/input/b/click")},
+        XrActionSuggestedBinding{tableMove_, toPath("/user/hand/right/input/thumbstick")},
+        XrActionSuggestedBinding{tableYaw_, toPath("/user/hand/left/input/thumbstick/x")},
+        XrActionSuggestedBinding{tableZoom_, toPath("/user/hand/left/input/thumbstick/y")},
+        XrActionSuggestedBinding{tableHeight_, toPath("/user/hand/left/input/x/click")},
+        XrActionSuggestedBinding{vesselPreset_, toPath("/user/hand/left/input/y/click")},
+    };
+    const XrActionSuggestedBinding menuReset{resetViewer_, toPath("/user/hand/left/input/menu/click")};
     bool supported = false;
-    for (const auto& [profile, picker, hasThumbstick] : profiles) {
-        XrPath profilePath = XR_NULL_PATH;
-        XrPath pickerPath = XR_NULL_PATH;
-        checkXr(instance_, xrStringToPath(instance_, profile, &profilePath), "xrStringToPath (profile)");
-        checkXr(instance_, xrStringToPath(instance_, picker, &pickerPath), "xrStringToPath (picker binding)");
-        std::vector<XrActionSuggestedBinding> suggestions{{dicomPicker_, pickerPath}};
-        if (hasThumbstick) {
-            suggestions.insert(suggestions.end(), {{tableMove_, movePath}, {tableYaw_, yawPath},
-                                                   {tableZoom_, zoomPath}, {tableHeight_, heightPath},
-                                                   {vesselPreset_, vesselPath}});
+    for (const auto& [profile, picker, touch] : profiles) {
+        const auto profilePath = toPath(profile);
+        std::vector<XrActionSuggestedBinding> suggestions{{dicomPicker_, toPath(picker)}};
+        const auto& poseAndButtons = touch ? controllerBindings.touch : controllerBindings.simple;
+        suggestions.insert(suggestions.end(), poseAndButtons.begin(), poseAndButtons.end());
+        if (touch) {
+            suggestions.insert(suggestions.end(), touchBindings.begin(), touchBindings.end());
         }
-        const auto baseBindingCount = static_cast<uint32_t>(suggestions.size());
-        if (hasThumbstick) {
-            suggestions.insert(suggestions.end(), controllerBindings.begin(), controllerBindings.end());
-        }
-        XrInteractionProfileSuggestedBinding bindings{
-            .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
-            .interactionProfile = profilePath,
-            .countSuggestedBindings = static_cast<uint32_t>(suggestions.size()),
-            .suggestedBindings = suggestions.data(),
+        suggestions.push_back(menuReset);
+        const auto suggest = [&](const auto& candidates) {
+            const XrInteractionProfileSuggestedBinding bindings{
+                .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
+                .interactionProfile = profilePath,
+                .countSuggestedBindings = static_cast<uint32_t>(candidates.size()),
+                .suggestedBindings = candidates.data(),
+            };
+            const XrResult result = xrSuggestInteractionProfileBindings(instance_, &bindings);
+            if (result != XR_ERROR_PATH_UNSUPPORTED) {
+                checkXr(instance_, result, "xrSuggestInteractionProfileBindings (viewer)");
+            }
+            return result;
         };
-        XrResult result = xrSuggestInteractionProfileBindings(instance_, &bindings);
-        if (result == XR_ERROR_PATH_UNSUPPORTED && bindings.countSuggestedBindings > baseBindingCount) {
-            bindings.countSuggestedBindings = baseBindingCount;
-            result = xrSuggestInteractionProfileBindings(instance_, &bindings);
-        }
-        while (result == XR_ERROR_PATH_UNSUPPORTED && bindings.countSuggestedBindings > 1) {
-            --bindings.countSuggestedBindings;
-            result = xrSuggestInteractionProfileBindings(instance_, &bindings);
-        }
-        if (result != XR_ERROR_PATH_UNSUPPORTED) {
-            checkXr(instance_, result, "xrSuggestInteractionProfileBindings (viewer)");
+        if (suggest(suggestions) != XR_ERROR_PATH_UNSUPPORTED) {
             supported = true;
+            continue;
+        }
+
+        // A successful suggestion replaces the entire set for the profile.
+        // Retry with accepted bindings plus one candidate to isolate a rejected path.
+        std::vector<XrActionSuggestedBinding> accepted{suggestions.front()};
+        if (suggest(accepted) == XR_ERROR_PATH_UNSUPPORTED) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer profile unavailable: %s", profile);
+            continue;
+        }
+        supported = true;
+        for (auto binding = std::next(suggestions.begin()); binding != suggestions.end(); ++binding) {
+            accepted.push_back(*binding);
+            if (suggest(accepted) == XR_ERROR_PATH_UNSUPPORTED) {
+                char path[XR_MAX_PATH_LENGTH]{};
+                uint32_t length = 0;
+                xrPathToString(instance_, binding->binding, sizeof(path), &length, path);
+                __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer binding unavailable: %s %s", profile, path);
+                accepted.pop_back();
+            }
         }
     }
     if (!supported) {
@@ -798,7 +826,7 @@ void XrApp::initializeViewerActions() {
     checkXr(instance_, xrAttachSessionActionSets(session_, &attach), "xrAttachSessionActionSets");
 }
 
-std::vector<XrActionSuggestedBinding> XrApp::initializeViewerControllerActions() {
+ViewerControllerBindings XrApp::initializeViewerControllerActions() {
     // Visit the right hand first when both hands select in the same frame.
     constexpr std::array hands{"/user/hand/right", "/user/hand/left"};
     const auto toPath = [&](const char* name) {
@@ -822,7 +850,7 @@ std::vector<XrActionSuggestedBinding> XrApp::initializeViewerControllerActions()
     };
     controllerSqueeze_ = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "grab_voi", "Grab CT or CT window");
     controllerTrigger_ = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "viewer_trigger", "Select or move CT window");
-    const XrAction aim = createAction(XR_ACTION_TYPE_POSE_INPUT, "voi_controller_aim", "Viewer aiming pose");
+    controllerAim_ = createAction(XR_ACTION_TYPE_POSE_INPUT, "voi_controller_aim", "Viewer aiming pose");
     const XrAction grip = createAction(XR_ACTION_TYPE_POSE_INPUT, "voi_controller_grip", "Viewer grip pose");
     const auto createActionSpace = [&](XrAction action, XrPath hand, XrSpace& space) {
         XrActionSpaceCreateInfo info{
@@ -833,24 +861,51 @@ std::vector<XrActionSuggestedBinding> XrApp::initializeViewerControllerActions()
         info.poseInActionSpace.orientation.w = 1.0f;
         checkXr(instance_, xrCreateActionSpace(session_, &info, &space), "xrCreateActionSpace (viewer controller)");
     };
-    std::vector<XrActionSuggestedBinding> bindings;
+    ViewerControllerBindings bindings;
     for (std::size_t hand = 0; hand < hands.size(); ++hand) {
         auto& controller = viewerControllers_[hand];
         controller.hand = handPaths[hand];
-        createActionSpace(aim, controller.hand, controller.aim);
+        createActionSpace(controllerAim_, controller.hand, controller.aim);
         createActionSpace(grip, controller.hand, controller.grip);
         const std::string inputPath = std::string(hands[hand]) + "/input/";
-        bindings.push_back({controllerSqueeze_, toPath((inputPath + "squeeze/value").c_str())});
-        bindings.push_back({controllerTrigger_, toPath((inputPath + "trigger/value").c_str())});
-        bindings.push_back({aim, toPath((inputPath + "aim/pose").c_str())});
-        bindings.push_back({grip, toPath((inputPath + "grip/pose").c_str())});
+        const XrActionSuggestedBinding aim{controllerAim_, toPath((inputPath + "aim/pose").c_str())};
+        bindings.touch.push_back(aim);
+        bindings.touch.push_back({controllerTrigger_, toPath((inputPath + "trigger/value").c_str())});
+        bindings.touch.push_back({controllerSqueeze_, toPath((inputPath + "squeeze/value").c_str())});
+        const XrActionSuggestedBinding gripBinding{grip, toPath((inputPath + "grip/pose").c_str())};
+        bindings.touch.push_back(gripBinding);
+        bindings.simple.insert(bindings.simple.end(), {aim, gripBinding});
+        // On the simple profile, right Select opens the picker. Left Select clicks HUD buttons.
+        if (hand == 1) {
+            bindings.simple.push_back({controllerTrigger_, toPath((inputPath + "select/click").c_str())});
+        }
     }
     return bindings;
 }
 
-ViewerControllerInputs XrApp::locateViewerControllers(XrTime displayTime) const {
-    ViewerControllerInputs inputs;
-    if (controllerSqueeze_ == XR_NULL_HANDLE || controllerTrigger_ == XR_NULL_HANDLE) {
+void XrApp::reportViewerInteractionProfiles() const {
+    for (std::size_t hand = 0; hand < viewerControllers_.size(); ++hand) {
+        const auto path = viewerControllers_[hand].hand;
+        if (path == XR_NULL_PATH) {
+            continue;
+        }
+        XrInteractionProfileState state{.type = XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (xrGetCurrentInteractionProfile(session_, path, &state) != XR_SUCCESS) {
+            continue;
+        }
+        char name[XR_MAX_PATH_LENGTH] = "none";
+        if (state.interactionProfile != XR_NULL_PATH) {
+            uint32_t length = 0;
+            xrPathToString(instance_, state.interactionProfile, sizeof(name), &length, name);
+        }
+        __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer profile hand=%s profile=%s",
+                            hand == 0 ? "right" : "left", name);
+    }
+}
+
+ViewerControllerInputs XrApp::locateViewerControllers(XrTime displayTime) {
+    ViewerControllerInputs inputs{};
+    if (controllerAim_ == XR_NULL_HANDLE) {
         return inputs;
     }
     const auto locate = [&](XrSpace space) -> std::optional<ColumnMajorMatrix> {
@@ -881,15 +936,30 @@ ViewerControllerInputs XrApp::locateViewerControllers(XrTime displayTime) const 
         return std::nullopt;
     };
     for (std::size_t hand = 0; hand < viewerControllers_.size(); ++hand) {
-        const auto& controller = viewerControllers_[hand];
+        auto& controller = viewerControllers_[hand];
         auto& input = inputs[hand];
         input.squeeze = readFloat(controllerSqueeze_, controller.hand);
         input.trigger = readFloat(controllerTrigger_, controller.hand);
         if (const auto grip = locate(controller.grip)) {
             input.grip = Transform<LocalSpace, ControllerGripSpace>{*grip};
         }
-        if (const auto aim = locate(controller.aim)) {
-            input.aim = Transform<LocalSpace, ControllerAimSpace>{*aim};
+        const XrActionStateGetInfo getAim{
+            .type = XR_TYPE_ACTION_STATE_GET_INFO,
+            .action = controllerAim_,
+            .subactionPath = controller.hand,
+        };
+        XrActionStatePose aimState{.type = XR_TYPE_ACTION_STATE_POSE};
+        const bool aimActive = xrGetActionStatePose(session_, &getAim, &aimState) == XR_SUCCESS && aimState.isActive;
+        if (aimActive) {
+            if (const auto aim = locate(controller.aim)) {
+                input.aim = Transform<LocalSpace, ControllerAimSpace>{*aim};
+            }
+        }
+        const std::array activity{aimActive, input.trigger.has_value()};
+        if (controller.reportedActivity != activity) {
+            __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer input hand=%s aim_active=%d trigger_active=%d",
+                                hand == 0 ? "right" : "left", activity[0], activity[1]);
+            controller.reportedActivity = activity;
         }
     }
     return inputs;
@@ -944,9 +1014,6 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     XrActionStateFloat zoom{.type = XR_TYPE_ACTION_STATE_FLOAT};
     const XrResult zoomResult = xrGetActionStateFloat(session_, &getZoom, &zoom);
     checkXr(instance_, zoomResult, "xrGetActionStateFloat (table zoom)");
-    if (moveResult != XR_SUCCESS || yawResult != XR_SUCCESS || zoomResult != XR_SUCCESS) {
-        return {};
-    }
     const auto readButton = [&](XrAction action) {
         const XrActionStateGetInfo getButton{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
         XrActionStateBoolean button{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
@@ -955,15 +1022,17 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     };
     const auto height = readButton(tableHeight_);
     const auto vessels = readButton(vesselPreset_);
+    const auto reset = readButton(resetViewer_);
     return {
         .table = {
-            .moveX = move.isActive ? move.currentState.x : 0.0f,
-            .moveY = move.isActive ? move.currentState.y : 0.0f,
-            .yawX = yaw.isActive ? yaw.currentState : 0.0f,
-            .zoomY = zoom.isActive ? zoom.currentState : 0.0f,
+            .moveX = moveResult == XR_SUCCESS && move.isActive ? move.currentState.x : 0.0f,
+            .moveY = moveResult == XR_SUCCESS && move.isActive ? move.currentState.y : 0.0f,
+            .yawX = yawResult == XR_SUCCESS && yaw.isActive ? yaw.currentState : 0.0f,
+            .zoomY = zoomResult == XR_SUCCESS && zoom.isActive ? zoom.currentState : 0.0f,
             .heightModifier = height.isActive && height.currentState,
         },
         .cycleVessels = vessels.isActive && vessels.changedSinceLastSync && vessels.currentState,
+        .resetPlacement = reset.isActive && reset.changedSinceLastSync && reset.currentState,
         .actionsSynced = true,
     };
 }
@@ -1279,6 +1348,7 @@ bool XrApp::pollEvents() {
             }
             case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
                 graphics_.cancelViewerInteraction();
+                reportViewerInteractionProfiles();
                 break;
             case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
                 const auto& changed = reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB&>(event);
@@ -1367,7 +1437,7 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
             }
         } else {
             const auto controllers = input.actionsSynced ? locateViewerControllers(displayTime) : ViewerControllerInputs{};
-            graphics_.adjustViewerPose(head.pose, input.table, controllers, input.cycleVessels,
+            graphics_.adjustViewerPose(head.pose, input.table, controllers, input.cycleVessels, input.resetPlacement,
                                        std::chrono::nanoseconds{frame.predictedDisplayPeriod});
         }
     } else {

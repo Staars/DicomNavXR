@@ -51,7 +51,7 @@ public:
     void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
     bool locateViewerTable(const XrPosef& headInLocalSpace);
     void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
-                          bool cycleVessels, std::chrono::duration<float> framePeriod);
+                          bool cycleVessels, bool resetPlacement, std::chrono::duration<float> framePeriod);
     void cancelViewerInteraction();
     void changeViewerLocalSpace(std::optional<XrPosef> localInPreviousSpace);
     void updateViewerPresentation(const std::array<XrView, eyeCount>& viewsInLocalSpace,
@@ -107,8 +107,14 @@ private:
         std::optional<HybridEnvelopeSurface> envelopeSurface;
     };
 
-    static constexpr std::array<std::array<std::uint16_t, 2>, 4> viewerVesselWindows{{
-        {0, 0}, {120, 500}, {180, 650}, {250, 1200},
+    struct VesselPreset {
+        std::uint16_t lowHu;
+        std::uint16_t highHu;
+        bool shaded;
+    };
+
+    static constexpr std::array<VesselPreset, 5> viewerVesselPresets{{
+        {0, 0, false}, {120, 500, false}, {180, 650, false}, {250, 1200, false}, {300, 0, true},
     }};
 
     struct Geometry {
@@ -132,10 +138,10 @@ private:
         };
         std::array<std::array<Range, 4>, viewerButtons.size()> buttons;
         std::array<Range, 2> aimBeams;
-        std::array<Range, viewerVesselWindows.size()> vesselLabels;
+        std::array<Range, viewerVesselPresets.size()> vesselLabels;
     };
 
-    enum class PipelineKind { Geometry, Volume, Vessels, Envelope };
+    enum class PipelineKind { Geometry, Volume, Vessels, ShadedVessels, Envelope };
 
     struct ViewerAim {
         Transform<LocalSpace, ControllerAimSpace> localFromAim;
@@ -188,6 +194,7 @@ private:
     VkPipelineLayout volumePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline volumePipeline_ = VK_NULL_HANDLE;
     VkPipeline vesselPipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadedVesselPipeline_ = VK_NULL_HANDLE;
     VkPipeline envelopePipeline_ = VK_NULL_HANDLE;
     std::unique_ptr<Volume> volume_;
     VkSampler volumeSampler_ = VK_NULL_HANDLE;
@@ -202,7 +209,7 @@ private:
     ViewerVolumeGrab viewerVolumeGrab_;
     std::array<ViewerButtonTrigger, 2> viewerButtonTriggers_;
     std::array<std::optional<ViewerAim>, 2> viewerAims_;
-    std::size_t viewerVesselWindow_ = 0;
+    std::size_t viewerVesselPreset_ = 0;
     bool viewerSkinEnabled_ = true;
     float viewerSkinVisibility_ = 0.0f;
     ViewerVoiGrab viewerVoiGrab_;

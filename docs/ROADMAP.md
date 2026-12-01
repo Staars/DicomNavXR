@@ -102,6 +102,51 @@ Renderleistung mit dem großen importierten Datensatz belegen.
    zum sichtbaren neuen Fenster bei Cache-Treffer, Cache-Fehler und
    unterbrochener Verbindung separat messen.
 
+### Geplanter Umstieg auf den Mac als Steuerungsrechner
+
+1. **Mac-Aufbereitung.** `ct_hybrid` und den AppKit-ROI-Viewer als Ausgangspunkt
+   verwenden. Der Mac übernimmt Serienauswahl, DCMTK-Import, Geometrieprüfung,
+   MPR zur Auswahl des Ausschnitts, Zuschneiden, Auflösungsstufen und Erzeugung
+   der Körperhülle. Paketwahl, Übertragung und Prüfung des Zielgeräts können
+   zunächst über CLI-Werkzeuge erfolgen. Die Quest behält das interaktive
+   Stereo-Rendering, die HU-Presets, Clipping und die Controller-Bedienung.
+2. **Viewer-Paket und paralleler Ladepfad.** Ein versioniertes Paket aus
+   vorverarbeiteten vorzeichenbehafteten 16-Bit-HU-Voxeln in Little-Endian und
+   optionalem Hautmesh zusätzlich zum bestehenden DICOM-Pfad laden. Pro
+   Auflösungsstufe Rastermaße, Abstände, Mittelpunkt des ersten Voxels und
+   Orientierung in DICOM-LPS-mm, den verwendeten Reduktionsfilter und die
+   Position des Ausschnitts im Quellraster mitführen. Die Umrechnung nach
+   XR-Metern erfolgt im Viewer.
+   Paketmanifest, Nutzdatenlängen, Speicherbedarf und Prüfsummen vor Aktivierung
+   prüfen. Der Paketinhalt bleibt lokal und enthält keine DICOM-Header,
+   Patientenfelder oder Original-UIDs. Beide Ladepfade liefern dieselbe
+   validierte Datenstruktur an den Vulkan-Upload. Der Paketpfad muss unabhängig
+   von `withDicom` gebaut werden können. Der Schalter deaktiviert derzeit auch
+   Teile des Hybrid-Viewers.
+3. **Lokale Übergabe vom Mac.** Der Mac wählt ein Paket, überträgt es zunächst
+   per USB-ADB, anschließend über gekoppeltes WLAN-ADB. In einen separaten
+   Eingangsordner im privaten App-Speicher übertragen und erst nach vollständiger
+   Prüfung als aktive Generation übernehmen. Eine Paketkennung bindet Hülle
+   und HU-Daten an dieselbe Generation. Bei Abbruch oder beschädigtem Paket
+   bleibt die zuletzt geprüfte Generation aktiv. Das Headset kann sie offline
+   öffnen. Der Viewer behält seine bestehenden Berechtigungen. USB- und
+   WLAN-ADB sind für den Debug-Build vorgesehen. Ein späterer Release-Transfer
+   braucht einen eigenen Übergabeweg. [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
+4. **Vergleich und Umschaltung.** Synthetische Referenzen prüfen exakte HU-Werte
+   im identischen Raster, LPS-Orientierung, physischen Maßstab, VOI-Grenzen und
+   Deckung mit der Körperhülle. Anschließend die freigegebene Forschungsserie
+   lokal bei gleicher VOI-Größe, gleichem Preset und nativer Augenauflösung
+   vergleichen. Ladezeit bis zum sichtbaren VOI, GPU-Zeit pro Stereobild,
+   Frame-Ausfälle und Speicherbedarf gegen den bestehenden Hybridpfad messen.
+   Die ausgelagerte Dekodierung verkürzt potenziell das Laden. Die GPU-Kosten
+   hängen weiterhin vom gewählten VOI und dessen Raster ab.
+   Offline-Kaltstart, fehlerhafte Pakete und abgebrochene Transfers auf der
+   Quest prüfen. Den AppKit-Viewer um Erzeugen, Gerätewahl, Übertragen, Starten
+   und Wiederherstellen des vorherigen Pakets erweitern. Erst nach
+   dokumentierter Abnahme den Paketpfad zum Standard
+   machen und einen Quest-Build ohne DCMTK und DICOM-Dateiauswahl erstellen.
+   Die bisherige APK und ein geprüftes lokales Paket dienen als Rückfallstand.
+
 ## M4 · Machbarkeit mit Quest-Sensorik
 
 Die vorhandene Kameraprobe bleibt dokumentiert. Die AprilTag-Installation

@@ -102,6 +102,45 @@ private:
     }
 };
 
+inline constexpr float viewerVoiOnlyZoom = 1.5f;
+inline constexpr float viewerVoiOnlyClearanceMetres = 0.30f;
+// In table space +Y is anterior and +Z inferior. A quarter turn stands the CT upright.
+inline constexpr ViewerRotation viewerVoiUprightRotation{{1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1}};
+
+inline std::optional<Transform<LocalSpace, TableSpace>> viewerVoiTablePose(
+    const Transform<LocalSpace, HeadSpace>& localFromHead, const TableDraw& table, const ViewerVoi& window,
+    const std::array<float, 4>& extentMetres) {
+    const auto& head = localFromHead.matrix;
+    const auto back = detail::viewerHorizontalBack(head);
+    if (!back) {
+        return std::nullopt;
+    }
+    const auto [backX, backZ] = *back;
+    const auto uprightTable = viewerRotatedTable(table, viewerVoiUprightRotation);
+    const auto& basis = uprightTable.tableFromVolume.matrix;
+    const auto bounds = window.bounds();
+    auto volumeFromCenter = window.volumeFromCenter(extentMetres);
+    float halfDepthMetres = 0.0f;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        volumeFromCenter.matrix[12 + axis] =
+            0.5f * (bounds.minimum[axis] + bounds.maximum[axis] - 1.0f) * extentMetres[axis];
+        halfDepthMetres += 0.5f * (bounds.maximum[axis] - bounds.minimum[axis]) * extentMetres[axis] *
+                           std::abs(basis[4 * axis + 2]);
+    }
+    const float distance = viewerVoiOnlyClearanceMetres + viewerVoiOnlyZoom * halfDepthMetres;
+    Transform<LocalSpace, TableSpace> pose{{
+        backZ, 0, -backX, 0, 0, 1, 0, 0, backX, 0, backZ, 0,
+        0, 0, 0, 1,
+    }};
+    const auto centerOffset = multiply(viewerDisplayTable(pose, viewerVoiOnlyZoom),
+                                       multiply(uprightTable.tableFromVolume, volumeFromCenter)).matrix;
+    pose.matrix[12] = head[12] - distance * backX - centerOffset[12];
+    pose.matrix[13] = head[13] - centerOffset[13];
+    pose.matrix[14] = head[14] - distance * backZ - centerOffset[14];
+    return std::ranges::all_of(pose.matrix, [](float value) { return std::isfinite(value); })
+        ? std::optional{pose} : std::nullopt;
+}
+
 class ViewerVoiGrab {
 public:
     VoiFrameStyle update(ViewerVoi& window, const ViewerControllerInputs& inputs,

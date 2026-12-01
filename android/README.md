@@ -129,8 +129,10 @@ adb push build/m3-fixtures/irregular /sdcard/Documents/LiverNavXR/
 ```
 
 Im Headset öffnet **A** am rechten Touch-Controller die lokale
-Ordnerauswahl. Einen Unterordner mit genau einer Serie wählen. Der
-Importpfad akzeptiert lokale Ordner des geprüften Systemproviders.
+Ordnerauswahl. Dort einen Unterordner mit genau einer Serie wählen.
+Bei einem Start mit `load_staged_hybrid=true` lädt **A** stattdessen das
+vorbereitete Hybridpaket erneut. Der Importpfad akzeptiert lokale
+Ordner des geprüften Systemproviders.
 Cloudquellen und weitere Provider werden vor dem Dateizugriff abgelehnt.
 Direkte Dateien werden vorübergehend in den privaten Cache kopiert.
 Der Import ist auf 4096 Dateien und 768 MiB Quelldaten pro Ordner begrenzt.
@@ -171,19 +173,30 @@ und die Oberkante 50 cm unter Augenhöhe.
   gemeinsam gehaltenen Gegenstand drehen. Das CT dreht sich frei um seine
   Mitte. Solange es gegenüber seiner Auflage gedreht ist, ist die Liege
   ausgeblendet. Beim Loslassen bleibt das CT in der gewählten Ausrichtung.
-- **RESET** mit einem der sichtbaren Controllerstrahlen anvisieren und
-  den Zeigefinger-Trigger drücken. Die Szene startet erneut vor der
-  aktuellen Kopfposition und horizontalen Blickrichtung. Zoom 1×,
+- **Rechtes B** drücken, um die Szene vor der aktuellen Kopfposition und
+  horizontalen Blickrichtung neu zu platzieren. Die Schaltfläche **B RESET**
+  lässt sich auch mit einem der Controllerstrahlen anvisieren und per
+  Zeigefinger-Trigger auslösen. Die linke Menütaste setzt die Ansicht
+  ebenfalls zurück, wenn OpenXR sie an die App liefert. Zoom 1×,
   CT-Ausrichtung, Hybridfenster, Hautanzeige und HU-Modus werden zurückgesetzt.
+- **VOI ONLY** rechts neben **B RESET** stellt den gewählten Hybrid-Ausschnitt
+  aufrecht und frontal bei 1,5× auf Augenhöhe vor den Betrachter. Beim
+  Platzieren beträgt der Abstand zur vordersten Begrenzung der VOI-Box
+  30 cm entlang der horizontalen Blickrichtung. Die aufrechte Ausrichtung
+  blendet die Liege aus. Die Schaltfläche schaltet die Haut aus, und
+  VOI-Rahmen, Greifen und übrige Steuerung bleiben verfügbar. Erneutes
+  Auslösen zentriert den aktuell gewählten Ausschnitt vor der aktuellen
+  Kopfposition.
 - **HAUT AN / HAUT AUS** schaltet im Hybridmodus die Körperhülle um.
   Beim Annähern verblasst die sichtbare Hülle und bleibt innerhalb des
   Körpermodells ausgeblendet. CT und VOI-Rahmen bleiben bedienbar.
 - **Linkes Y** wechselt pro Klick zwischen der Startdarstellung und den
-  HU-Fenstern 120–500, 180–650 und 250–1200 HU. Nach dem letzten
-  Fenster folgt wieder die Startdarstellung. Das aktuelle Fenster
-  steht unter den Schaltflächen. Dieselbe Auswahl wirkt auf das
-  gesamte CT oder auf das Hybrid-VOI. Die Fenster selektieren nach
-  HU und können Strukturen wie Knochen ebenfalls erfassen.
+  HU-Fenstern 120–500, 180–650 und 250–1200 HU sowie **SOFT 300+ HU**.
+  Das schattierte Preset blendet Deckkraft oberhalb 300 HU allmählich ein
+  und färbt dichtere Bereiche heller. Danach folgt wieder die Startdarstellung.
+  Das aktuelle Preset steht unter den Schaltflächen. Dieselbe Auswahl
+  wirkt auf das gesamte CT oder auf das Hybrid-VOI. Die Fenster
+  selektieren nach HU und können Strukturen wie Knochen ebenfalls erfassen.
 
 Jeder erfolgreiche Import startet bei 1:1. Der Anzeigezoom reicht von
 0,5× bis 2× und skaliert um die Liegenmitte. Beim Loslassen bleiben

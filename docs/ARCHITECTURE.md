@@ -102,7 +102,13 @@ Runtime-Transformation. Bei fehlender Transformation erfasst er die Pose neu.
 [OpenXR-Referenzräume](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrReferenceSpaceType.html) · [LOCAL-Wechsel](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html) · [Touch-Controllerbindungen](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_oculus_touch_controller_profile) · [Bilddauer](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrFrameState.html)
 
 Der CT-Viewer bindet `trigger/value`, `squeeze/value`, `aim/pose` und
-`grip/pose` getrennt für beide Touch-Controller. Die Posen werden in LOCAL
+`grip/pose` getrennt für beide Touch-Controller. Bei abgelehnten
+Bindungspfaden schlägt der Viewer die Bindungen einzeln zusätzlich
+zu den bereits akzeptierten vor. Profile, abgelehnte Bindungspfade und
+Wechsel der Aim- und Trigger-Aktivität werden protokolliert.
+Im Simple-Controller-Profil öffnet rechts **Select** den Import und
+links **Select** wählt mit dem Zielstrahl eine Schaltfläche.
+Die Posen werden in LOCAL
 zur vorhergesagten Anzeigezeit ermittelt. Der sichtbare Strahl folgt der
 lokalen −Z-Achse der Aim-Pose. Ein Triggerklick wählt eine Schaltfläche im
 kopfbezogenen Bedienfeld. Die Schaltflächen haben Vorrang bei der
@@ -116,7 +122,7 @@ auf das verfügbare Raster begrenzt. Rahmenfarbe und Bedienvorrang während
 des Griffs folgen demselben Zustand für beide Augen. Fokusverlust,
 fehlendes Grip-Tracking oder ein Wechsel des LOCAL-Bezugs beenden das Ziehen
 an der letzten Position. Ein neuer Griff setzt ein Loslassen voraus.
-[OpenXR-Posen](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_standard_pose_identifiers) · [Meta Touch Plus](https://developers.meta.com/vr/documentation/native/pc/native-touch-plus-controllers/) · [Pose-Gültigkeit](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrSpaceLocationFlagBits.html)
+[OpenXR-Posen](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_standard_pose_identifiers) · [OpenXR-Bindungsvorschläge](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSuggestInteractionProfileBindings.html) · [Meta Touch Plus](https://developers.meta.com/vr/documentation/native/pc/native-touch-plus-controllers/) · [Pose-Gültigkeit](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrSpaceLocationFlagBits.html)
 
 Bei zwei gehaltenen Grifftasten hat die freie CT-Drehung Vorrang vor
 dem VOI-Griff. Die Verbindungslinie zwischen beiden Griffposen und eine
@@ -125,8 +131,9 @@ um die CT-Mitte und bleibt als Versatz im Liegenraum gespeichert.
 Der Versatz wirkt auch auf Hybrid-Hülle, VOI und Strahltreffer. Bei
 gedrehtem CT überspringt der Viewer die Liegengeometrie und den
 Liegenschnitt des Volumenstrahls. Der linke Stick dreht weiterhin die
-gesamte Platzierung um die vertikale Achse. RESET verwendet dieselbe
-Platzierungsfunktion wie der Import, mit der aktuellen Kopfpose.
+gesamte Platzierung um die vertikale Achse. Rechtes **B**, die Schaltfläche
+**B RESET** und die von OpenXR gelieferte linke Menütaste verwenden
+dieselbe Platzierungsfunktion wie der Import, mit der aktuellen Kopfpose.
 Zoom, CT-Drehung und VOI kehren zur Startkonfiguration zurück. Bei
 senkrechtem Blick bestimmt die horizontale Kopfquerachse die Orientierung.
 
@@ -159,6 +166,25 @@ bleibt per Startparameter verfügbar. Die Clipping-Ebene
 ist in Millimetern relativ zur Volumenmitte angegeben und folgt der
 lokalen Schichtnormalen. Die Startoptionen und die Testschritte stehen in der
 [Android-Anleitung](../android/README.md).
+
+### Aufrechte VOI-Platzierung und schattiertes HU-Preset
+
+**VOI ONLY** setzt die reguläre Viewer-Pose auf 1,5× Zoom und eine
+aufrechte Ausrichtung mit der anterioren Seite zum Betrachter. Die
+Platzierung übernimmt die horizontale Blickrichtung beim Auslösen. Die
+vorderste Begrenzung der VOI-Box liegt in dieser Richtung 0,30 m vor der
+Kopfposition, die Boxmitte auf Augenhöhe. Die normale Rotationsregel
+blendet die Liege aus. Die Schaltfläche setzt **HAUT AUS**. VOI-Rahmen,
+Ausschnittbewegung, Hautschalter und übrige Bedienung bleiben verfügbar.
+Jeder Klick platziert das zu diesem Zeitpunkt gewählte Rasterfenster neu.
+
+**SOFT 300+ HU** verwendet eine Front-to-back-Transferfunktion. Die
+Extinktion steigt weich von 300 bis 480 HU an und die Farbe wechselt
+zwischen 300 und 750 HU von Rot zu hellem Orange. Erreicht der Strahl
+20 % kumulierte Deckkraft, berechnet der Shader die Beleuchtung aus den
+lokalen, auf den Rasterabstand bezogenen Änderungen der Dichte. Schwache
+Gradienten bleiben nahe der Grundhelligkeit. Das HU-Kriterium kann auch
+Knochen und Verkalkung einschließen.
 
 ## M4 · Separate Kameradiagnose
 

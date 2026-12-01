@@ -193,14 +193,21 @@ bool checkViewerButtons() {
     const auto head = localPose<HeadSpace>(0.12f, 0.23f, -0.5f);
     auto aim = localPose<ControllerAimSpace>(head.matrix[12] + viewerButtons[0].centerX,
                                              head.matrix[13] + 0.10f, head.matrix[14] - 0.14f);
-    const auto hit = [&] { return viewerButtonHit(multiply(inverseRigid(head), aim)); };
+    const auto hit = [&](bool skinAvailable = true, bool voiAvailable = true) {
+        return viewerButtonHit(multiply(inverseRigid(head), aim), skinAvailable, voiAvailable);
+    };
     const auto reset = hit();
     if (!reset || reset->button != ViewerButton::Reset || !near(reset->distanceMetres, 0.66f)) {
         return false;
     }
     aim.matrix[12] = head.matrix[12] + viewerButtons[1].centerX;
+    const auto voiOnly = hit(false);
+    if (!voiOnly || voiOnly->button != ViewerButton::VoiOnly || hit(true, false)) {
+        return false;
+    }
+    aim.matrix[12] = head.matrix[12] + viewerButtons[2].centerX;
     const auto skin = hit();
-    if (!skin || skin->button != ViewerButton::Skin || viewerButtonHit(multiply(inverseRigid(head), aim), false)) {
+    if (!skin || skin->button != ViewerButton::Skin || hit(false)) {
         return false;
     }
     aim.matrix[13] -= 0.10f;
@@ -217,8 +224,55 @@ bool checkViewerButtons() {
         return false;
     }
     trigger.update(std::nullopt, skin);
-    return !trigger.update(0.9f, skin) && !trigger.update(0.0f, skin) &&
-           trigger.update(0.9f, skin) == ViewerButton::Skin;
+    return !trigger.update(0.9f, voiOnly) && !trigger.update(0.0f, voiOnly) &&
+           trigger.update(0.9f, voiOnly) == ViewerButton::VoiOnly;
+}
+
+bool checkVoiOnlyPose() {
+    auto window = makeViewerVoi(geometry.dimensions, extent);
+    window.centerVoxels = {23.7f, 62.3f, 82.4f};
+    const auto bounds = window.bounds();
+    const auto table = makeViewerTable(geometry, TissueBounds{{-50, -150, -200}, {200, 300, 600}}, 0.005f);
+    // The head is yawed 90 degrees and pitched. The VOI follows heading in the horizontal plane.
+    const Transform<LocalSpace, HeadSpace> head{{
+        0, 0, -1, 0, -0.6f, 0.8f, 0, 0, 0.8f, 0.6f, 0, 0, 3.0f, 1.65f, -2.0f, 1,
+    }};
+    const auto placedVolume = [&](const ViewerVoi& selection) {
+        const auto placement = viewerVoiTablePose(head, table, selection, extent);
+        const auto upright = viewerRotatedTable(table, viewerVoiUprightRotation);
+        return placement ? std::optional{multiply(viewerDisplayTable(*placement, viewerVoiOnlyZoom),
+                                                  upright.tableFromVolume)} : std::nullopt;
+    };
+    const auto pose = placedVolume(window);
+    const auto expectedBasis = std::array{-1.5f, 0.0f, 0.0f, 0.0f,
+                                          0.0f, 0.0f, 1.5f, 0.0f,
+                                          0.0f, 1.5f, 0.0f, 0.0f};
+    if (!pose || !std::equal(expectedBasis.begin(), expectedBasis.end(), pose->matrix.begin(), near) ||
+        window.bounds().minimum != bounds.minimum || window.bounds().maximum != bounds.maximum) {
+        return false;
+    }
+    const auto centeredAtClearance = [&](const Transform<LocalSpace, VolumeSpace>& placed, const ViewerVoi& voi) {
+        auto frontCenter = voi.volumeFromCenter(extent);
+        const auto box = voi.bounds();
+        frontCenter.matrix[12] = (box.minimum[0] - 0.5f) * extent[0];
+        for (std::size_t axis = 1; axis < 3; ++axis) {
+            frontCenter.matrix[12 + axis] = 0.5f * (box.minimum[axis] + box.maximum[axis] - 1.0f) * extent[axis];
+        }
+        const auto view = multiply(placed, frontCenter).matrix;
+        return near(view[12], head.matrix[12] - 0.30f) && near(view[13], head.matrix[13]) &&
+               near(view[14], head.matrix[14]);
+    };
+    if (!centeredAtClearance(*pose, window)) {
+        return false;
+    }
+
+    // The usual stick movement works in the upright view. A second placement recenters the new selection.
+    const auto upright = viewerRotatedTable(table, viewerVoiUprightRotation);
+    window.move(upright, extent, {.moveX = 1, .moveY = -1, .zoomY = 1}, 50ms);
+    const auto recentered = placedVolume(window);
+    return recentered && window.bounds().minimum != bounds.minimum &&
+           std::equal(expectedBasis.begin(), expectedBasis.end(), recentered->matrix.begin(), near) &&
+           recentered->matrix != pose->matrix && centeredAtClearance(*recentered, window);
 }
 
 bool checkVolumeRotation() {
@@ -424,7 +478,7 @@ bool checkPackage(const std::filesystem::path& directory, unsigned long resoluti
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (!checkWindow() || !checkEnvelopePoint() || !checkCropEnvelopePoint()) {
+    if (!checkWindow() || !checkVoiOnlyPose() || !checkEnvelopePoint() || !checkCropEnvelopePoint()) {
         std::cerr << "Hybrid VOI geometry is inconsistent\n";
         return 1;
     }
