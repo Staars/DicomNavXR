@@ -102,6 +102,11 @@ Renderleistung mit dem großen importierten Datensatz belegen.
    zum sichtbaren neuen Fenster bei Cache-Treffer, Cache-Fehler und
    unterbrochener Verbindung separat messen.
 
+### Controllerfreie Bedienung
+
+Der [Handsteuerungsentwurf](HAND_CONTROLS.md) beschreibt die Gesten für VOI,
+CT-Ausrichtung, Menü und Reset sowie die Erprobung am synthetischen Phantom.
+
 ### Geplanter Umstieg auf den Mac als Steuerungsrechner
 
 1. **Mac-Aufbereitung.** `ct_hybrid` und den AppKit-ROI-Viewer als Ausgangspunkt

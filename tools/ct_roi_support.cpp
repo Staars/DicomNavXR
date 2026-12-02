@@ -76,23 +76,20 @@ std::string new_uid() {
     return "2.25." + digits;
 }
 
-class CropDestination {
+class StagingDirectory {
 public:
-    explicit CropDestination(const fs::path& output) : output_(output) {
-        if (output_.filename().empty() || fs::exists(fs::symlink_status(output_))) {
-            throw std::runtime_error("Use a new output directory with an existing parent directory.");
-        }
-        auto pattern = (output_.parent_path() / ".ct-roi-XXXXXX").native();
+    explicit StagingDirectory(const fs::path& parent) {
+        auto pattern = (parent / ".ct-roi-XXXXXX").native();
         if (!mkdtemp(pattern.data())) {
             throw std::runtime_error("Cannot create a staging directory beside the output.");
         }
         staged_ = std::move(pattern);
     }
 
-    CropDestination(const CropDestination&) = delete;
-    CropDestination& operator=(const CropDestination&) = delete;
+    StagingDirectory(const StagingDirectory&) = delete;
+    StagingDirectory& operator=(const StagingDirectory&) = delete;
 
-    ~CropDestination() {
+    ~StagingDirectory() {
         if (!staged_.empty()) {
             std::error_code ignored;
             fs::remove_all(staged_, ignored);
@@ -101,17 +98,23 @@ public:
 
     const fs::path& staged() const { return staged_; }
 
-    void publish() {
-        if (renamex_np(staged_.c_str(), output_.c_str(), RENAME_EXCL) != 0) {
+    void publish(const fs::path& output) {
+        if (renamex_np(staged_.c_str(), output.c_str(), RENAME_EXCL) != 0) {
             throw std::runtime_error("Cannot publish the crop to the new output directory.");
         }
         staged_.clear();
     }
 
 private:
-    fs::path output_;
     fs::path staged_;
 };
+
+StagingDirectory stage_new_output(const fs::path& output) {
+    if (output.filename().empty() || fs::exists(fs::symlink_status(output))) {
+        throw std::runtime_error("Use a new output directory with an existing parent directory.");
+    }
+    return StagingDirectory(output.parent_path());
+}
 
 void check(OFCondition result) {
     if (result.bad()) {
@@ -227,6 +230,39 @@ std::string write_crop(const fs::path& directory, const liver::DicomVolume& sour
     return series;
 }
 
+void write_verified_envelope(const fs::path& path, const livernav::xr::HybridEnvelope& surface,
+                             const livernav::xr::HybridEnvelope& descriptor, const DicomSeriesGeometry& geometry) {
+    using namespace livernav::xr;
+    {
+        std::ofstream out(path);
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.imbue(std::locale::classic());
+        out << (descriptor.crop ? localCropEnvelopeHeader : localEnvelopeHeader) << '\n'
+            << "# SeriesInstanceUID " << descriptor.seriesUid << '\n';
+        if (descriptor.crop) {
+            const auto& [source, first] = *descriptor.crop;
+            out << sourceVoxelBoxPrefix << source.x << ' ' << source.y << ' ' << source.z << ' '
+                << first.x << ' ' << first.y << ' ' << first.z << '\n';
+        }
+        out << std::setprecision(std::numeric_limits<double>::max_digits10);
+        for (const auto& [x, y, z] : surface.vertices) {
+            out << "v " << x << ' ' << y << ' ' << z << '\n';
+        }
+        for (const auto& [a, b, c] : surface.triangles) {
+            out << "f " << a + 1 << ' ' << b + 1 << ' ' << c + 1 << '\n';
+        }
+        out.close();
+    }
+    constexpr std::uintmax_t maxObjBytes = 2 * 1024 * 1024;
+    if (fs::file_size(path) > maxObjBytes) {
+        throw std::runtime_error("The prepared envelope exceeds the staged hybrid byte limit.");
+    }
+    const auto parsed = readHybridEnvelope(path);
+    for (const auto& vertex : parsed.vertices) {
+        envelopePointInVolume(vertex, geometry, parsed.crop);
+    }
+}
+
 }  // namespace
 
 DicomImportResult import_directory(const fs::path& directory, const DicomProgressCallback& progress) {
@@ -255,13 +291,13 @@ VoxelBox centered_box(const DicomSeriesGeometry& geometry, const std::array<doub
 
 DicomSeriesGeometry export_crop(const fs::path& directory, const DicomVolume& source, VoxelBox box) {
     require_crop_fits(source.geometry.dimensions, box);
-    CropDestination output(directory);
+    auto output = stage_new_output(directory);
     write_crop(output.staged(), source, box, "Voxel crop");
     const auto written = import_directory(output.staged());
     if (!written.volume) {
         throw std::runtime_error("The derived CT series could not be re-imported: " + written.diagnostic);
     }
-    output.publish();
+    output.publish(directory);
     return written.volume->geometry;
 }
 
@@ -270,7 +306,6 @@ void export_hybrid(const fs::path& directory, const DicomVolume& source,
     using namespace livernav::xr;
     constexpr std::size_t maxSlices = 1024;
     constexpr std::uintmax_t maxDicomBytes = 160 * 1024 * 1024;
-    constexpr std::uintmax_t maxObjBytes = 2 * 1024 * 1024;
     const auto sourceSize = source.geometry.dimensions;
     const auto box = crop.value_or(VoxelBox{{0, 0, 0}, sourceSize});
     require_crop_fits(sourceSize, box);
@@ -279,7 +314,7 @@ void export_hybrid(const fs::path& directory, const DicomVolume& source,
         throw std::runtime_error("The CT volume exceeds the staged hybrid DICOM limits. Reduce or crop the volume.");
     }
 
-    CropDestination output(directory);
+    auto output = stage_new_output(directory);
     const auto dicom = output.staged() / "dicom";
     fs::create_directory(dicom);
     const auto uid = write_crop(dicom, source, box, reduced ? "Maximum-bin reduction for local hybrid viewer" :
@@ -293,38 +328,48 @@ void export_hybrid(const fs::path& directory, const DicomVolume& source,
         }
         remaining -= bytes;
     }
-    const auto obj = output.staged() / "envelope.obj";
-    {
-        std::ofstream out(obj);
-        out.exceptions(std::ios::badbit | std::ios::failbit);
-        out.imbue(std::locale::classic());
-        out << (crop ? localCropEnvelopeHeader : localEnvelopeHeader) << '\n'
-            << "# SeriesInstanceUID " << uid << '\n';
-        if (crop) {
-            out << sourceVoxelBoxPrefix << sourceSize.x << ' ' << sourceSize.y << ' ' << sourceSize.z << ' '
-                << box.first.x << ' ' << box.first.y << ' ' << box.first.z << '\n';
-        }
-        out << std::setprecision(std::numeric_limits<double>::max_digits10);
-        for (const auto& [x, y, z] : envelope.vertices) {
-            out << "v " << x << ' ' << y << ' ' << z << '\n';
-        }
-        for (const auto& [a, b, c] : envelope.triangles) {
-            out << "f " << a + 1 << ' ' << b + 1 << ' ' << c + 1 << '\n';
-        }
-        out.close();
+    HybridEnvelope descriptor{.seriesUid = uid, .synthetic = false};
+    if (crop) {
+        descriptor.crop = HybridSourceCrop{sourceSize, box.first};
     }
-    if (fs::file_size(obj) > maxObjBytes) {
-        throw std::runtime_error("The prepared envelope exceeds the staged hybrid byte limit.");
-    }
-    const auto parsed = readHybridEnvelope(obj);
-    const auto written = import_dicom_series(files, nullptr, {}, parsed.seriesMatch());
+    const auto written = import_dicom_series(files, nullptr, {}, descriptor.seriesMatch());
     if (!written.volume || !matches_exported_crop(source, box, *written.volume)) {
         throw std::runtime_error("The prepared hybrid series failed round-trip verification.");
     }
-    for (const auto& vertex : parsed.vertices) {
-        envelopePointInVolume(vertex, written.volume->geometry, parsed.crop);
+    write_verified_envelope(output.staged() / "envelope.obj", envelope, descriptor, written.volume->geometry);
+    output.publish(directory);
+}
+
+void refresh_hybrid_envelope(const fs::path& directory, const DicomVolume& source,
+                             const livernav::xr::HybridEnvelope& envelope, bool reduced) {
+    const auto current = directory / "envelope.obj";
+    const auto descriptor = livernav::xr::readHybridEnvelope(current);
+    if (descriptor.synthetic) {
+        throw std::runtime_error("Envelope refresh requires a package prepared by ct_hybrid.");
     }
-    output.publish();
+    const auto written = import_dicom_series(series_files(directory / "dicom"), nullptr, {}, descriptor.seriesMatch());
+    if (!written.volume) {
+        throw std::runtime_error("The staged envelope and DICOM series do not match.");
+    }
+
+    const auto sourceSize = source.geometry.dimensions;
+    VoxelBox box{{0, 0, 0}, sourceSize};
+    if (descriptor.crop) {
+        const auto dimensions = descriptor.crop->sourceDimensions;
+        if (reduced || dimensions.x != sourceSize.x || dimensions.y != sourceSize.y || dimensions.z != sourceSize.z) {
+            throw std::runtime_error("A cropped package requires the original source raster and volume factor 1.");
+        }
+        box = {descriptor.crop->firstVoxel, written.volume->geometry.dimensions};
+        require_crop_fits(sourceSize, box);
+    }
+    if (!matches_exported_crop(source, box, *written.volume)) {
+        throw std::runtime_error("The source raster and volume factor do not match the staged DICOM series.");
+    }
+
+    StagingDirectory output(directory);
+    const auto replacement = output.staged() / "envelope.obj";
+    write_verified_envelope(replacement, envelope, descriptor, written.volume->geometry);
+    fs::rename(replacement, current);
 }
 
 }  // namespace liver::roi

@@ -389,8 +389,9 @@ public:
     bool pollEvents();
     ViewerInput pollViewerActions(JNIEnv* env, const DicomInbox& inbox);
     void receiveDicomVolume(JNIEnv* env, DicomInbox& inbox, const std::function<bool()>& pollUploadEvents);
-    void renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& input);
+    void renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& input);
     bool running() const { return running_; }
+    bool userPresent() const { return userPresent_; }
 
 private:
     void initializeInstance();
@@ -398,6 +399,7 @@ private:
     void initializeViewerActions();
     ViewerControllerBindings initializeViewerControllerActions();
     ViewerControllerInputs locateViewerControllers(XrTime displayTime);
+    void cancelViewerInput();
     void reportViewerInteractionProfiles() const;
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
                           const std::function<void()>& pollStartupEvents);
@@ -438,6 +440,7 @@ private:
     XrAction tableHeight_ = XR_NULL_HANDLE;
     XrAction vesselPreset_ = XR_NULL_HANDLE;
     XrAction resetViewer_ = XR_NULL_HANDLE;
+    XrAction toggleHud_ = XR_NULL_HANDLE;
     XrAction controllerSqueeze_ = XR_NULL_HANDLE;
     XrAction controllerTrigger_ = XR_NULL_HANDLE;
     XrAction controllerAim_ = XR_NULL_HANDLE;
@@ -459,6 +462,9 @@ private:
     bool refreshRateAvailable_ = false;
     bool runtimeMetricsAvailable_ = false;
     bool touchPlusAvailable_ = false;
+    bool userPresenceAvailable_ = false;
+    bool userPresent_ = true;
+    bool hudToggleArmed_ = false;
     bool running_ = false;
     bool firstFrame_ = true;
 };
@@ -551,6 +557,10 @@ void XrApp::initializeInstance() {
             enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
         }
     }
+    userPresenceAvailable_ = available(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+    if (userPresenceAvailable_) {
+        enabled.push_back(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+    }
     if (options_.forceOpaque) {
         __android_log_print(ANDROID_LOG_INFO, logTag, "Opaque VR forced by launch option");
     } else if (available(XR_FB_PASSTHROUGH_EXTENSION_NAME)) {
@@ -592,9 +602,12 @@ std::vector<XrViewConfigurationView> XrApp::initializeSystem() {
     XrSystemGetInfo get{.type = XR_TYPE_SYSTEM_GET_INFO};
     get.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     checkXr(instance_, xrGetSystem(instance_, &get, &system_), "xrGetSystem");
+    XrSystemUserPresencePropertiesEXT presence{.type = XR_TYPE_SYSTEM_USER_PRESENCE_PROPERTIES_EXT};
     XrSystemProperties properties{.type = XR_TYPE_SYSTEM_PROPERTIES};
+    properties.next = userPresenceAvailable_ ? &presence : nullptr;
     checkXr(instance_, xrGetSystemProperties(instance_, system_, &properties),
             "xrGetSystemProperties");
+    userPresenceAvailable_ = presence.supportsUserPresence == XR_TRUE;
     __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR system: %s", properties.systemName);
 
     const auto configs = enumerate<XrViewConfigurationType>(
@@ -732,6 +745,13 @@ void XrApp::initializeViewerActions() {
         .localizedActionName = "Reset CT placement",
     };
     checkXr(instance_, xrCreateAction(dicomActions_, &reset, &resetViewer_), "xrCreateAction (viewer reset)");
+    const XrActionCreateInfo hud{
+        .type = XR_TYPE_ACTION_CREATE_INFO,
+        .actionName = "toggle_viewer_hud",
+        .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .localizedActionName = "Toggle viewer HUD",
+    };
+    checkXr(instance_, xrCreateAction(dicomActions_, &hud, &toggleHud_), "xrCreateAction (viewer HUD)");
     ViewerControllerBindings controllerBindings;
     try {
         controllerBindings = initializeViewerControllerActions();
@@ -766,6 +786,7 @@ void XrApp::initializeViewerActions() {
         XrActionSuggestedBinding{tableZoom_, toPath("/user/hand/left/input/thumbstick/y")},
         XrActionSuggestedBinding{tableHeight_, toPath("/user/hand/left/input/x/click")},
         XrActionSuggestedBinding{vesselPreset_, toPath("/user/hand/left/input/y/click")},
+        XrActionSuggestedBinding{toggleHud_, toPath("/user/hand/right/input/thumbstick/click")},
     };
     const XrActionSuggestedBinding menuReset{resetViewer_, toPath("/user/hand/left/input/menu/click")};
     bool supported = false;
@@ -977,15 +998,26 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     };
     const XrResult synced = xrSyncActions(session_, &sync);
     if (synced == XR_SESSION_NOT_FOCUSED || synced == XR_SESSION_LOSS_PENDING) {
+        cancelViewerInput();
         return {};
     }
     checkXr(instance_, synced, "xrSyncActions");
-    const XrActionStateGetInfo get{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = dicomPicker_};
-    XrActionStateBoolean state{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-    checkXr(instance_, xrGetActionStateBoolean(session_, &get, &state), "xrGetActionStateBoolean");
+    const auto readButton = [&](XrAction action) {
+        const XrActionStateGetInfo getButton{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
+        XrActionStateBoolean button{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+        checkXr(instance_, xrGetActionStateBoolean(session_, &getButton, &button), "xrGetActionStateBoolean (viewer)");
+        return button;
+    };
+    const auto hud = readButton(toggleHud_);
+    if (hudToggleArmed_ && hud.isActive && hud.changedSinceLastSync && hud.currentState) {
+        graphics_.toggleViewerHud();
+    }
+    // Require a release after focus or controller activity returns.
+    hudToggleArmed_ = hud.isActive && !hud.currentState;
     if (!inbox.canOpenPicker()) {
         return {};
     }
+    const auto state = readButton(dicomPicker_);
     if (state.isActive && state.changedSinceLastSync && state.currentState) {
         bool opened = false;
 #if LIVERNAV_CT_TRIAL_ENABLED
@@ -1014,12 +1046,6 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     XrActionStateFloat zoom{.type = XR_TYPE_ACTION_STATE_FLOAT};
     const XrResult zoomResult = xrGetActionStateFloat(session_, &getZoom, &zoom);
     checkXr(instance_, zoomResult, "xrGetActionStateFloat (table zoom)");
-    const auto readButton = [&](XrAction action) {
-        const XrActionStateGetInfo getButton{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action};
-        XrActionStateBoolean button{.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-        checkXr(instance_, xrGetActionStateBoolean(session_, &getButton, &button), "xrGetActionStateBoolean (viewer)");
-        return button;
-    };
     const auto height = readButton(tableHeight_);
     const auto vessels = readButton(vesselPreset_);
     const auto reset = readButton(resetViewer_);
@@ -1035,6 +1061,11 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
         .resetPlacement = reset.isActive && reset.changedSinceLastSync && reset.currentState,
         .actionsSynced = true,
     };
+}
+
+void XrApp::cancelViewerInput() {
+    graphics_.cancelViewerInteraction();
+    hudToggleArmed_ = false;
 }
 
 void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
@@ -1298,7 +1329,7 @@ bool XrApp::pollEvents() {
                     break;
                 }
                 if (changed.state != XR_SESSION_STATE_FOCUSED) {
-                    graphics_.cancelViewerInteraction();
+                    cancelViewerInput();
                 }
                 switch (changed.state) {
                     case XR_SESSION_STATE_READY:
@@ -1308,6 +1339,7 @@ bool XrApp::pollEvents() {
                             begin.primaryViewConfigurationType = stereo;
                             checkXr(instance_, xrBeginSession(session_, &begin), "xrBeginSession");
                             running_ = true;
+                            userPresent_ = true;
                             firstFrame_ = true;
                             initializePassthrough();
                             if (!options_.stereoTest) {
@@ -1332,6 +1364,17 @@ bool XrApp::pollEvents() {
                     default:
                         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR session state: %d", changed.state);
                         break;
+                }
+                break;
+            }
+            case XR_TYPE_EVENT_DATA_USER_PRESENCE_CHANGED_EXT: {
+                const auto& changed = reinterpret_cast<const XrEventDataUserPresenceChangedEXT&>(event);
+                if (userPresenceAvailable_ && running_ && changed.session == session_) {
+                    userPresent_ = changed.isUserPresent == XR_TRUE;
+                    if (!userPresent_) {
+                        cancelViewerInput();
+                    }
+                    __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR user present=%d", userPresent_);
                 }
                 break;
             }
@@ -1464,7 +1507,10 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
     return true;
 }
 
-void XrApp::renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& input) {
+void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& input) {
+    if (!canPresent) {
+        cancelViewerInput();
+    }
     const XrFrameWaitInfo wait{.type = XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState frame{.type = XR_TYPE_FRAME_STATE};
     const XrResult waited = xrWaitFrame(session_, &wait, &frame);
@@ -1487,7 +1533,7 @@ void XrApp::renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& inpu
     std::optional<double> gpuMs;
     try {
         // XR_FRAME_DISCARDED refers to the previous frame. This frame has begun.
-        if (!lossPending && resumed && frame.shouldRender &&
+        if (!lossPending && canPresent && frame.shouldRender &&
             renderProjection(frame, passthrough, views, gpuMs, inbox, input)) {
             projection.space = localSpace_;
             projection.viewCount = static_cast<uint32_t>(views.size());
@@ -1525,7 +1571,7 @@ void XrApp::renderFrame(bool resumed, DicomInbox* inbox, const ViewerInput& inpu
         if (cpuThreadStart && cpuThreadEnd) {
             cpuThreadMs = (*cpuThreadEnd - *cpuThreadStart).count();
         }
-        if (metrics_.observe(cpuWallEnd, frame, resumed, end.layerCount != 0, begun == XR_FRAME_DISCARDED,
+        if (metrics_.observe(cpuWallEnd, frame, canPresent, end.layerCount != 0, begun == XR_FRAME_DISCARDED,
                              Milliseconds(cpuWallEnd - cpuWallStart).count(), cpuThreadMs, gpuMs)) {
             reportMetrics();
         }
@@ -1602,7 +1648,7 @@ extern "C" void android_main(android_app* app) {
                 ANativeActivity_finish(app->activity);
                 throw ActivityDestroyed{};
             }
-            return state.resumed && xr.running();
+            return state.resumed && xr.running() && xr.userPresent();
         };
         while (!app->destroyRequested) {
             pollAndroid(app, xr.running() ? 0 : 50);
@@ -1615,14 +1661,14 @@ extern "C" void android_main(android_app* app) {
             }
             if (xr.running()) {
                 ViewerInput input;
-                if (state.resumed && dicomInbox) {
+                if (state.resumed && xr.userPresent() && dicomInbox) {
                     xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
-                    if (state.resumed && xr.running()) {
+                    if (state.resumed && xr.running() && xr.userPresent()) {
                         input = xr.pollViewerActions(env, *dicomInbox);
                     }
                 }
                 if (xr.running()) {
-                    xr.renderFrame(state.resumed, dicomInbox ? &*dicomInbox : nullptr, input);
+                    xr.renderFrame(state.resumed && xr.userPresent(), dicomInbox ? &*dicomInbox : nullptr, input);
                 }
             }
         }

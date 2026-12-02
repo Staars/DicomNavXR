@@ -535,3 +535,14 @@ oder zum Referenzraum der Darstellung.
 5. Bei gleicher VOI-Größe und nativer Augenauflösung GPU-Bildzeiten und
    Bildausfälle für **SOFT 300+ HU** und **250–1200 HU** getrennt erfassen.
    Das Headset sowohl von außen als auch bei Eintritt in das VOI bewegen.
+## Glatte Hülle, HUD und Quest-Leerlauf
+
+- Mit dem synthetischen Hüllen-Test eine zur Stirnseite offene Lungenkavität
+  und einen separaten Tisch prüfen. Die Hülle soll geschlossen sein und
+  die Kavität überbrücken. Beim Aktualisieren muss DICOM bytegleich bleiben.
+- Auf der Quest den rechten Stick drücken. Das HUD und seine Trefferflächen
+  verschwinden. Durch die ehemalige HUD-Position hindurch das VOI greifen.
+  Den rechten Stick erneut drücken und RESET im eingeblendeten HUD wählen.
+- Die Quest im Betrieb für die eingestellte Auto-Sleep-Dauer abnehmen. Bei
+  gemeldeter Abwesenheit soll der Viewer keine Projektion mehr einreichen.
+  Nach dem Aufsetzen sollen Szene und Platzierung wieder sichtbar sein.

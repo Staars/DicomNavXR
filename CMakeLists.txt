@@ -86,4 +86,9 @@ if(LIVERNAV_ENABLE_DICOM)
                     "$<TARGET_FILE:ct_roi>" "$<TARGET_FILE:dicom_import_tests>" "${fixture_dir}")
         set_tests_properties(ct_roi_tests PROPERTIES FIXTURES_REQUIRED synthetic_ct)
     endif()
+    if(TARGET ct_hybrid)
+        add_test(NAME ct_hybrid_tests
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ct_hybrid_tests.py"
+                    "$<TARGET_FILE:ct_hybrid>")
+    endif()
 endif()

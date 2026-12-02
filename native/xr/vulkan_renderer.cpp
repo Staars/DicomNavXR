@@ -385,7 +385,7 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
         std::optional<ViewerButtonHit> hit;
         viewerAims_[hand].reset();
         if (controller.aim) {
-            if (controlsAvailable) {
+            if (viewerHudVisible_ && controlsAvailable) {
                 const bool skinAvailable = volume_->envelopeSurface.has_value();
                 hit = viewerButtonHit(multiply(headFromLocal, *controller.aim), skinAvailable, volume_->voi.has_value());
             }
@@ -999,7 +999,7 @@ void VulkanRenderer::updateViewerPresentation(const std::array<XrView, eyeCount>
         viewerSkinVisibility_ = volume_->envelopeSurface->visibility(volume_->envelopeVertices,
             {volumeFromHead[12], volumeFromHead[13], volumeFromHead[14]}, viewerZoom_);
     }
-    if (dicomImportInProgress(dicomImportStatus_)) {
+    if (!viewerHudVisible_ || dicomImportInProgress(dicomImportStatus_)) {
         return;
     }
     std::array<Transform<ClipSpace, LocalSpace>, eyeCount> clipFromLocal{};
@@ -1120,25 +1120,29 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
         }
     }
 
-    bindGeometry();
     if (!showViewer && geometry_->sceneVertices != 0) {
+        bindGeometry();
         drawScene(clipFromLocal.matrix);
     }
 
-    const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
-    const VkClearRect statusArea{area, 0, 1};
-    vkCmdClearAttachments(commands_, 1, &statusDepth, 1, &statusArea);
-    vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
-                       sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
-    vkCmdDraw(commands_, geometry_->statusVertices, 1, geometry_->sceneVertices, 0);
-    if (headFromDirectionArrow_ && geometry_->directionVertices != 0) {
-        const auto clipFromArrow = multiply(clipFromHead, *headFromDirectionArrow_);
+    const bool showHud = !showViewer || viewerHudVisible_;
+    if (showHud) {
+        bindGeometry();
+        const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
+        const VkClearRect statusArea{area, 0, 1};
+        vkCmdClearAttachments(commands_, 1, &statusDepth, 1, &statusArea);
         vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
-                           sizeof(ColumnMajorMatrix), clipFromArrow.matrix.data());
-        vkCmdDraw(commands_, geometry_->directionVertices, 1,
-                  geometry_->sceneVertices + geometry_->statusVertices, 0);
+                           sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
+        vkCmdDraw(commands_, geometry_->statusVertices, 1, geometry_->sceneVertices, 0);
+        if (headFromDirectionArrow_ && geometry_->directionVertices != 0) {
+            const auto clipFromArrow = multiply(clipFromHead, *headFromDirectionArrow_);
+            vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                               sizeof(ColumnMajorMatrix), clipFromArrow.matrix.data());
+            vkCmdDraw(commands_, geometry_->directionVertices, 1,
+                      geometry_->sceneVertices + geometry_->statusVertices, 0);
+        }
     }
-    if (showViewer && !dicomImportInProgress(dicomImportStatus_)) {
+    if (showHud && showViewer && !dicomImportInProgress(dicomImportStatus_)) {
         if (volumePlaced) {
             vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                                sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());

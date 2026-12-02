@@ -49,6 +49,7 @@ public:
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt);
     void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
+    void toggleViewerHud() { viewerHudVisible_ = !viewerHudVisible_; }
     bool locateViewerTable(const XrPosef& headInLocalSpace);
     void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
                           bool cycleVessels, bool resetPlacement, std::chrono::duration<float> framePeriod);
@@ -210,6 +211,7 @@ private:
     std::array<ViewerButtonTrigger, 2> viewerButtonTriggers_;
     std::array<std::optional<ViewerAim>, 2> viewerAims_;
     std::size_t viewerVesselPreset_ = 0;
+    bool viewerHudVisible_ = true;
     bool viewerSkinEnabled_ = true;
     float viewerSkinVisibility_ = 0.0f;
     ViewerVoiGrab viewerVoiGrab_;

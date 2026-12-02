@@ -25,4 +25,7 @@ void export_hybrid(const std::filesystem::path& directory, const DicomVolume& so
                    const livernav::xr::HybridEnvelope& envelope, bool reduced,
                    std::optional<VoxelBox> crop = std::nullopt);
 
+void refresh_hybrid_envelope(const std::filesystem::path& directory, const DicomVolume& source,
+                             const livernav::xr::HybridEnvelope& envelope, bool reduced);
+
 }  // namespace liver::roi

@@ -58,6 +58,27 @@ Die App zeigt **NO DICOM LOADED** und **PRESS A TO LOAD DICOM**.
 Die [Host-Referenzen und synthetischen Serien](../docs/VALIDATION.md)
 dienen dem Sichtvergleich und den Leistungstests.
 
+### HUD und automatischer Ruhezustand
+
+Ein Druck auf den **rechten Daumenstick** blendet das HUD aus. Ein
+erneuter Druck blendet es wieder ein. Ausgeblendet sind Statusanzeige,
+Richtungspfeil, Schaltflächen, HU-Beschriftung und Zeigestrahlen. Die
+ausgeblendeten Schaltflächen sind inaktiv. CT, Liege, VOI-Rahmen und
+direkte Controller-Bedienung bleiben verfügbar. [Touch-Controller in OpenXR](https://registry.khronos.org/OpenXR/specs/1.0-khr/html/xrspec.html#_oculus_touch_controller_profile) · [Touch Plus](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XR_META_touch_controller_plus.html)
+
+Die Quest 3 verwendet die in Horizon OS unter **Einstellungen → Energie →
+Automatischer Ruhezustand** gewählte Wartezeit nach dem Absetzen. Meldet
+die OpenXR-Laufzeit das Absetzen über `XR_EXT_user_presence`, setzt der
+Viewer Eingabe und Bildausgabe bereits bis zum Wiederaufsetzen aus.
+Der Viewer folgt auch dem Pausen- und Fortsetzungszustand von Android
+und OpenXR. [Meta Quest-Ruhezustand](https://developers.meta.com/vr/resources/vrc-quest-functional-2/) · [OpenXR-Anwesenheitsereignis](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataUserPresenceChangedEXT.html)
+
+Für den Quest-Test mit einer synthetischen Serie das HUD aus- und wieder
+einblenden, dabei auch die VOI-Bedienung und die Reaktion auf die
+ausgeblendeten Schaltflächen prüfen. Anschließend die Quest länger als
+die eingestellte Wartezeit absetzen und nach dem Aufsetzen prüfen, ob
+CT, Ansicht und HUD-Zustand erhalten sind.
+
 Für den Benchmark die tatsächlich gemeldete Bildwiederholrate, die
 Testdauer, den Start-Thermalstatus und die Bewegungsperspektive
 protokollieren. `DICOM image` meldet Format, Texturgrenzen und

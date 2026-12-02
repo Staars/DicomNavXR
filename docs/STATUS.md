@@ -1088,6 +1088,36 @@ nutzt einen HU-Farbverlauf mit Schattierung.
   Renderauflösung meldete `Status: ok` nach 277 ms.
 - GPU-Offscreen-Prüfung und Sichtprüfung im Headset stehen aus.
 
+### Glatte CT-Hülle, HUD und Leerlauf
+
+Der Mac erzeugt eine geschlossene Hülle aus geglätteten konvexen Konturen
+der größten zusammenhängenden Geweberegion über −200 HU. Das überbrückt
+auch Luftkammern, die bis zum Rand des CT-Rasters reichen. Größere äußere
+Einbuchtungen können ebenfalls überbrückt werden. Ein in der Stichprobe
+mit dem Körper verbundener Tisch kann die Silhouette beeinflussen.
+`ct_hybrid --refresh-envelope <Quellserie> <Hybridpaket> <Faktor>` prüft
+Serienzuordnung, Geometrie und HU vor dem Austausch von `envelope.obj`.
+Die DICOM-Dateien bleiben bytegleich.
+
+Rechter Stick-Klick schaltet das 3D-HUD samt Trefferflächen um. Wenn die
+OpenXR-Runtime Abwesenheit meldet, pausiert der Viewer Eingaben und
+Bildausgabe bis zur Rückkehr. Den Geräteschlaf steuert Quest Auto Sleep.
+Der [Handsteuerungsentwurf](HAND_CONTROLS.md) beschreibt eine spätere
+Bedienung ohne Controller.
+
+- Host ohne DCMTK: 6/6 CTests. Mit DCMTK und synthetischen Daten: 16/16 CTests.
+- Android ARM64: Offline-Build, Paket- und Signaturprüfung bestanden.
+  APK: `build/ct-trial/app-ct-hybrid-hud-sleep.apk`.
+- Die glatte Hülle wurde in einer lokalen Kopie des Faktor-2-Pakets
+  erzeugt. Serienzuordnung, Geometrie und HU wurden geprüft. Der
+  Dateivergleich bestätigte bytegleiche DICOM-Dateien.
+- Quest 3: USB-Installation erfolgreich. Die aktive Hülle wurde mit der
+  erwarteten Faktor-2-Hülle abgeglichen und nach Prüfung der Übertragung
+  ausgetauscht. Die vorherige Hülle liegt im privaten App-Speicher.
+  Der Hybrid-Kaltstart bei voller Renderauflösung meldete `Status: ok`.
+- Quest-Sichtprüfung, HUD-Umschaltung und Absetzen/Wiederaufsetzen stehen aus.
+  [Validierung](VALIDATION.md#glatte-hülle-hud-und-quest-leerlauf)
+
 Der [Umstiegsplan](ROADMAP.md#geplanter-umstieg-auf-den-mac-als-steuerungsrechner)
 beschreibt die schrittweise Verlagerung der DICOM-Verarbeitung auf den Mac.
 Der aktuelle Import auf der Quest bleibt verfügbar.
