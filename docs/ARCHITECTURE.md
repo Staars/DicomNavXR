@@ -8,8 +8,9 @@ Die geplanten Architektur- und Abnahmeentscheidungen zu Runtime-Erkennung, Passt
 ## M1 · Android und Renderpfad
 
 Die Debug-App zielt auf Quest 3 und Android ARM64. Die Android-SDK-Werte
-`minSdk 32`, `targetSdk 34` und `compileSdk 34` folgen Metas
-Empfehlung für aktuelle Quest-Geräte. Die kleine NativeActivity-Unterklasse
+`minSdk 32` und `targetSdk 34` folgen Metas Empfehlung für Quest-Geräte.
+Der Build verwendet Android-Plattform 37.0 mit `compileSdk 37`.
+Die kleine NativeActivity-Unterklasse
 zeigt native Fehler über den Android-UI-Thread an. Der Khronos-Loader kommt
 als Prefab-AAR mit den Manifest-Einträgen zur Runtime-Erkennung.
 [Meta-Manifestvorgaben](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) ·

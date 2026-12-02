@@ -7,14 +7,14 @@ Der Forschungsprototyp zeigt lokal ausgewählte DICOM-Serien als zentriertes 3D-
 | Komponente | Version | Lizenz / Quelle |
 | --- | --- | --- |
 | OpenJDK (macOS ARM64) | 17 | GPL-2.0 mit Classpath Exception. [OpenJDK 17](https://openjdk.org/projects/jdk/17/) |
-| Gradle-Distribution | 8.11.1 | Apache-2.0. [Gradle-Prüfsummen](https://gradle.org/release-checksums/) |
-| Android Gradle Plugin | 8.9.2 | Apache-2.0. [Kompatibilitätstabelle](https://developer.android.com/build/releases/agp-8-9-0-release-notes) |
-| Android SDK | Build Tools 35.0.0, Plattform 34, minSdk 32, targetSdk 34, compileSdk 34 | Android SDK-Lizenzvereinbarung. [Android SDK](https://developer.android.com/studio/) · [Meta-Manifest](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) |
+| Gradle-Distribution | 9.3.1 | Apache-2.0. [Gradle-Prüfsummen](https://gradle.org/release-checksums/) |
+| Android Gradle Plugin | 9.1.1 | Apache-2.0. [Kompatibilitätstabelle](https://developer.android.com/build/releases/agp-9-1-0-release-notes) |
+| Android SDK | Build Tools 36.0.0, Plattform 37.0, minSdk 32, targetSdk 34, compileSdk 37 | Android SDK-Lizenzvereinbarung. [Android SDK](https://developer.android.com/studio/) · [Meta-Manifest](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) |
 | Android NDK und `glslc` | 27.0.12077973, darin enthaltener Shader-Compiler | Android SDK-Lizenzvereinbarung und jeweilige Komponentenlizenzen. Shaderc ist Apache-2.0. [NDK/Paketinstallation](https://developer.android.com/studio/projects/install-ndk) · [NDK-Shader-Compiler](https://developer.android.com/ndk/guides/graphics/shader-compilers) · [Shaderc-Lizenz](https://github.com/google/shaderc/blob/main/LICENSE) |
 | Android SDK CMake | 3.22.1 | CMake BSD-3-Clause. [SDK-Paketinstallation](https://developer.android.com/studio/projects/install-ndk) · [CMake-Lizenz](https://gitlab.kitware.com/cmake/cmake/-/blob/v3.22.1/Copyright.txt) |
 | OpenXR-Loader und Header | `org.khronos.openxr:openxr_loader_for_android:1.1.54`, Maven Central AAR/Prefab | Apache-2.0 oder MIT für die Loader-Quellen und API-Header. [Khronos-Release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.54) · [Khronos-Lizenzen](https://github.com/KhronosGroup/OpenXR-SDK/blob/release-1.1.54/COPYING.adoc) |
 
-Die Wrapper-Skripte und die Bootstrap-JAR stammen aus der Projektvorlage von Android Studio. Die JAR ist durch die offiziell veröffentlichte Prüfsumme für Gradle 9.0.0 und 9.1.0 identifiziert (`76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3`). Sie lädt die separat auf 8.11.1 gepinnte Distribution und prüft deren SHA-256 anhand der Wrapper-Konfiguration. Die JAR enthält ihre Apache-2.0-Lizenz. [Gradle-Prüfsummen](https://gradle.org/release-checksums/)
+Die Wrapper-Skripte und die Bootstrap-JAR stammen aus der Projektvorlage von Android Studio. Die JAR ist durch die offiziell veröffentlichte Prüfsumme für Gradle 9.0.0 und 9.1.0 identifiziert (`76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3`). Sie lädt die separat auf 9.3.1 gepinnte Distribution und prüft deren SHA-256 anhand der Wrapper-Konfiguration. Die JAR enthält ihre Apache-2.0-Lizenz. [Gradle-Prüfsummen](https://gradle.org/release-checksums/)
 
 Den Android-SDK-Pfad bei abweichender Installation anpassen. `sdkmanager` und `apkanalyzer` stammen aus den SDK Command-Line Tools. Der offizielle macOS-ARM64-Download hat die Build-ID `15859902`. Der Build benötigt Zugriff auf Google Maven, Maven Central und die Gradle-Distribution, wenn die Pakete noch im lokalen Cache fehlen. [Android SDK-Download](https://developer.android.com/studio/) · [sdkmanager](https://developer.android.com/tools/sdkmanager)
 
@@ -23,9 +23,11 @@ export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 sdkmanager --sdk_root="$ANDROID_HOME" --licenses
-sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-34' 'build-tools;35.0.0' \
+sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-37.0' 'build-tools;36.0.0' \
   'ndk;27.0.12077973' 'cmake;3.22.1' 'platform-tools'
 ```
+
+Den Eintrag `glslc.dir` in `android/local.properties` auf das Shader-Tool-Verzeichnis des gepinnten NDK setzen. Auf macOS heißt das Verzeichnis auch auf ARM64 `darwin-x86_64`. Der Wert ist ein absoluter Pfad, zum Beispiel `/Users/name/Library/Android/sdk/ndk/27.0.12077973/shader-tools/darwin-x86_64`. [Shader-Konfiguration ab AGP 9](https://developer.android.com/build/releases/agp-9-0-0-release-notes)
 
 Das optionale Horizon-OS-Attribut `uses-metavr-sdk` bleibt für M1 offen. Die App verwendet Android- und OpenXR-APIs, und die installierte Horizon-OS-Version wird bei der Geräteabnahme erhoben. Meta unterstützt den Khronos-Loader auf Quest 3 ab Horizon OS v62. Erweiterungen werden zur Laufzeit abgefragt. [Meta OS SDK-Versionierung](https://developers.meta.com/vr/documentation/native/android/metavr-os-sdk-versioning/) · [Meta OpenXR-Support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/)
 
@@ -38,7 +40,7 @@ Die App bindet `libc++_shared.so` aus dem NDK ein. Der Khronos-Loader verwendet 
 ```bash
 ./android/gradlew --project-dir android --no-daemon :app:assembleDebug
 apk=android/app/build/outputs/apk/debug/app-debug.apk
-"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
 python3 android/verify_apk.py "$apk"
 ```
 
@@ -326,7 +328,7 @@ und hier den optionalen lokalen DCMTK-Quellbaum.
   -PwithCameraProbe=true -PapriltagArchive=/absoluter/pfad/apriltag-v3.4.5.tar.gz \
   -PdcmtkSourceDir=/absoluter/pfad/dcmtk-3.7.0 :app:assembleDebug
 apk=android/app/build/outputs/apk/debug/app-debug.apk
-"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
 python3 android/verify_apk.py --camera-probe "$apk"
 ```
 

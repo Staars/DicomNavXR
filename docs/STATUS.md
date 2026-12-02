@@ -1121,3 +1121,86 @@ Bedienung ohne Controller.
 Der [Umstiegsplan](ROADMAP.md#geplanter-umstieg-auf-den-mac-als-steuerungsrechner)
 beschreibt die schrittweise Verlagerung der DICOM-Verarbeitung auf den Mac.
 Der aktuelle Import auf der Quest bleibt verfügbar.
+
+## 2. Dezember 2026 · API-37-Testbuild des CT-Viewers
+
+### Build mit dem regulären Android-SDK auf dem Mac
+
+- **Android-Build:** Nach dem Entfernen von Plattform 34 enthielt das
+  reguläre SDK ausschließlich `platforms/android-37.0`. Der Offline-Build
+  mit OpenJDK 17.0.21.1 (ARM64), Gradle 9.3.1 und AGP 9.1.1 führte
+  alle 39 Aufgaben in 28 Sekunden aus. Build-Cache und SDK-Download
+  waren deaktiviert. DICOM-Import und CT-Trial waren aktiviert. Die
+  Warnung zum SDK-Metadatenformat (XML-Version 4, Parser bis Version 3)
+  erschien erneut.
+- **APK-Prüfung:** `build/ct-trial/app-ct-api37-mac-sdk.apk` hat
+  9.790.175 Byte. SHA-256:
+  `b3d39b663876751bde8830ee68b8a527dfb4eb9857ba11aef92d1ea3b134663d`.
+  Paket- und Signaturprüfung (APK Signature Scheme v2) waren erfolgreich.
+  Bestätigt wurden `0.3.0-ct-viewer`, ARM64, OpenXR-Loader, Shader,
+  immersiver Launcher, lokale Ordnerauswahl, fehlende Internetberechtigung
+  sowie `compileSdk 37`, `minSdk 32` und `targetSdk 34`.
+- **Quest 3 (Geräte-API 34):** Die USB-Installation meldete `Success`.
+  Der Kaltstart mit vorbereitetem Hybridpaket bei 100 Prozent der
+  empfohlenen Renderauflösung meldete `Status: ok` nach 296 ms.
+  Die stereoskopische Sichtprüfung im Headset steht aus.
+
+### Vorheriger isolierter Build
+
+- **Android-Build:** Ein frischer Build mit OpenJDK 17.0.21.1 (ARM64),
+  Gradle 9.3.1, AGP 9.1.1, Build Tools 36.0.0, NDK 27.0.12077973 und
+  CMake 3.22.1 führte 39 Aufgaben in 1:01 Minuten aus. Der Build-Cache
+  war deaktiviert. Gradle verwendete
+  `platforms/android-37.0/android.jar` und `glslc` aus dem gepinnten NDK.
+  Das Test-SDK enthielt nach dem Build ausschließlich Plattform 37.0.
+  AGP meldete eine Warnung zum SDK-Metadatenformat (XML-Version 4,
+  Parser unterstützt bis Version 3).
+- **APK-Prüfung:** `build/ct-trial/app-ct-api37.apk` hat 9.790.175 Byte.
+  SHA-256: `dce4481b37f7542672114d3a88cec1e05995148f6d88ad5ed53a1fd8ad28415a`.
+  Die Signaturprüfung bestätigte APK Signature Scheme v2. Der APK-Prüfer
+  bestätigte ARM64-ELF, OpenXR-Loader, sechs SPIR-V-Assets, immersiven
+  Launcher, Broker- und Dateidialog-Abfragen sowie das Fehlen der
+  Internetberechtigung. Das APK meldete `0.3.0-ct-viewer`,
+  `compileSdk 37`, `minSdk 32` und `targetSdk 34`. Die native
+  Konfiguration bestätigte CT-Trial und DICOM-Import.
+
+### Isolierten Android-Build reproduzieren
+
+Vom Projektstamm aus ausführen. Die [Android-Anleitung](../android/README.md)
+nennt die benötigten SDK-Pakete und die Java-Konfiguration. Der Test
+verwendet DCMTK 3.7.0 aus einem bereits entpackten lokalen Quellbaum.
+Beim isolierten Test war Plattform 34 im regulären SDK noch installiert.
+
+```bash
+export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+installed_sdk="$HOME/Library/Android/sdk"
+dcmtk_source="$PWD/build/voi-grab-deps/dcmtk-3.7.0"
+test_root=$(mktemp -d /tmp/livernavxr-api37.XXXXXX)
+test_sdk="$test_root/sdk"
+test_project="$test_root/source/android"
+mkdir -p "$test_root/source" "$test_sdk/platforms" "$test_sdk/build-tools" \
+  "$test_sdk/ndk" "$test_sdk/cmake"
+git ls-files -z android native shaders | tar -c --null -T - -f - | \
+  tar -xf - -C "$test_root/source"
+for package in platforms/android-37.0 build-tools/36.0.0 ndk/27.0.12077973 \
+  cmake/3.22.1 licenses platform-tools cmdline-tools; do
+  ln -s "$installed_sdk/$package" "$test_sdk/$package"
+done
+printf 'sdk.dir=%s\nglslc.dir=%s\n' "$test_sdk" \
+  "$test_sdk/ndk/27.0.12077973/shader-tools/darwin-x86_64" \
+  > "$test_project/local.properties"
+env -u ANDROID_SDK_ROOT ANDROID_HOME="$test_sdk" GRADLE_USER_HOME="$test_root/gradle-user-home" \
+  "$test_project/gradlew" --project-dir "$test_project" --no-daemon --no-build-cache \
+  --console=plain --info -Pandroid.builder.sdkDownload=false :app:assembleDebug \
+  -PwithCtTrial=true -PdcmtkSourceDir="$dcmtk_source" > "$test_root/gradle.log" 2>&1
+rg 'platforms/android-37\.0/android\.jar|BUILD SUCCESSFUL' "$test_root/gradle.log"
+ls -1 "$test_sdk/platforms"
+test ! -e "$test_sdk/platforms/android-34"
+apk="$test_project/app/build/outputs/apk/debug/app-debug.apk"
+apkanalyzer="$test_sdk/cmdline-tools/latest/bin/apkanalyzer"
+"$test_sdk/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+python3 android/verify_apk.py "$apk" --apkanalyzer "$apkanalyzer"
+"$test_sdk/build-tools/36.0.0/aapt2" dump badging "$apk" | rg '^package:|^native-code:'
+"$apkanalyzer" manifest min-sdk "$apk"
+"$apkanalyzer" manifest target-sdk "$apk"
+```

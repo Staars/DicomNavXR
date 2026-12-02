@@ -1,5 +1,5 @@
 plugins {
-    id 'com.android.application' version '8.9.2'
+    id 'com.android.application' version '9.1.1'
 }
 
 def withDicom = providers.gradleProperty('withDicom').orElse('true').get().toBoolean()
@@ -10,19 +10,19 @@ def dcmtkSourceDir = providers.gradleProperty('dcmtkSourceDir').orNull
 def apriltagArchive = providers.gradleProperty('apriltagArchive').orNull
 
 android {
-    namespace 'org.livernavxr.research'
-    compileSdk 34
-    buildToolsVersion '35.0.0'
-    ndkVersion '27.0.12077973'
+    namespace = 'org.livernavxr.research'
+    compileSdk = 37
+    buildToolsVersion = '36.0.0'
+    ndkVersion = '27.0.12077973'
 
     defaultConfig {
-        applicationId 'org.livernavxr.research'
-        minSdk 32
-        targetSdk 34
-        versionCode 4
-        versionName '0.3.0'
+        applicationId = 'org.livernavxr.research'
+        minSdk = 32
+        targetSdk = 34
+        versionCode = 4
+        versionName = '0.3.0'
         if (!withDicom) {
-            versionNameSuffix '-nodicom'
+            versionNameSuffix = '-nodicom'
         }
 
         ndk {
@@ -39,8 +39,8 @@ android {
     }
 
     buildFeatures {
-        prefab true
-        shaders true
+        prefab = true
+        shaders = true
     }
 
     buildTypes.debug {
@@ -48,10 +48,10 @@ android {
             "-DLIVERNAV_APRILTAG_ARCHIVE=${apriltagArchive ? rootProject.file(apriltagArchive).absolutePath : ''}",
             "-DLIVERNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}"
         if (withCameraProbe) {
-            applicationIdSuffix '.cameraprobe'
-            versionNameSuffix '-camera-probe-apriltag'
+            applicationIdSuffix = '.cameraprobe'
+            versionNameSuffix = '-camera-probe-apriltag'
         } else if (withCtTrial) {
-            versionNameSuffix '-ct-viewer'
+            versionNameSuffix = '-ct-viewer'
         }
     }
     if (withCameraProbe) {
@@ -65,17 +65,17 @@ android {
 
     externalNativeBuild {
         cmake {
-            path 'CMakeLists.txt'
-            version '3.22.1'
+            path = file('CMakeLists.txt')
+            version = '3.22.1'
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // AGP uses the pinned NDK's glslc and packages the result under assets/shaders/.
+    // AGP uses glslc.dir from local.properties and packages the result under assets/shaders/.
     sourceSets.main.shaders.setSrcDirs(['../../shaders'])
 }
 
