@@ -12,7 +12,7 @@ layout(push_constant) uniform VolumeDraw {
     vec3 voiMinimum;
     uint hideTable;
     vec3 voiMaximum;
-    uint vesselWindowHu;
+    uint vesselPreset;
 } draw;
 
 const vec2 quad[6] = vec2[6](
@@ -23,7 +23,7 @@ const vec2 quad[6] = vec2[6](
 void main() {
     vec2 uv = quad[gl_VertexIndex % 6];
     vec3 extent = draw.extentMetres.xyz;
-    if (draw.mode != 0) {
+    if (draw.mode > 0) {
         // The display plane preserves the two in-plane physical dimensions.
         vec2 size = draw.mode == 1 ? extent.xy : (draw.mode == 2 ? extent.xz : extent.yz);
         modelCoordinate = vec3(uv, 0);

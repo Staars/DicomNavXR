@@ -7,6 +7,7 @@
 #include <jni.h>
 
 #include <optional>
+#include <string>
 
 namespace livernav::xr {
 
@@ -26,6 +27,9 @@ enum class DicomImportStatus {
     DecodeFailed,
     UploadFailed,
     PickerUnavailable,
+    VerifyingPackage,
+    PackageInvalid,
+    PackageStorageFailed,
 };
 
 constexpr bool dicomImportInProgress(DicomImportStatus status) {
@@ -33,6 +37,7 @@ constexpr bool dicomImportInProgress(DicomImportStatus status) {
         case DicomImportStatus::Selecting:
         case DicomImportStatus::Staging:
         case DicomImportStatus::Decoding:
+        case DicomImportStatus::VerifyingPackage:
         case DicomImportStatus::PreparingTable:
         case DicomImportStatus::Reducing:
         case DicomImportStatus::AwaitingUpload:
@@ -42,6 +47,16 @@ constexpr bool dicomImportInProgress(DicomImportStatus status) {
     }
 }
 
+// Request and result values also appear in MainActivity. Origin values also appear in CtPackageStore.
+enum class CtPackageRequest { Startup, ReloadOrPicker, Reload, RestoreCurrent, RestorePrevious };
+enum class CtPackageImportResult { Queued, Invalid, Inactive };
+enum class CtPackageOrigin { Incoming, Current, Previous };
+
+struct CtPackageImport {
+    std::string generation;
+    CtPackageOrigin origin;
+};
+
 class DicomInbox {
 public:
     struct Import {
@@ -49,6 +64,7 @@ public:
         std::optional<TissueBounds> tissueBounds;
         bool trialRoi;
         std::optional<HybridEnvelope> envelope;
+        std::optional<CtPackageImport> package;
     };
 
     struct Update {
@@ -64,10 +80,12 @@ public:
 
     Update take();
     bool canOpenPicker() const;
-    void finishUpload(bool succeeded);
+    void finishUpload(bool succeeded, DicomImportStatus failureStatus = DicomImportStatus::UploadFailed);
     void finishPlacement();
     static jstring import(JNIEnv* env, jobject activity, jobjectArray paths, bool trialRoi,
                           jstring envelopePath);
+    static CtPackageImportResult importPackage(JNIEnv* env, jobject activity, jstring path,
+                                               jstring generation, jint origin);
     static void reportPickerStatus(JNIEnv* env, jobject activity, DicomImportStatus status);
     static void reportStagingProgress(JNIEnv* env, jobject activity, int percent);
 
@@ -81,6 +99,9 @@ private:
     std::optional<Import> pending_;
 };
 
+bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request);
+bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package);
+bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed);
 bool openDicomPicker(JNIEnv* env, jobject activity);
 #if LIVERNAV_CT_TRIAL_ENABLED
 bool startStagedDicomRoi(JNIEnv* env, jobject activity);

@@ -240,7 +240,8 @@ void write_verified_envelope(const fs::path& path, const livernav::xr::HybridEnv
         out << (descriptor.crop ? localCropEnvelopeHeader : localEnvelopeHeader) << '\n'
             << "# SeriesInstanceUID " << descriptor.seriesUid << '\n';
         if (descriptor.crop) {
-            const auto& [source, first] = *descriptor.crop;
+            const auto& source = descriptor.crop->sourceDimensions;
+            const auto& first = descriptor.crop->firstVoxel;
             out << sourceVoxelBoxPrefix << source.x << ' ' << source.y << ' ' << source.z << ' '
                 << first.x << ' ' << first.y << ' ' << first.z << '\n';
         }
@@ -265,8 +266,9 @@ void write_verified_envelope(const fs::path& path, const livernav::xr::HybridEnv
 
 }  // namespace
 
-DicomImportResult import_directory(const fs::path& directory, const DicomProgressCallback& progress) {
-    return import_dicom_series(series_files(directory), nullptr, progress);
+DicomImportResult import_directory(const fs::path& directory, const DicomProgressCallback& progress,
+                                   DicomHuStorage hu_storage) {
+    return import_dicom_series(series_files(directory), nullptr, progress, {}, hu_storage);
 }
 
 VoxelBox centered_box(const DicomSeriesGeometry& geometry, const std::array<double, 3>& size_mm) {

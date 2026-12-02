@@ -1,5 +1,6 @@
 #include "dicom_bridge.hpp"
 
+#include "ct_package.hpp"
 #include "xr_checks.hpp"
 
 #include <android/log.h>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 
 namespace livernav::xr {
@@ -51,6 +53,42 @@ bool callActivity(JNIEnv* env, jobject activity, const char* name, const char* m
     return succeeded;
 }
 
+bool callPackageResult(JNIEnv* env, jobject activity, const char* name, const char* signature,
+                       const std::string& generation, jvalue option) {
+    if (env->PushLocalFrame(2) < 0) {
+        jniFailed(env);
+        return false;
+    }
+    const jclass activityClass = env->GetObjectClass(activity);
+    const jmethodID method = activityClass ? env->GetMethodID(activityClass, name, signature) : nullptr;
+    if (jniFailed(env) || !method) {
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+    const jstring id = env->NewStringUTF(generation.c_str());
+    if (jniFailed(env) || !id) {
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+    const jvalue args[] = {{.l = id}, option};
+    const bool applied = env->CallBooleanMethodA(activity, method, args) == JNI_TRUE;
+    const bool succeeded = !jniFailed(env) && applied;
+    env->PopLocalFrame(nullptr);
+    return succeeded;
+}
+
+std::string packageArgument(JNIEnv* env, jstring value) {
+    if (!value) {
+        throw std::runtime_error("Missing CT package argument");
+    }
+    const auto release = [env, value](const char* text) { env->ReleaseStringUTFChars(value, text); };
+    const std::unique_ptr<const char, decltype(release)> text(env->GetStringUTFChars(value, nullptr), release);
+    if (jniFailed(env) || !text) {
+        throw std::runtime_error("Unreadable CT package argument");
+    }
+    return text.get();
+}
+
 }  // namespace
 
 DicomInbox::DicomInbox(jobject activity, uint32_t reductionFactor,
@@ -82,10 +120,10 @@ bool DicomInbox::canOpenPicker() const {
     return !dicomImportInProgress(status_);
 }
 
-void DicomInbox::finishUpload(bool succeeded) {
+void DicomInbox::finishUpload(bool succeeded, DicomImportStatus failureStatus) {
     std::lock_guard lock(inboxMutex);
     if (status_ == DicomImportStatus::Uploading) {
-        status_ = succeeded ? DicomImportStatus::AwaitingPlacement : DicomImportStatus::UploadFailed;
+        status_ = succeeded ? DicomImportStatus::AwaitingPlacement : failureStatus;
     }
 }
 
@@ -107,6 +145,7 @@ void DicomInbox::reportPickerStatus(JNIEnv* env, jobject activity, DicomImportSt
         case DicomImportStatus::PickerFailed:
         case DicomImportStatus::Staging:
         case DicomImportStatus::StageFailed:
+        case DicomImportStatus::PackageStorageFailed:
             activeInbox->status_ = status;
             activeInbox->progressPercent_ = -1;
             break;
@@ -231,13 +270,89 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
         }
         __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM upload queued");
         activeInbox->pending_.emplace(Import{std::move(*result.volume), tissueBounds, trialRoi,
-                                             std::move(envelope)});
+                                             std::move(envelope), std::nullopt});
         activeInbox->status_ = DicomImportStatus::AwaitingUpload;
         activeInbox->progressPercent_ = -1;
         return nullptr;
     } catch (const std::exception&) {
         return fail(unreadable);
     }
+}
+
+CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, jstring path,
+                                                jstring id, jint originValue) {
+    uint64_t generation = 0;
+    {
+        std::lock_guard lock(inboxMutex);
+        if (!activeInbox || !env->IsSameObject(activity, activeInbox->activity_)) {
+            return CtPackageImportResult::Inactive;
+        }
+        generation = activeInbox->generation_;
+        activeInbox->status_ = DicomImportStatus::VerifyingPackage;
+        activeInbox->progressPercent_ = 0;
+    }
+    try {
+        const auto origin = static_cast<CtPackageOrigin>(originValue);
+        if (origin != CtPackageOrigin::Incoming && origin != CtPackageOrigin::Current &&
+            origin != CtPackageOrigin::Previous) {
+            throw std::runtime_error("Invalid CT package origin");
+        }
+        auto packageId = packageArgument(env, id);
+        auto package = liver::read_ct_package(packageArgument(env, path),
+            [generation](std::size_t completed, std::size_t total) {
+                std::lock_guard lock(inboxMutex);
+                if (!activeInbox || activeInbox->generation_ != generation) {
+                    throw std::runtime_error("CT viewer is inactive");
+                }
+                activeInbox->progressPercent_ = total ? static_cast<int>(100.0 * completed / total) : 0;
+            });
+        std::optional<HybridEnvelope> envelope;
+        if (!package.envelope.vertices.empty()) {
+            envelope.emplace(std::move(package.envelope));
+        }
+        const auto tissueBounds = envelope && envelope->crop ? std::nullopt : sampleTissueBounds(package.volume);
+
+        std::lock_guard lock(inboxMutex);
+        if (!activeInbox || activeInbox->generation_ != generation) {
+            return CtPackageImportResult::Inactive;
+        }
+        activeInbox->pending_.emplace(Import{std::move(package.volume), tissueBounds, false,
+                                             std::move(envelope), CtPackageImport{std::move(packageId), origin}});
+        activeInbox->status_ = DicomImportStatus::AwaitingUpload;
+        activeInbox->progressPercent_ = -1;
+        return CtPackageImportResult::Queued;
+    } catch (const std::exception&) {
+        std::lock_guard lock(inboxMutex);
+        if (!activeInbox || activeInbox->generation_ != generation) {
+            return CtPackageImportResult::Inactive;
+        }
+        activeInbox->status_ = DicomImportStatus::PackageInvalid;
+        activeInbox->progressPercent_ = -1;
+        return CtPackageImportResult::Invalid;
+    }
+}
+
+bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request) {
+    const jclass activityClass = env->GetObjectClass(activity);
+    const auto method = activityClass ? env->GetMethodID(activityClass, "startCtPackage", "(I)V") : nullptr;
+    if (activityClass) {
+        env->DeleteLocalRef(activityClass);
+    }
+    if (jniFailed(env) || !method) {
+        return false;
+    }
+    env->CallVoidMethod(activity, method, static_cast<jint>(request));
+    return !jniFailed(env);
+}
+
+bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package) {
+    return callPackageResult(env, activity, "activateCtPackage", "(Ljava/lang/String;I)Z", package.generation,
+                             jvalue{.i = static_cast<jint>(package.origin)});
+}
+
+bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed) {
+    return callPackageResult(env, activity, "rejectCtPackage", "(Ljava/lang/String;Z)Z", package.generation,
+                             jvalue{.z = static_cast<jboolean>(storageFailed)});
 }
 
 bool openDicomPicker(JNIEnv* env, jobject activity) {
@@ -267,6 +382,17 @@ Java_org_livernavxr_research_MainActivity_importDicomSeries(JNIEnv* env, jobject
                                                            jobjectArray paths, jboolean trialRoi,
                                                            jstring envelopePath) {
     return livernav::xr::DicomInbox::import(env, activity, paths, trialRoi == JNI_TRUE, envelopePath);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_livernavxr_research_MainActivity_importCtPackage(JNIEnv* env, jobject activity,
+                                                         jstring path, jstring id, jint origin) {
+    return static_cast<jint>(livernav::xr::DicomInbox::importPackage(env, activity, path, id, origin));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_livernavxr_research_MainActivity_reportCtPackageStorageError(JNIEnv* env, jobject activity) {
+    livernav::xr::DicomInbox::reportPickerStatus(env, activity, livernav::xr::DicomImportStatus::PackageStorageFailed);
 }
 
 extern "C" JNIEXPORT void JNICALL

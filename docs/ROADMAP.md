@@ -116,50 +116,25 @@ Renderleistung mit dem großen importierten Datensatz belegen.
 Der [Handsteuerungsentwurf](HAND_CONTROLS.md) beschreibt die Gesten für VOI,
 CT-Ausrichtung, Menü und Reset sowie die Erprobung am synthetischen Phantom.
 
-### Geplanter Umstieg auf den Mac als Steuerungsrechner
+### Mac-Aufbereitung und lokaler Quest-Paketpfad
 
-1. **Mac-Aufbereitung.** `ct_hybrid` und den AppKit-ROI-Viewer als Ausgangspunkt
-   verwenden. Der Mac übernimmt Serienauswahl, DCMTK-Import, Geometrieprüfung,
-   MPR zur Auswahl des Ausschnitts, Zuschneiden, Auflösungsstufen und Erzeugung
-   der Körperhülle. Paketwahl, Übertragung und Prüfung des Zielgeräts können
-   zunächst über CLI-Werkzeuge erfolgen. Die Quest behält das interaktive
-   Stereo-Rendering, die HU-Presets, Clipping und die Controller-Bedienung.
-2. **Viewer-Paket und paralleler Ladepfad.** Ein versioniertes Paket aus
-   vorverarbeiteten vorzeichenbehafteten 16-Bit-HU-Voxeln in Little-Endian und
-   optionalem Hautmesh zusätzlich zum bestehenden DICOM-Pfad laden. Pro
-   Auflösungsstufe Rastermaße, Abstände, Mittelpunkt des ersten Voxels und
-   Orientierung in DICOM-LPS-mm, den verwendeten Reduktionsfilter und die
-   Position des Ausschnitts im Quellraster mitführen. Die Umrechnung nach
-   XR-Metern erfolgt im Viewer.
-   Paketmanifest, Nutzdatenlängen, Speicherbedarf und Prüfsummen vor Aktivierung
-   prüfen. Der Paketinhalt bleibt lokal und enthält keine DICOM-Header,
-   Patientenfelder oder Original-UIDs. Beide Ladepfade liefern dieselbe
-   validierte Datenstruktur an den Vulkan-Upload. Der Paketpfad muss unabhängig
-   von `withDicom` gebaut werden können. Der Schalter deaktiviert derzeit auch
-   Teile des Hybrid-Viewers.
-3. **Lokale Übergabe vom Mac.** Der Mac wählt ein Paket, überträgt es zunächst
-   per USB-ADB, anschließend über gekoppeltes WLAN-ADB. In einen separaten
-   Eingangsordner im privaten App-Speicher übertragen und erst nach vollständiger
-   Prüfung als aktive Generation übernehmen. Eine Paketkennung bindet Hülle
-   und HU-Daten an dieselbe Generation. Bei Abbruch oder beschädigtem Paket
-   bleibt die zuletzt geprüfte Generation aktiv. Das Headset kann sie offline
-   öffnen. Der Viewer behält seine bestehenden Berechtigungen. USB- und
-   WLAN-ADB sind für den Debug-Build vorgesehen. Ein späterer Release-Transfer
-   braucht einen eigenen Übergabeweg. [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
-4. **Vergleich und Umschaltung.** Synthetische Referenzen prüfen exakte HU-Werte
-   im identischen Raster, LPS-Orientierung, physischen Maßstab, VOI-Grenzen und
-   Deckung mit der Körperhülle. Anschließend die freigegebene Forschungsserie
-   lokal bei gleicher VOI-Größe, gleichem Preset und nativer Augenauflösung
-   vergleichen. Ladezeit bis zum sichtbaren VOI, GPU-Zeit pro Stereobild,
-   Frame-Ausfälle und Speicherbedarf gegen den bestehenden Hybridpfad messen.
-   Die ausgelagerte Dekodierung verkürzt potenziell das Laden. Die GPU-Kosten
-   hängen weiterhin vom gewählten VOI und dessen Raster ab.
-   Offline-Kaltstart, fehlerhafte Pakete und abgebrochene Transfers auf der
-   Quest prüfen. Den AppKit-Viewer um Erzeugen, Gerätewahl, Übertragen, Starten
-   und Wiederherstellen des vorherigen Pakets erweitern. Erst nach
-   dokumentierter Abnahme den Paketpfad zum Standard
-   machen und einen Quest-Build ohne DCMTK und DICOM-Dateiauswahl erstellen.
-   Die bisherige APK und ein geprüftes lokales Paket dienen als Rückfallstand.
+1. Der Mac übernimmt den strikten DCMTK-Import, die MPR zur Auswahl des
+   Ausschnitts, die Auflösungsstufe und die Erzeugung der Körperhülle.
+   `ct_package` bündelt die vorbereiteten HU und die optionale Hülle in
+   einer versionierten `.lvrct`-Datei. Die Quest lädt das Paket über den
+   gemeinsamen Vulkan-Upload. Der DICOM-Pfad bleibt parallel verfügbar.
+   [Paketarchitektur](ARCHITECTURE.md#lokales-ct-paket-vom-mac)
+2. Der Debug-Pfad übergibt vollständige Pakete per USB-ADB oder gekoppeltem
+   WLAN-ADB. Die App speichert die aktive und vorige Generation lokal.
+   Offline-Kaltstart, Wiederherstellung, beschädigte Pakete und abgebrochene
+   Transfers gehören zur Geräteabnahme. [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
+3. Die Abnahme vergleicht HU, LPS-Orientierung, physischen Maßstab, VOI und
+   Lage der Hülle mit synthetischen Referenzen. Danach folgt der lokale
+   Vergleich einer freigegebenen Forschungsserie bei gleicher VOI-Größe,
+   gleichem Preset und nativer Augenauflösung. Zu erfassen sind Ladezeit bis
+   zum sichtbaren VOI, GPU-Zeit pro Stereobild, Frame-Ausfälle und
+   Speicherbedarf. Die Standardumschaltung und ein späterer Release-Transfer
+   folgen auf die dokumentierte Geräteabnahme.
 
 ## M4 · Machbarkeit mit Quest-Sensorik
 

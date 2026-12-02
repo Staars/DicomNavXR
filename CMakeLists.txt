@@ -30,10 +30,14 @@ add_executable(viewer_hand_tests tests/viewer_hand_tests.cpp)
 target_link_libraries(viewer_hand_tests PRIVATE livernav_dicom)
 target_include_directories(viewer_hand_tests PRIVATE native/xr)
 add_test(NAME viewer_hand_tests COMMAND viewer_hand_tests)
+add_executable(ct_package_codec_tests tests/ct_package_codec_tests.cpp)
+target_link_libraries(ct_package_codec_tests PRIVATE livernav_ct_package)
+add_test(NAME ct_package_codec_tests COMMAND ct_package_codec_tests "${CMAKE_CURRENT_BINARY_DIR}/codec-test.lvrct")
 
 if(LIVERNAV_ENABLE_DICOM)
     if(APPLE AND NOT ANDROID)
-        add_library(ct_roi_support STATIC tools/ct_roi_support.cpp native/xr/hybrid_envelope.cpp)
+        add_library(ct_roi_support STATIC tools/ct_roi_support.cpp tools/ct_skin_envelope.cpp
+            native/xr/hybrid_envelope.cpp)
         set_target_properties(ct_roi_support PROPERTIES CXX_EXTENSIONS OFF)
         target_include_directories(ct_roi_support PUBLIC native/xr)
         target_link_libraries(ct_roi_support PUBLIC livernav_dicom PRIVATE dcmdata config)
@@ -43,6 +47,9 @@ if(LIVERNAV_ENABLE_DICOM)
         add_executable(ct_hybrid tools/ct_hybrid.cpp)
         set_target_properties(ct_hybrid PROPERTIES CXX_EXTENSIONS OFF)
         target_link_libraries(ct_hybrid PRIVATE ct_roi_support)
+        add_executable(ct_package tools/ct_package.cpp)
+        set_target_properties(ct_package PROPERTIES CXX_EXTENSIONS OFF)
+        target_link_libraries(ct_package PRIVATE ct_roi_support livernav_ct_package)
 
         enable_language(OBJCXX)
         add_executable(ct_roi_ui MACOSX_BUNDLE tools/ct_roi_ui.mm)
@@ -94,5 +101,11 @@ if(LIVERNAV_ENABLE_DICOM)
         add_test(NAME ct_hybrid_tests
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ct_hybrid_tests.py"
                     "$<TARGET_FILE:ct_hybrid>")
+    endif()
+    if(TARGET ct_package)
+        add_test(NAME ct_package_tests
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ct_package_tests.py"
+                    "$<TARGET_FILE:ct_package>" "${fixture_dir}")
+        set_tests_properties(ct_package_tests PROPERTIES FIXTURES_REQUIRED synthetic_ct)
     endif()
 endif()

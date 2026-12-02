@@ -30,7 +30,7 @@ target_include_directories(livernavxr PRIVATE "${android_native_app_glue}" "${xr
 target_compile_definitions(livernavxr PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_VULKAN
     LIVERNAV_DICOM_ENABLED=$<BOOL:${LIVERNAV_ENABLE_DICOM}>
     LIVERNAV_CT_TRIAL_ENABLED=$<BOOL:${LIVERNAV_ENABLE_CT_TRIAL}>)
-target_link_libraries(livernavxr PRIVATE livernav_dicom OpenXR::openxr_loader android log vulkan)
+target_link_libraries(livernavxr PRIVATE livernav_dicom livernav_ct_package OpenXR::openxr_loader android log vulkan)
 
 option(LIVERNAV_ENABLE_CAMERA_MARKERS "Build the debug camera probe's 2D detector" OFF)
 if(LIVERNAV_ENABLE_CAMERA_MARKERS)

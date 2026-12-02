@@ -22,6 +22,7 @@ inline constexpr std::size_t maxEnvelopeTriangles = 32'768;
 struct HybridSourceCrop {
     liver::Extent3u sourceDimensions;
     liver::Extent3u firstVoxel;
+    std::optional<liver::Extent3u> retainedDimensions;
 };
 
 struct HybridEnvelope {

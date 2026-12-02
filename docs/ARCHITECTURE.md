@@ -77,9 +77,59 @@ der Image Position auf die Schichtnormale. Die rechtshändige Abbildung
 `(L, -P, -S)` in Liegenkoordinaten erhält die Rasterachsen und physischen
 Abstände. Die CT-LPS-Koordinaten bleiben bis zur expliziten Umrechnung
 in Meter getrennt.
-Als HU werden nur unverändert repräsentierbare signed-16-Bit-Werte
-übernommen. Abweichende Geometrien und unterstützte Datenformate sind
-Teil der expliziten Importprüfung. [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
+Der direkte DICOM-Import auf der Quest übernimmt exakt darstellbare
+Int16-HU. Er prüft Geometrie und Datenformat vor dem Upload. [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
+
+### Lokales CT-Paket vom Mac
+
+Der Mac verwendet `ct_package` für Vorschau und Export. Beide Befehle
+verwenden denselben strikten DCMTK-Import. Die Vorschau liefert ein lokales
+Float32-HU-Raster und die zugehörige LPS-Geometrie an die Forschungsoberfläche.
+Der Export beschränkt das Raster auf den optionalen halb offenen Quell-ROI.
+Faktor 1 erhält sämtliche HU des gewählten Rasters. Die Faktoren 2, 4, 8
+und 16 verwenden das Maximum in gleich großen physischen Intervallen und
+erhalten die äußeren Voxelgrenzen. Die optionale Körperhülle entsteht aus dem
+vollständigen Quellraster. Die Quest zentriert sie bei einem Ausschnitt
+weiterhin im selben LPS-Raum wie das vorbereitete Raster. [DCMTK 3.7.0](https://support.dcmtk.org/docs/mod_dcmdata.html)
+
+Für exakt als Int16 darstellbare HU schreibt der Export Paketversion 1.
+Paketversion 2 speichert bei Bruchteilen oder größeren HU-Werten die
+Int16-Codes mit einer gemeinsamen positiven HU-Transformation als
+exaktes Verhältnis ganzer Zahlen. Das Maximum der Codes ergibt auch
+das HU-Maximum. Serien mit unterschiedlichen Transformationen können
+als Version 1 exportiert werden, wenn alle HU in das Int16-Raster passen.
+Andernfalls meldet der Export die fehlende gemeinsame Transformation.
+[DICOM CT Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_c.8.2.html)
+
+Das binäre `.lvrct`-Format speichert eine Auflösungsstufe pro Datei. Es
+verwendet Little-Endian für alle Zahlen. Der Strukturteil enthält ausschließlich
+Geometrie und technische Felder. Auf die Datei gelten dieselben lokalen
+Datenregeln wie auf die zugrunde liegende freigegebene CT-Serie.
+
+| Bereich | Felder |
+|---|---|
+| 184-Byte-Kopf | 8 Byte Kennung (`LVRCT` gefolgt von `0d 0a 1a`), Uint32-Version 1 oder 2, Uint32-Faktor, Uint32-Filter (0 für Faktor 1, sonst 1 für Maximum), Quellmaße und beide ROI-Ecken als drei Uint32-Tripel, fünf Float64-Tripel für Quellabstände, ersten Mittelpunkt und Spalten-, Zeilen- und Schichtrichtung, anschließend zwei Uint32 für Anzahl der Hüllenpunkte und Dreiecke |
+| HU-Transformation in Version 2 | Drei Int64-Werte für Steigung, Offset und Nenner. `HU = (Steigung × Code + Offset) / Nenner`. |
+| Raster | Int16-HU in Version 1, Int16-Codes in Version 2. X ist der schnellste Index, gefolgt von Y und Z. Maße, Abstände und Ursprung folgen aus Quellgeometrie, ROI und Faktor. |
+| Optionale Hülle | Float64-LPS-mm-Tripel der Hüllenpunkte, dann Uint32-Tripel mit nullbasierten Punktindizes. Für ein Paket ohne Hülle sind beide Zähler null. |
+| Prüfsumme | Uint32 CRC-32 (IEEE) über Kopf und Nutzdaten |
+
+Der Export schreibt eine private Staging-Datei, liest sie zur Prüfung erneut
+und veröffentlicht sie atomar unter dem gewählten neuen Namen. Der
+Paketleser ist eigenständig und verwendet DCMTK ausschließlich im separaten
+DICOM-Importpfad. Er prüft Layout, erwartete Länge, Geometrie, Mesh-Indizes
+und CRC-32. Die Paketgröße ist auf 768 MiB begrenzt. HU-Raster und Hülle
+wandern gemeinsam über den bestehenden Vulkan-Upload in den Viewer.
+
+Die Debug-Übergabe verwendet ADB und eine separate Eingangsdatei pro
+Generation. Die App speichert die Generationen im privaten
+`no_backup/ct-packages`-Ordner. Sie berücksichtigt vollständige
+Eingangsdateien und markiert eine neue Generation erst nach verifiziertem
+Laden und erfolgreichem GPU-Upload als aktiv. Die vorige Generation bleibt
+für die Wiederherstellung verfügbar. Die gespeicherten Generationen sind
+offline zugänglich. [Android Debug Bridge](https://developer.android.com/tools/adb)
+
+### Platzierung und Bedienung
 
 Nach jedem erfolgreichen Upload legt die erste gültige, aktiv getrackte
 Kopfpose die gemeinsame Pose für Volumen und Liege im OpenXR-LOCAL-Raum

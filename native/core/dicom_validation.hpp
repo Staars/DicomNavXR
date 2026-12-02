@@ -25,15 +25,17 @@ struct DicomGeometryResult {
 
 DicomGeometryResult validate_dicom_geometry(std::span<const DicomSliceGeometry> slices);
 
-struct DicomHuRescale {
-    std::int64_t slope;
-    std::int64_t intercept;
-    std::int64_t denominator;
-};
+using DicomHuRescale = DicomHuTransform;
 
 std::optional<DicomHuRescale> dicom_hu_rescale(std::string_view slope,
                                              std::string_view intercept);
 bool decode_dicom_hu(std::span<const std::uint16_t> stored, unsigned bits_stored,
                      bool signed_samples, DicomHuRescale rescale, std::span<std::int16_t> hu);
+
+DicomHuTransform packed_dicom_hu_transform(unsigned bits_stored, bool signed_samples,
+                                           DicomHuRescale rescale);
+void decode_dicom_samples(std::span<const std::uint16_t> stored, unsigned bits_stored,
+                          bool signed_samples, std::span<std::int16_t> decoded);
+bool materialize_integral_dicom_hu(std::span<std::int16_t> samples, DicomHuTransform transform);
 
 }  // namespace liver::detail

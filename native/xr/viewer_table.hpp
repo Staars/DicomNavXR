@@ -172,7 +172,7 @@ inline std::optional<TissueBounds> sampleTissueBounds(const liver::DicomVolume& 
         return std::nullopt;
     }
     constexpr std::size_t sampleBudget = 1'048'576;
-    constexpr int minimumTissueHu = -200;
+    constexpr std::int16_t minimumTissueHu = -200;
     constexpr std::size_t minimumConnectedSamples = 4;
     Index stride = 1;
     const auto samples = [&stride](Index dimension) { return 1 + (dimension - 1) / stride; };
@@ -190,7 +190,8 @@ inline std::optional<TissueBounds> sampleTissueBounds(const liver::DicomVolume& 
         for (Index y = 0; y < ny; ++y) {
             const std::size_t row = (std::size_t{sourceIndex(z, depth)} * height + sourceIndex(y, height)) * width;
             for (Index x = 0; x < nx; ++x) {
-                foreground[z * xy + y * nx + x] = source.hu[row + sourceIndex(x, width)] > minimumTissueHu;
+                foreground[z * xy + y * nx + x] =
+                    source.hu_transform.above_hu(source.hu[row + sourceIndex(x, width)], minimumTissueHu);
             }
         }
     }

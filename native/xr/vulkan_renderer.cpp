@@ -31,14 +31,15 @@ struct VolumeDraw {
     std::array<float, 3> voiMinimum;
     uint32_t hideTable;
     std::array<float, 3> voiMaximum;
-    uint32_t displayValue;  // Packed HU bounds for volume rays, or float visibility bits for skin.
+    uint32_t displayValue;  // Vessel preset index for rays, or float visibility bits for skin.
 };
 static_assert(offsetof(VolumeDraw, clipOffsetMetres) == 76 && offsetof(VolumeDraw, mode) == 92 &&
               offsetof(VolumeDraw, voiMinimum) == 96 && offsetof(VolumeDraw, hideTable) == 108 &&
               offsetof(VolumeDraw, voiMaximum) == 112 && offsetof(VolumeDraw, displayValue) == 124 &&
               sizeof(VolumeDraw) == 128);
 
-void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool selected, bool hovered, bool hybrid,
+void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool selected, bool hovered,
+                     std::string_view loadCaption,
                      bool hands = true, bool wrist = false) {
     const auto index = static_cast<std::size_t>(button);
     const auto bounds = wrist ? viewerWristButtons[index] : viewerButtons[index];
@@ -65,7 +66,7 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
             case ViewerButton::RotateX: return "DREH X";
             case ViewerButton::RotateY: return "DREH Y";
             case ViewerButton::RotateZ: return "DREH Z";
-            case ViewerButton::Picker: return hybrid ? "HYBRID LADEN" : "DICOM LADEN";
+            case ViewerButton::Picker: return loadCaption;
             case ViewerButton::OpenHud: return "HUD AN";
         }
         return {};
@@ -172,18 +173,21 @@ std::string_view dicomStatusLabel(DicomImportStatus status) {
     switch (status) {
         case DicomImportStatus::Idle: return {};
         case DicomImportStatus::Selecting: return "DICOM PICKER OPEN";
-        case DicomImportStatus::Staging: return "PREPARING DICOM FILES";
+        case DicomImportStatus::Staging: return "PREPARING CT FILES";
         case DicomImportStatus::PickerFailed: return "DICOM PICKER FAILED";
         case DicomImportStatus::StageFailed: return "DICOM STAGING FAILED";
         case DicomImportStatus::Decoding: return "DECODING DICOM";
         case DicomImportStatus::PreparingTable: return "PREPARING TABLE";
         case DicomImportStatus::Reducing: return "REDUCING DICOM";
-        case DicomImportStatus::AwaitingUpload: return "DICOM UPLOAD PENDING";
-        case DicomImportStatus::Uploading: return "UPLOADING DICOM";
+        case DicomImportStatus::AwaitingUpload: return "CT UPLOAD PENDING";
+        case DicomImportStatus::Uploading: return "UPLOADING CT";
         case DicomImportStatus::AwaitingPlacement: return "WAITING FOR HEAD TRACKING";
         case DicomImportStatus::DecodeFailed: return "DICOM DECODE FAILED";
-        case DicomImportStatus::UploadFailed: return "DICOM UPLOAD FAILED";
+        case DicomImportStatus::UploadFailed: return "CT UPLOAD FAILED";
         case DicomImportStatus::PickerUnavailable: return "PICKER UNAVAILABLE";
+        case DicomImportStatus::VerifyingPackage: return "VERIFYING CT PACKAGE";
+        case DicomImportStatus::PackageInvalid: return "CT PACKAGE INVALID";
+        case DicomImportStatus::PackageStorageFailed: return "CT PACKAGE STORAGE FAILED";
     }
     return {};
 }
@@ -664,7 +668,8 @@ void VulkanRenderer::changeViewerLocalSpace(std::optional<XrPosef> localInPrevio
 void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
                                    const std::function<void(int)>& reportProgress,
                                    const std::optional<TissueBounds>& tissueBounds, bool trialRoi,
-                                   const std::optional<HybridEnvelope>& envelope) {
+                                   const std::optional<HybridEnvelope>& envelope,
+                                   const std::function<void()>& commit) {
     const auto& [width, height, depth] = source.geometry.dimensions;
     const auto& spacing = source.geometry.spacing;
     const auto bytes = liver::volume_bytes(width, height, depth, sizeof(int16_t));
@@ -674,7 +679,10 @@ void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
     if (!bytes || *bytes / sizeof(int16_t) != source.hu.size()) {
         throw std::runtime_error("DICOM texture does not match the voxel dimensions");
     }
-    if (volumeOptions_.hybrid != envelope.has_value()) {
+    if (!source.hu_transform.valid_for_int16()) {
+        throw std::runtime_error("DICOM HU transform is invalid for the texture format");
+    }
+    if (!volumeOptions_.allowCtPackages && volumeOptions_.hybrid != envelope.has_value()) {
         throw std::runtime_error("This scene requires a matching DICOM hybrid package.");
     }
     auto candidate = std::make_unique<Volume>(device_);
@@ -725,11 +733,14 @@ void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
     if (viewer) {
         candidate->table = makeViewerTable(source.geometry, tableBounds, volumeOptions_.tableClearanceMetres);
     }
-    createTableUniform(*candidate);
+    createVolumeUniform(*candidate, source.hu_transform);
     createVolumeTextures(*candidate, source.geometry.dimensions);
     uploadVolume(*candidate, source.geometry.dimensions, source.hu, reportProgress);
     const auto status = viewer ? DicomImportStatus::AwaitingPlacement : DicomImportStatus::Idle;
     auto geometry = createGeometry(candidate.get(), status);
+    if (commit) {
+        commit();
+    }
     // All copies and previous draws use the same queue and complete before submitCommands returns.
     writeVolumeDescriptors(*candidate);
     volume_ = std::move(candidate);
@@ -804,7 +815,7 @@ void VulkanRenderer::createPipeline(const ShaderReader& readShader) {
             vesselPipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::Vessels);
             shadedVesselPipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::ShadedVessels);
         }
-        if (volumeOptions_.hybrid) {
+        if (volumeOptions_.hybrid || volumeOptions_.allowCtPackages) {
             envelopePipeline_ = createGraphicsPipeline(readShader, volumePipelineLayout_, PipelineKind::Envelope);
         }
     }
@@ -826,18 +837,17 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
                                envelopePipeline ? "shaders/envelope.frag.spv" : "shaders/stereo.frag.spv";
     const Shader vertex(createShaderModule(device_, readShader(vertexPath), vertexPath), destroyShader);
     const Shader fragment(createShaderModule(device_, readShader(fragmentPath), fragmentPath), destroyShader);
-    const std::array<uint32_t, 7> volumeConstants{
+    const std::array<uint32_t, 6> volumeConstants{
         mipBrickEdge, volumeOptions_.transfer || vessels, volumeOptions_.clipOffsetMetres.has_value(),
-        sceneMode_ == SceneMode::DicomViewer, volumeOptions_.hybrid, vessels, shadedVessels,
+        sceneMode_ == SceneMode::DicomViewer, vessels, shadedVessels,
     };
-    const std::array<VkSpecializationMapEntry, 7> volumeEntries{{
+    const std::array<VkSpecializationMapEntry, 6> volumeEntries{{
         {0, 0, sizeof(uint32_t)},
         {1, 4, sizeof(VkBool32)},
         {2, 8, sizeof(VkBool32)},
         {3, 12, sizeof(VkBool32)},
-        {4, 16, sizeof(VkBool32)},
-        {5, 20, sizeof(VkBool32)},
-        {6, 24, sizeof(VkBool32)},
+        {5, 16, sizeof(VkBool32)},
+        {6, 20, sizeof(VkBool32)},
     }};
     const VkSpecializationInfo volumeSpecialization{
         static_cast<uint32_t>(volumeEntries.size()), volumeEntries.data(),
@@ -965,9 +975,10 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
     geometry->sceneVertices = static_cast<uint32_t>(vertices.size());
     if (sceneMode_ == SceneMode::DicomViewer) {
         const bool loading = dicomImportInProgress(status);
-        const std::string_view pickerCue = loading || status == DicomImportStatus::PickerUnavailable
-            ? "" : volumeOptions_.hybrid ? "PRESS A TO RELOAD HYBRID" : "PRESS A TO LOAD DICOM";
-        const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO DICOM LOADED";
+        const std::string_view pickerCue = loading || status == DicomImportStatus::PickerUnavailable ? "" :
+            volumeOptions_.hybrid ? "PRESS A TO RELOAD HYBRID" :
+            volumeOptions_.allowCtPackages ? "PRESS A TO LOAD CT" : "PRESS A TO LOAD DICOM";
+        const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO CT LOADED";
         const std::string_view volumeLabel = loading ? "" : loaded;
         addResearchStatus(vertices, !loading && volume ? 0.11f : -0.17f, volumeLabel,
                           pickerCue, dicomStatusLabel(status), progressPercent);
@@ -993,6 +1004,8 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         geometry->frameVertices = static_cast<uint32_t>(vertices.size() - frameStart);
     }
     if (sceneMode_ == SceneMode::DicomViewer) {
+        const std::string_view loadCaption = volumeOptions_.hybrid ? "HYBRID LADEN" :
+            volumeOptions_.allowCtPackages ? "CT LADEN" : "DICOM LADEN";
         const auto appendRange = [&](Geometry::Range& range, auto draw) {
             range.first = static_cast<uint32_t>(vertices.size());
             draw();
@@ -1000,7 +1013,7 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         };
         appendRange(geometry->handStatus, [&] {
             const bool loading = dicomImportInProgress(status);
-            const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO DICOM LOADED";
+            const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO CT LOADED";
             addResearchStatus(vertices, !loading && volume ? 0.11f : -0.17f, loading ? "" : loaded,
                               {}, dicomStatusLabel(status), progressPercent);
         });
@@ -1009,17 +1022,17 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
             for (std::size_t state = 0; state < variants.size(); ++state) {
                 appendRange(variants[state], [&] {
                     addViewerButton(vertices, static_cast<ViewerButton>(button), (state & 2) != 0, (state & 1) != 0,
-                                    volumeOptions_.hybrid);
+                                    loadCaption);
                 });
                 appendRange(geometry->wristButtons[button][state], [&] {
                     addViewerButton(vertices, static_cast<ViewerButton>(button), (state & 2) != 0, (state & 1) != 0,
-                                    volumeOptions_.hybrid, true, true);
+                                    loadCaption, true, true);
                 });
             }
         }
         for (std::size_t state = 0; state < geometry->controllerResetButtons.size(); ++state) {
             appendRange(geometry->controllerResetButtons[state], [&] {
-                addViewerButton(vertices, ViewerButton::Reset, false, state != 0, volumeOptions_.hybrid, false);
+                addViewerButton(vertices, ViewerButton::Reset, false, state != 0, loadCaption, false);
             });
         }
         for (std::size_t state = 0; state < geometry->aimBeams.size(); ++state) {
@@ -1263,7 +1276,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                            sizeof(ColumnMajorMatrix), clipFromScene.data());
         vkCmdDraw(commands_, geometry_->sceneVertices, 1, 0, 0);
     };
-    const bool volumePlaced = localFromTable_ && dicomImportStatus_ != DicomImportStatus::Uploading;
+    const bool volumePlaced = localFromTable_.has_value();
     const bool hideTable = viewerRotation_.matrix != viewerDefaultRotation.matrix;
     if (showViewer && volumePlaced && !hideTable && geometry_->sceneVertices != 0) {
         bindGeometry();
@@ -1273,7 +1286,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
         const auto volumeFromEye = multiply(volume_->volumeFromLocal, localFromEye(viewInLocalSpace));
         const auto& extent = volume_->extentMetres;
         const auto bounds = volume_->voi ? volume_->voi->bounds() : VoiBounds{};
-        const auto [vesselLow, vesselHigh, shadedVessels] = viewerVesselPresets[viewerVesselPreset_];
+        const bool shadedVessels = viewerVesselPresets[viewerVesselPreset_].shaded;
         VolumeDraw draw{
             .eyeInVolumeMetres = {volumeFromEye.matrix[12], volumeFromEye.matrix[13],
                                  volumeFromEye.matrix[14]},
@@ -1282,7 +1295,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
             .voiMinimum = {bounds.minimum[0], bounds.minimum[1], bounds.minimum[2]},
             .hideTable = hideTable,
             .voiMaximum = {bounds.maximum[0], bounds.maximum[1], bounds.maximum[2]},
-            .displayValue = (uint32_t{vesselHigh} << 16) | vesselLow,
+            .displayValue = static_cast<uint32_t>(viewerVesselPreset_),
         };
         const VkPipeline rayPipeline = shadedVessels ? shadedVesselPipeline_ :
             viewerVesselPreset_ != 0 ? vesselPipeline_ : volumePipeline_;
@@ -1291,7 +1304,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                                 &volumeDescriptor_, 0, nullptr);
         const auto drawVolume = [&] {
             draw.clipFromModel = multiply(clipFromLocal, volume_->localFromVolume).matrix;
-            draw.mode = 0;
+            draw.mode = volume_->voi ? -1 : 0;
             vkCmdPushConstants(commands_, volumePipelineLayout_, volumeStages, 0, sizeof(draw), &draw);
             vkCmdDraw(commands_, 36, 1, 0, 0);
         };
@@ -1316,6 +1329,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
             vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, envelopePipeline_);
             vkCmdBindVertexBuffers(commands_, 0, 1, &geometry_->buffer, &offset);
             if (viewerSkinVisibility_ > 0.0f) {
+                draw.mode = 0;
                 draw.displayValue = std::bit_cast<uint32_t>(viewerSkinVisibility_);
                 vkCmdPushConstants(commands_, volumePipelineLayout_, volumeStages, 0, sizeof(draw), &draw);
                 vkCmdDraw(commands_, geometry_->envelopeVertices, 1, firstEnvelope, 0);

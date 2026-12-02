@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cinttypes>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <span>
 
 namespace livernav::xr {
@@ -16,6 +18,28 @@ namespace {
 constexpr VkFormat volumeFormat = VK_FORMAT_R16_SINT;
 constexpr VkImageUsageFlags volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkImageSubresourceRange volumeSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+constexpr std::int32_t minimumSample = std::numeric_limits<std::int16_t>::min();
+constexpr std::int32_t maximumSample = std::numeric_limits<std::int16_t>::max();
+constexpr std::int16_t visibleMinimumHu = -200;
+
+std::int32_t firstMatchingSample(liver::DicomHuTransform transform, std::int16_t threshold, bool inclusive) {
+    std::int32_t lower = minimumSample;
+    std::int32_t upper = maximumSample + 1;
+    // The affine mapping is strictly increasing. Use quotient and remainder so
+    // the comparison stays exact even if threshold * denominator would overflow.
+    while (lower < upper) {
+        const auto middle = lower + (upper - lower) / 2;
+        const auto numerator = transform.hu_numerator(static_cast<std::int16_t>(middle));
+        const auto integral = numerator / transform.denominator;
+        const auto remainder = numerator % transform.denominator;
+        if (integral > threshold || (integral == threshold && (remainder > 0 || (inclusive && remainder == 0)))) {
+            upper = middle;
+        } else {
+            lower = middle + 1;
+        }
+    }
+    return lower;
+}
 
 struct StagingBuffer {
     VkDevice device;
@@ -35,8 +59,8 @@ struct StagingBuffer {
 }  // namespace
 
 VulkanRenderer::Volume::~Volume() {
-    vkDestroyBuffer(device, tableBuffer, nullptr);
-    vkFreeMemory(device, tableMemory, nullptr);
+    vkDestroyBuffer(device, uniformBuffer, nullptr);
+    vkFreeMemory(device, uniformMemory, nullptr);
     for (const auto& texture : {voxels, brickMaxima}) {
         vkDestroyImageView(device, texture.view, nullptr);
         vkDestroyImage(device, texture.image, nullptr);
@@ -44,28 +68,54 @@ VulkanRenderer::Volume::~Volume() {
     }
 }
 
-void VulkanRenderer::createTableUniform(Volume& volume) {
+void VulkanRenderer::createVolumeUniform(Volume& volume, liver::DicomHuTransform huTransform) {
+    // Anchor the shader conversion at the sample nearest 0 HU to avoid
+    // subtracting large rounded values near the display windows.
+    const auto zero = firstMatchingSample(huTransform, 0, true);
+    const auto clampedSample = [](std::int32_t sample) {
+        return static_cast<std::int16_t>(std::clamp(sample, minimumSample, maximumSample));
+    };
+    const auto upper = clampedSample(zero);
+    const auto lower = clampedSample(zero - 1);
+    const auto reference = std::abs(huTransform.to_hu(lower)) < std::abs(huTransform.to_hu(upper)) ? lower : upper;
+    VolumeUniform uniform{
+        .table = volume.table,
+        .huConversion = {static_cast<float>(static_cast<double>(huTransform.slope) / huTransform.denominator),
+                         static_cast<float>(huTransform.to_hu(reference)), static_cast<float>(reference), 0.0f},
+        .displayLimits = {firstMatchingSample(huTransform, visibleMinimumHu, true),
+                          firstMatchingSample(huTransform, visibleMinimumHu, false), maximumSample, 0},
+        .vesselPresets = {},
+    };
+    for (std::size_t index = 1; index < viewerVesselPresets.size(); ++index) {
+        const auto [low, high, shaded] = viewerVesselPresets[index];
+        uniform.vesselPresets[index] = {
+            firstMatchingSample(huTransform, low, false),
+            shaded ? maximumSample : firstMatchingSample(huTransform, high, true) - 1,
+            low, high,
+        };
+    }
+
     const VkBufferCreateInfo buffer{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = sizeof(TableDraw),
+        .size = sizeof(VolumeUniform),
         .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    checkVk(vkCreateBuffer(device_, &buffer, nullptr, &volume.tableBuffer), "vkCreateBuffer (table uniform)");
+    checkVk(vkCreateBuffer(device_, &buffer, nullptr, &volume.uniformBuffer), "vkCreateBuffer (volume uniform)");
     VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(device_, volume.tableBuffer, &requirements);
+    vkGetBufferMemoryRequirements(device_, volume.uniformBuffer, &requirements);
     const VkMemoryAllocateInfo memory{
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = requirements.size,
         .memoryTypeIndex = memoryType(requirements.memoryTypeBits,
                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
     };
-    checkVk(vkAllocateMemory(device_, &memory, nullptr, &volume.tableMemory), "vkAllocateMemory (table uniform)");
-    checkVk(vkBindBufferMemory(device_, volume.tableBuffer, volume.tableMemory, 0), "vkBindBufferMemory (table uniform)");
+    checkVk(vkAllocateMemory(device_, &memory, nullptr, &volume.uniformMemory), "vkAllocateMemory (volume uniform)");
+    checkVk(vkBindBufferMemory(device_, volume.uniformBuffer, volume.uniformMemory, 0), "vkBindBufferMemory (volume uniform)");
     void* mapped = nullptr;
-    checkVk(vkMapMemory(device_, volume.tableMemory, 0, sizeof(TableDraw), 0, &mapped), "vkMapMemory (table uniform)");
-    std::memcpy(mapped, &volume.table, sizeof(TableDraw));
-    vkUnmapMemory(device_, volume.tableMemory);
+    checkVk(vkMapMemory(device_, volume.uniformMemory, 0, sizeof(VolumeUniform), 0, &mapped), "vkMapMemory (volume uniform)");
+    std::memcpy(mapped, &uniform, sizeof(uniform));
+    vkUnmapMemory(device_, volume.uniformMemory);
 }
 
 void VulkanRenderer::createVolumeTextures(Volume& volume, liver::Extent3u dimensions) {
@@ -306,14 +356,14 @@ void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
             .pImageInfo = &images[i],
         };
     }
-    const VkDescriptorBufferInfo table{volume.tableBuffer, 0, sizeof(TableDraw)};
+    const VkDescriptorBufferInfo uniform{volume.uniformBuffer, 0, sizeof(VolumeUniform)};
     updates[2] = {
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .dstSet = volumeDescriptor_,
         .dstBinding = 2,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .pBufferInfo = &table,
+        .pBufferInfo = &uniform,
     };
     vkUpdateDescriptorSets(device_, static_cast<uint32_t>(updates.size()), updates.data(), 0, nullptr);
 }

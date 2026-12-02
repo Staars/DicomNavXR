@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace liver::detail {
 namespace {
@@ -124,6 +125,15 @@ std::optional<std::int64_t> scale_decimal(std::int64_t coefficient, int power, s
         coefficient *= 10;
     }
     return coefficient;
+}
+
+std::int32_t unpack_sample(std::uint16_t stored, std::int32_t sample_range, bool signed_samples) {
+    const std::int32_t sample = stored & (sample_range - 1);
+    return signed_samples && sample >= sample_range / 2 ? sample - sample_range : sample;
+}
+
+std::int32_t code_offset(unsigned bits_stored, bool signed_samples) {
+    return !signed_samples && bits_stored == 16 ? 32768 : 0;
 }
 
 }  // namespace
@@ -247,12 +257,8 @@ bool decode_dicom_hu(std::span<const std::uint16_t> stored, unsigned bits_stored
         return false;
     }
     const std::int32_t sample_range = std::int32_t{1} << bits_stored;
-    const std::int32_t sign_bit = sample_range / 2;
     for (std::size_t index = 0; index < stored.size(); ++index) {
-        std::int32_t sample = stored[index] & (sample_range - 1);
-        if (signed_samples && sample >= sign_bit) {
-            sample -= sample_range;
-        }
+        const auto sample = unpack_sample(stored[index], sample_range, signed_samples);
         const std::int64_t numerator = rescale.slope * sample + rescale.intercept;
         const std::int64_t hounsfield = numerator / rescale.denominator;
         if (numerator % rescale.denominator != 0 || hounsfield < std::numeric_limits<std::int16_t>::min() ||
@@ -260,6 +266,40 @@ bool decode_dicom_hu(std::span<const std::uint16_t> stored, unsigned bits_stored
             return false;
         }
         hu[index] = static_cast<std::int16_t>(hounsfield);
+    }
+    return true;
+}
+
+DicomHuTransform packed_dicom_hu_transform(unsigned bits_stored, bool signed_samples,
+                                           DicomHuRescale rescale) {
+    rescale.intercept += code_offset(bits_stored, signed_samples) * rescale.slope;
+    const auto divisor = std::gcd(std::gcd(rescale.slope, rescale.intercept), rescale.denominator);
+    return {rescale.slope / divisor, rescale.intercept / divisor, rescale.denominator / divisor};
+}
+
+void decode_dicom_samples(std::span<const std::uint16_t> stored, unsigned bits_stored,
+                          bool signed_samples, std::span<std::int16_t> decoded) {
+    const auto sample_range = std::int32_t{1} << bits_stored;
+    const auto offset = code_offset(bits_stored, signed_samples);
+    std::ranges::transform(stored, decoded.begin(), [&](std::uint16_t sample) {
+        return static_cast<std::int16_t>(unpack_sample(sample, sample_range, signed_samples) - offset);
+    });
+}
+
+bool materialize_integral_dicom_hu(std::span<std::int16_t> samples, DicomHuTransform transform) {
+    if (transform == DicomHuTransform{}) {
+        return true;
+    }
+    if (std::ranges::any_of(samples, [&](std::int16_t sample) {
+        const auto numerator = transform.hu_numerator(sample);
+        const auto value = numerator / transform.denominator;
+        return numerator % transform.denominator != 0 || value < std::numeric_limits<std::int16_t>::min() ||
+            value > std::numeric_limits<std::int16_t>::max();
+    })) {
+        return false;
+    }
+    for (auto& sample : samples) {
+        sample = static_cast<std::int16_t>(transform.hu_numerator(sample) / transform.denominator);
     }
     return true;
 }

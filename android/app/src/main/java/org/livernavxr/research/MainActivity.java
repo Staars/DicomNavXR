@@ -28,6 +28,13 @@ public final class MainActivity extends NativeActivity {
     private static final int DICOM_STAGING = 2;
     private static final int DICOM_PICKER_FAILED = 3;
     private static final int DICOM_STAGE_FAILED = 4;
+    // These values match CtPackageRequest and CtPackageImportResult in dicom_bridge.hpp.
+    private static final int PACKAGE_STARTUP = 0;
+    private static final int PACKAGE_RELOAD_OR_PICKER = 1;
+    private static final int PACKAGE_RELOAD = 2;
+    private static final int PACKAGE_RESTORE_CURRENT = 3;
+    private static final int PACKAGE_RESTORE_PREVIOUS = 4;
+    private static final int PACKAGE_INVALID = 1;
     // A recreated Activity must not remove staging files while its predecessor is importing.
     private static final ExecutorService DICOM_WORKER = Executors.newSingleThreadExecutor();
     private enum ImportSource {
@@ -125,6 +132,86 @@ public final class MainActivity extends NativeActivity {
         startStagedImport(ImportSource.TRIAL_HYBRID);
     }
 
+    // Called by the OpenXR thread at startup or through the existing load action.
+    private void startCtPackage(int request) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            DICOM_WORKER.execute(() -> loadCtPackage(request));
+        });
+    }
+
+    private void loadCtPackage(int request) {
+        try {
+            var store = new CtPackageStore(this);
+            boolean attempted = false;
+            if (request <= PACKAGE_RELOAD) {
+                var incoming = store.incoming();
+                if (incoming != null) {
+                    attempted = true;
+                    if (decodeCtPackage(store, incoming) || request == PACKAGE_RELOAD_OR_PICKER) {
+                        return;
+                    }
+                }
+            }
+            if (request == PACKAGE_RELOAD_OR_PICKER) {
+                startDicomPicker();
+                return;
+            }
+            if (request == PACKAGE_STARTUP || request == PACKAGE_RELOAD || request == PACKAGE_RESTORE_CURRENT) {
+                var current = store.committed(CtPackageStore.Origin.CURRENT);
+                if (current != null) {
+                    attempted = true;
+                    if (decodeCtPackage(store, current)) {
+                        return;
+                    }
+                }
+            }
+            var previous = store.committed(CtPackageStore.Origin.PREVIOUS);
+            if (previous != null) {
+                decodeCtPackage(store, previous);
+            } else if (!attempted && (request == PACKAGE_STARTUP || request == PACKAGE_RELOAD)) {
+                reportDicomPickerStatus(DICOM_IDLE);
+            }
+        } catch (IOException | SecurityException error) {
+            reportCtPackageStorageError();
+            showDicomUploadError("CT package storage could not be accessed.");
+        }
+    }
+
+    private boolean decodeCtPackage(CtPackageStore store, CtPackageStore.Selection selection)
+            throws IOException {
+        int result = importCtPackage(selection.path().toString(), selection.id(), selection.origin().nativeValue);
+        if (result != PACKAGE_INVALID) {
+            return true;
+        }
+        if (selection.origin() == CtPackageStore.Origin.INCOMING) {
+            store.reject(selection.id(), "invalid");
+        }
+        showDicomUploadError("The CT package could not be verified and opened.");
+        return false;
+    }
+
+    // Called only after candidate textures and display geometry are ready on the OpenXR thread.
+    private boolean activateCtPackage(String id, int origin) {
+        try {
+            new CtPackageStore(this).activate(id, origin);
+            return true;
+        } catch (IOException | SecurityException error) {
+            return false;
+        }
+    }
+
+    private boolean rejectCtPackage(String id, boolean storageFailed) {
+        try {
+            new CtPackageStore(this).reject(id, storageFailed ? "storage_failed" : "upload_failed");
+            return true;
+        } catch (IOException | SecurityException error) {
+            return false;
+        }
+    }
+
     private void startStagedImport(ImportSource source) {
         runOnUiThread(() -> {
             if (!isFinishing() && !isDestroyed() && dicomImport == null) {
@@ -183,6 +270,8 @@ public final class MainActivity extends NativeActivity {
 
     // The paths are valid only for the duration of this call.
     private native String importDicomSeries(String[] paths, boolean trialRoi, String envelopePath);
+    private native int importCtPackage(String path, String generation, int origin);
+    private native void reportCtPackageStorageError();
     private native void reportDicomPickerStatus(int status);
     private native void reportDicomStagingProgress(int percent);
 

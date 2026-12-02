@@ -3,6 +3,7 @@
 #include "hybrid_envelope.hpp"
 #include "viewer_controllers.hpp"
 
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -235,20 +236,24 @@ inline std::array<float, 3> envelopePointInVolume(liver::DicomLpsMillimeters poi
     const std::array dimensions{width, height, depth};
     const auto [nx, ny, nz] = crop ? crop->sourceDimensions : geometry.dimensions;
     const auto [x, y, z] = crop ? crop->firstVoxel : liver::Extent3u{};
+    const auto [rx, ry, rz] = crop && crop->retainedDimensions ? *crop->retainedDimensions : geometry.dimensions;
     const std::array sourceDimensions{nx, ny, nz};
     const std::array firstIndex{x, y, z};
+    const std::array retainedDimensions{rx, ry, rz};
     std::array<float, 3> metres{};
     for (std::size_t axis = 0; axis < metres.size(); ++axis) {
-        if (firstIndex[axis] >= sourceDimensions[axis] ||
-            dimensions[axis] > sourceDimensions[axis] - firstIndex[axis]) {
+        if (firstIndex[axis] >= sourceDimensions[axis] || retainedDimensions[axis] == 0 ||
+            retainedDimensions[axis] > sourceDimensions[axis] - firstIndex[axis]) {
             throw std::runtime_error("The hybrid crop extends outside the source DICOM lattice.");
         }
         const auto& direction = directions[axis];
         const double mm = direction.x * dx + direction.y * dy + direction.z * dz;
-        const double center = firstIndex[axis] + 0.5 * dimensions[axis];
-        const double lower = -center * spacing[axis];
-        const double upper = (sourceDimensions[axis] - center) * spacing[axis];
-        if (!std::isfinite(mm) || mm < lower - 0.001 || mm > upper + 0.001) {
+        const double sourceSpacing = spacing[axis] * dimensions[axis] / retainedDimensions[axis];
+        const double center = firstIndex[axis] + 0.5 * retainedDimensions[axis];
+        const double lower = -center * sourceSpacing;
+        const double upper = (sourceDimensions[axis] - center) * sourceSpacing;
+        if (!std::isfinite(mm) || mm < lower - 0.001 || mm > upper + 0.001 ||
+            std::abs(mm / millimetresPerMetre) > std::numeric_limits<float>::max()) {
             throw std::runtime_error("The hybrid envelope extends outside the DICOM lattice.");
         }
         metres[axis] = static_cast<float>(mm / millimetresPerMetre);

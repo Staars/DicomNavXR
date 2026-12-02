@@ -55,17 +55,26 @@ struct LaunchOptions {
         return LIVERNAV_DICOM_ENABLED && !stereoTest;
     }
 
+    bool ctPackagesEnabled() const {
+        return !stereoTest && !loadStagedRoi && !loadStagedHybrid;
+    }
+
+    bool viewerEnabled() const {
+        return dicomPickerEnabled() || ctPackagesEnabled();
+    }
+
     SceneMode sceneMode() const {
         if (stereoTest) {
             return SceneMode::StereoTest;
         }
-        return dicomPickerEnabled() ? SceneMode::DicomViewer : SceneMode::DicomDisabled;
+        return viewerEnabled() ? SceneMode::DicomViewer : SceneMode::DicomDisabled;
     }
 
     VolumeRenderOptions volumeRenderOptions() const {
         VolumeRenderOptions render{
-            .transfer = dicomPickerEnabled() && volumeTransfer && !volumeMip,
+            .transfer = viewerEnabled() && volumeTransfer && !volumeMip,
             .hybrid = loadStagedHybrid,
+            .allowCtPackages = ctPackagesEnabled(),
             .tableClearanceMetres = static_cast<float>(tableClearanceMm / millimetresPerMetre),
         };
         if (volumeClip) {
@@ -127,7 +136,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             env->PopLocalFrame(nullptr);
             throw std::runtime_error("Cannot allocate an Android launch option name");
         }
-        const auto fallback = field == &LaunchOptions::volumeTransfer && options.dicomPickerEnabled()
+        const auto fallback = field == &LaunchOptions::volumeTransfer && options.viewerEnabled()
                                   ? JNI_TRUE : JNI_FALSE;
         options.*field = env->CallBooleanMethod(intent, getBooleanExtra, key, fallback) == JNI_TRUE;
         const bool failed = clearJavaException(env);
@@ -571,7 +580,7 @@ void XrApp::initializeInstance() {
             enabled.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
         }
     }
-    if (options_.dicomPickerEnabled()) {
+    if (options_.viewerEnabled()) {
         touchPlusAvailable_ = available(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
         if (touchPlusAvailable_) {
             enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
@@ -590,7 +599,7 @@ void XrApp::initializeInstance() {
         __android_log_print(ANDROID_LOG_INFO, logTag, "XR_FB_passthrough unavailable; using opaque VR");
     }
     const auto controllerExtensionCount = enabled.size();
-    handTrackingAvailable_ = options_.dicomPickerEnabled() && available(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
+    handTrackingAvailable_ = options_.viewerEnabled() && available(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
                              available(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     if (handTrackingAvailable_) {
         enabled.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
@@ -722,7 +731,7 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     localSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_LOCAL);
     headSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_VIEW);
     createSwapchains(views, pollStartupEvents);
-    if (options_.dicomPickerEnabled()) {
+    if (options_.viewerEnabled()) {
         initializeViewerHands();
         try {
             initializeViewerActions();
@@ -1223,7 +1232,11 @@ void XrApp::openRequestedDicom(JNIEnv* env, const DicomInbox& inbox) {
         opened = startStagedHybrid(env, activity_->clazz);
     } else
 #endif
-    {
+    if (options_.ctPackagesEnabled()) {
+        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
+        opened = startCtPackage(env, activity_->clazz,
+            options_.dicomPickerEnabled() ? CtPackageRequest::ReloadOrPicker : CtPackageRequest::Reload);
+    } else {
         opened = openDicomPicker(env, activity_->clazz);
     }
     if (!opened) {
@@ -1310,6 +1323,7 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
     __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM upload started");
     FrameClock::time_point nextProgressFrame{};
     std::exception_ptr frameFailure;
+    bool storageFailed = false;
     const auto reportUpload = [&](int percent) {
         try {
             if (pollUploadEvents() && FrameClock::now() >= nextProgressFrame) {
@@ -1323,21 +1337,44 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
         }
     };
     try {
+        std::function<void()> commit;
+        if (pending->package) {
+            commit = [&] {
+                pollUploadEvents();
+                if (!activateCtPackage(env, activity_->clazz, *pending->package)) {
+                    storageFailed = true;
+                    throw std::runtime_error("CT package activation failed");
+                }
+            };
+        }
         graphics_.setDicomVolume(pending->volume, reportUpload, pending->tissueBounds, pending->trialRoi,
-                                 pending->envelope);
+                                 pending->envelope, commit);
         metrics_ = {};
         inbox.finishUpload(true);
     } catch (const std::exception& error) {
         if (frameFailure) {
             std::rethrow_exception(frameFailure);
         }
-        __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM upload failed: %s", error.what());
-        inbox.finishUpload(false);
+        const auto package = std::move(pending->package);
+        if (package) {
+            if (package->origin == CtPackageOrigin::Incoming &&
+                !rejectCtPackage(env, activity_->clazz, *package, storageFailed)) {
+                storageFailed = true;
+            }
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM upload failed: %s", error.what());
+        }
+        const auto failure = storageFailed ? DicomImportStatus::PackageStorageFailed : DicomImportStatus::UploadFailed;
+        inbox.finishUpload(false, failure);
         pending.reset();
         if (status == DicomImportStatus::Uploading) {
-            graphics_.setDicomImportStatus(DicomImportStatus::UploadFailed);
+            graphics_.setDicomImportStatus(failure);
         }
         showDicomUploadError(env, activity_->clazz);
+        if (package && !graphics_.hasVolume() && package->origin != CtPackageOrigin::Previous) {
+            startCtPackage(env, activity_->clazz, package->origin == CtPackageOrigin::Incoming
+                ? CtPackageRequest::RestoreCurrent : CtPackageRequest::RestorePrevious);
+        }
     }
 }
 
@@ -1356,9 +1393,9 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
         return format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM;
     };
     const auto renderOptions = options_.volumeRenderOptions();
-    const auto supported = [this, &renderOptions](int64_t format) {
+    const auto supported = [this](int64_t format) {
         return graphics_.supportsColorFormat(static_cast<VkFormat>(format),
-                                             options_.dicomPickerEnabled() || renderOptions.hybrid);
+                                             options_.viewerEnabled());
     };
     auto color = std::find_if(formats.begin(), formats.end(),
                               [&](int64_t format) { return srgb(format) && supported(format); });
@@ -1371,7 +1408,7 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
     }
     graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager,
                           options_.sceneMode(), renderOptions);
-    if (options_.dicomPickerEnabled()) {
+    if (options_.viewerEnabled()) {
         __android_log_print(ANDROID_LOG_INFO, logTag,
                             "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d table_clearance_mm=%d",
                             renderOptions.transfer, options_.volumeClip, options_.clipOffsetMm,
@@ -1848,7 +1885,7 @@ extern "C" void android_main(android_app* app) {
         XrApp xr(app->activity, options);
         xr.initialize(pollStartupEvents);
         std::optional<DicomInbox> dicomInbox;
-        if (options.dicomPickerEnabled()) {
+        if (options.viewerEnabled()) {
             const bool transfer = options.volumeRenderOptions().transfer;
             const auto filter = transfer ? liver::DicomReductionFilter::Mean
                                          : liver::DicomReductionFilter::Maximum;
@@ -1868,6 +1905,12 @@ extern "C" void android_main(android_app* app) {
                 }
             }
 #endif
+            if (options.ctPackagesEnabled()) {
+                DicomInbox::reportPickerStatus(env, app->activity->clazz, DicomImportStatus::Staging);
+                if (!startCtPackage(env, app->activity->clazz, CtPackageRequest::Startup)) {
+                    DicomInbox::reportPickerStatus(env, app->activity->clazz, DicomImportStatus::PackageStorageFailed);
+                }
+            }
         }
         const auto pollUploadEvents = [&] {
             pollAndroid(app, 0);

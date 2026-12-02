@@ -1245,3 +1245,64 @@ Der Zweihandgriff dreht, verschiebt und zoomt anhand der Handposen. Die
   mit dem lokalen Hybridpaket bei 100 Prozent Renderauflösung (`Status: ok`,
   271 ms). Der Nutzer bewertete die Handsteuerung im Headset insgesamt positiv.
   Ergebnisse zu einzelnen Gesten wurden bei diesem Test nicht erfasst.
+
+## M3 · Lokales CT-Paket vom Mac
+
+Der Mac-Export `ct_package` erzeugt `.lvrct`-Pakete aus einer strikt
+validierten lokalen CT-Serie. Der Paketpfad unterstützt einen halb offenen
+Voxel-ROI, die native Auflösung oder Maximum-Reduktion und die optionale
+Körperhülle der vollständigen Serie. Der [Formataufbau](ARCHITECTURE.md#lokales-ct-paket-vom-mac)
+beschreibt die Felder und die CRC-32-Prüfung.
+
+- **Host.** Mit DCMTK bestanden 19/19 CTests. Der Exporttest prüft an einer
+  synthetischen Serie das Float32-Vorschauraster, die unveränderten HU des
+  nativen Ausschnitts, Maximum-Bins, die Hüllenlage, Ablehnung ungültiger
+  DICOM-Geometrie und beschädigter Pakete. Der eigenständige Paketleser
+  bestand den Rundlauf einschließlich signierter HU und Hüllenkoordinaten.
+  Mit `LIVERNAV_ENABLE_DICOM=OFF` bestanden 8/8 CTests.
+- **Android.** Die ARM64-Builds mit Android-SDK 37 bestanden mit und ohne
+  DCMTK. Die APK mit DICOM-Import liegt unter
+  `build/ct-trial/app-ct-companion.apk`. APK-Signatur v2 und das Manifest
+  ohne Internetberechtigung sind geprüft.
+- **MLX_DCM.** Der Produktionsbuild und der Import mit Metal im lokalen
+  Forschungsprofil waren erfolgreich. Der Test der Übergabe verwendete
+  den tatsächlichen Mac-Exporter und simuliertes ADB.
+- **Quest 3.** Geräteprüfungen für USB, WLAN, Offline-Kaltstart,
+  Wiederherstellung, stereoskopische Darstellung und Leistung stehen aus.
+
+MLX_DCM im Nachbarrepository mit `./start.sh` starten und die übliche
+Oberfläche unter `http://127.0.0.1:5173` öffnen. **An Quest senden**
+befindet sich in der vorhandenen 3D-Ansicht. Der separate Forschungsstarter
+und die Abfrage zur Datenkategorie wurden entfernt. Der Standardstart ist
+lokal gebunden. Im expliziten LAN-Betrieb ist der Quest-Export deaktiviert.
+
+Der Produktionsbuild und der synthetische Test über den normalen
+MLX_DCM-Upload bestanden. Zwei Anfragen mit 100 und 20 Schichten lieferten
+vollständige 120 Schichten im Viewer und in der Quest-Paketvorschau.
+Der Test bestätigte auch, dass die Quest-Route einen fremden Origin ablehnt.
+
+Der paketbasierte Companion-Build ohne DICOM-Dateiauswahl
+(`build/ct-trial/app-ct-companion-package-only.apk`) wurde per USB auf der
+Quest 3 installiert. Android bestätigte den Kaltstart mit `Status: ok`
+(326 ms). Die normale MLX_DCM-API übertrug eine synthetische Serie mit
+120 Schichten und Faktor 2 per USB und bestätigte die Prüfsumme auf dem
+Gerät. Das synthetische Paket wurde nach der Übertragungsprüfung vor der
+Aktivierung entfernt. Die Bedienoberfläche des Quest-Dialogs ist englisch.
+**Send** lässt sich direkt auslösen und wählt bei genau einer autorisierten
+Quest dieses Gerät voraus. Die Paketvorschau ist optional. Ein zweiter Test
+übertrug einen synthetischen Ausschnitt ohne vorherige Vorschau und
+bestätigte die SHA-256-Prüfsumme auf der Quest.
+
+### Fractional HU in Quest packages
+
+The Mac exporter preserves fractional and out-of-range HU when the series
+shares one positive rescale. The version 2 package keeps 16-bit texels and
+stores the exact rational rescale separately. The Quest uses physical HU for
+display and exact stored-sample bounds for preset thresholds. Integral
+volumes still use version 1 when possible.
+
+- Host: 19/19 tests passed, including synthetic export with fractional HU.
+- Android: SDK 37 ARM64 package-only build and APK signature verification
+  passed. `build/ct-trial/app-ct-companion-affine-hu.apk` was installed.
+- Quest USB: a synthetic version 2 package transferred with matching SHA-256
+  and was removed before activation. In-headset rendering is unverified.

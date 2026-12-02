@@ -2,11 +2,14 @@
 
 layout(set = 0, binding = 0) uniform isampler3D phantom;
 layout(set = 0, binding = 1) uniform isampler3D brickMaxima;
-layout(std140, set = 0, binding = 2) uniform TableDraw {
+layout(std140, set = 0, binding = 2) uniform VolumeUniform {
     mat4 tableFromVolume;
     vec4 minimum;
     vec4 maximum;
-} table;
+    vec4 huConversion; // Slope, HU at the reference sample, reference sample.
+    ivec4 displayLimits; // Lowest MIP sample, lowest transfer sample, highest sample.
+    ivec4 vesselPresets[5]; // Inclusive stored bounds, then physical HU window.
+} volume;
 layout(location = 0) in vec3 modelCoordinate;
 layout(location = 1) flat in int exitAxis;
 layout(location = 0) out vec4 outColor;
@@ -15,10 +18,8 @@ layout(constant_id = 0) const int brickEdge = 8;
 layout(constant_id = 1) const bool useTransfer = false;
 layout(constant_id = 2) const bool useClipping = false;
 layout(constant_id = 3) const bool useTable = false;
-layout(constant_id = 4) const bool useVoi = false;
 layout(constant_id = 5) const bool vesselsOnly = false;
 layout(constant_id = 6) const bool shadedVessels = false;
-const int visibleMinimumHu = -200;
 
 layout(push_constant) uniform VolumeDraw {
     mat4 clipFromModel;
@@ -29,7 +30,7 @@ layout(push_constant) uniform VolumeDraw {
     vec3 voiMinimum;
     uint hideTable;
     vec3 voiMaximum;
-    uint vesselWindowHu;
+    uint vesselPreset;
 } draw;
 
 ivec3 voxelAt(vec3 uvw, ivec3 dimensions) {
@@ -50,33 +51,37 @@ ivec3 sliceVoxel(vec2 uv, ivec3 dimensions) {
     return ivec3(center.x, voxel.yz);
 }
 
-vec4 grayscale(int hu) {
-    float gray = clamp((float(hu) + 200.0) / 600.0, 0.0, 1.0);
+float sampleHu(int storedSample) {
+    return fma(float(storedSample) - volume.huConversion.z, volume.huConversion.x, volume.huConversion.y);
+}
+
+vec4 grayscale(float hu) {
+    float gray = clamp((hu + 200.0) / 600.0, 0.0, 1.0);
     return vec4(vec3(gray), 1.0);
 }
 
-float vesselDensity(int hu, int startHu) {
-    return smoothstep(float(startHu), float(startHu + 180), float(hu));
+float vesselDensity(float hu, int startHu) {
+    return smoothstep(float(startHu), float(startHu + 180), hu);
 }
 
-vec4 sampleTransfer(int hu, float lengthMm, ivec2 windowHu) {
+vec4 sampleTransfer(float hu, float lengthMm, ivec2 windowHu) {
     if (shadedVessels) {
         float density = vesselDensity(hu, windowHu.x);
         float alpha = 1.0 - exp(-0.16 * density * lengthMm);
-        float highlight = smoothstep(float(windowHu.x), float(windowHu.x + 450), float(hu));
+        float highlight = smoothstep(float(windowHu.x), float(windowHu.x + 450), hu);
         vec3 color = mix(vec3(0.82, 0.19, 0.14), vec3(1.0, 0.74, 0.50), highlight);
         return vec4(color * alpha, alpha);
     }
     if (vesselsOnly) {
-        float rise = smoothstep(float(windowHu.x), float(windowHu.x + 40), float(hu));
-        float fall = 1.0 - smoothstep(float(windowHu.y - 75), float(windowHu.y), float(hu));
+        float rise = smoothstep(float(windowHu.x), float(windowHu.x + 40), hu);
+        float fall = 1.0 - smoothstep(float(windowHu.y - 75), float(windowHu.y), hu);
         float alpha = 1.0 - exp(-0.055 * rise * fall * lengthMm);
-        float dense = float(hu - windowHu.x) / float(windowHu.y - windowHu.x);
+        float dense = (hu - float(windowHu.x)) / float(windowHu.y - windowHu.x);
         vec3 color = mix(vec3(0.82, 0.17, 0.12), vec3(1.0, 0.57, 0.40), dense);
         return vec4(color * alpha, alpha);
     }
-    float soft = clamp((float(hu) + 200.0) / 280.0, 0.0, 1.0);
-    float dense = clamp((float(hu) - 120.0) / 480.0, 0.0, 1.0);
+    float soft = clamp((hu + 200.0) / 280.0, 0.0, 1.0);
+    float dense = clamp((hu - 120.0) / 480.0, 0.0, 1.0);
     float extinctionPerMm = 0.008 * soft + 0.042 * dense;
     float alpha = 1.0 - exp(-extinctionPerMm * lengthMm);
     vec3 color = mix(vec3(0.62, 0.15, 0.055), vec3(0.97, 0.86, 0.62), dense);
@@ -99,8 +104,8 @@ float vesselLighting(ivec3 voxel, ivec3 dimensions, GridRay ray, int startHu) {
         ivec3 after = voxel;
         before[axis] = max(voxel[axis] - 1, 0);
         after[axis] = min(voxel[axis] + 1, dimensions[axis] - 1);
-        normal[axis] = vesselDensity(texelFetch(phantom, before, 0).r, startHu) -
-                       vesselDensity(texelFetch(phantom, after, 0).r, startHu);
+        normal[axis] = vesselDensity(sampleHu(texelFetch(phantom, before, 0).r), startHu) -
+                       vesselDensity(sampleHu(texelFetch(phantom, after, 0).r), startHu);
     }
     vec3 voxelMetres = draw.extentMetres / vec3(dimensions);
     normal /= 2000.0 * voxelMetres;
@@ -141,25 +146,25 @@ ivec3 cellJustBelow(GridRay ray, float t, int edge, ivec3 dimensions) {
 }
 
 struct RayResult {
-    int maximum;
+    int maximumSample;
     float depthTime;
     vec4 premultiplied;
     float lighting;
 };
 
 float tableContact(vec3 exitMetres, vec3 eyeMetres, float nearClip) {
-    vec3 start = (table.tableFromVolume * vec4(exitMetres, 1)).xyz;
-    vec3 direction = (table.tableFromVolume * vec4(eyeMetres - exitMetres, 0)).xyz;
+    vec3 start = (volume.tableFromVolume * vec4(exitMetres, 1)).xyz;
+    vec3 direction = (volume.tableFromVolume * vec4(eyeMetres - exitMetres, 0)).xyz;
     float enter = 0.0;
     float leave = nearClip;
     for (int axis = 0; axis < 3; ++axis) {
         if (direction[axis] == 0.0) {
-            if (start[axis] < table.minimum[axis] || start[axis] > table.maximum[axis]) {
+            if (start[axis] < volume.minimum[axis] || start[axis] > volume.maximum[axis]) {
                 return 0.0;
             }
         } else {
-            float a = (table.minimum[axis] - start[axis]) / direction[axis];
-            float b = (table.maximum[axis] - start[axis]) / direction[axis];
+            float a = (volume.minimum[axis] - start[axis]) / direction[axis];
+            float b = (volume.maximum[axis] - start[axis]) / direction[axis];
             enter = max(enter, min(a, b));
             leave = min(leave, max(a, b));
         }
@@ -171,7 +176,7 @@ float tableContact(vec3 exitMetres, vec3 eyeMetres, float nearClip) {
 // Remaining transmittance below one 8-bit alpha step.
 const float opaqueEnough = 254.0 / 255.0;
 
-void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar, int upperHu, ivec2 windowHu,
+void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar, int upperSample, ivec4 window,
                float rayLengthMm, inout RayResult result) {
     ivec3 voxel = cellJustBelow(ray, segmentNear, 1, dimensions);
     while (segmentNear > brickFar) {
@@ -179,10 +184,11 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
         float crossing = lastCrossing(crossings);
         float segmentFar = max(crossing, brickFar);
         if (segmentNear > segmentFar) {
-            int hu = texelFetch(phantom, voxel, 0).r;
+            int storedSample = texelFetch(phantom, voxel, 0).r;
             if (useTransfer) {
-                if (hu > windowHu.x && (shadedVessels || !vesselsOnly || hu < windowHu.y)) {
-                    vec4 sampleColor = sampleTransfer(hu, (segmentNear - segmentFar) * rayLengthMm, windowHu);
+                if (storedSample >= window.x && storedSample <= window.y) {
+                    vec4 sampleColor = sampleTransfer(sampleHu(storedSample), (segmentNear - segmentFar) * rayLengthMm,
+                                                      window.zw);
                     float previousAlpha = result.premultiplied.a;
                     if (previousAlpha == 0.0 && sampleColor.a > 0.0) {
                         result.depthTime = segmentNear;
@@ -191,16 +197,16 @@ void scanBrick(GridRay ray, ivec3 dimensions, float segmentNear, float brickFar,
                     // Shade once per ray, after the accumulated opacity becomes visible.
                     const float lightingAlpha = 0.20;
                     if (shadedVessels && previousAlpha < lightingAlpha && result.premultiplied.a >= lightingAlpha) {
-                        result.lighting = vesselLighting(voxel, dimensions, ray, windowHu.x);
+                        result.lighting = vesselLighting(voxel, dimensions, ray, window.z);
                     }
                     if (result.premultiplied.a >= opaqueEnough) {
                         break;
                     }
                 }
-            } else if (hu > result.maximum) {
-                result.maximum = hu;
+            } else if (storedSample > result.maximumSample) {
+                result.maximumSample = storedSample;
                 result.depthTime = 0.5 * (segmentNear + segmentFar);
-                if (result.maximum == upperHu) {
+                if (result.maximumSample == upperSample) {
                     break;
                 }
             }
@@ -218,7 +224,7 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     ivec3 maximum = dimensions;
     vec3 exit = clamp(modelCoordinate, 0.0, 1.0);
     vec3 start = exit * vec3(dimensions);
-    if (useVoi) {
+    if (draw.mode < 0) {
         minimum = ivec3(round(draw.voiMinimum * vec3(dimensions)));
         maximum = ivec3(round(draw.voiMaximum * vec3(dimensions)));
         start = clamp(start, vec3(minimum), vec3(maximum));
@@ -241,7 +247,7 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     vec3 boxEntry = crossingTimes(ray, entryPlanes, 1.0);
     float segmentNear = min(nearClip, min(boxEntry.x, min(boxEntry.y, boxEntry.z)));
     float rayFar = 0.0;
-    if (useTable && draw.hideTable == 0 && table.minimum.w != 0.0) {
+    if (useTable && draw.hideTable == 0 && volume.minimum.w != 0.0) {
         rayFar = tableContact(exitMetres, eyeMetres, nearClip);
     }
     if (useClipping) {
@@ -256,11 +262,10 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
         }
     }
 
-    // Values below the display threshold are discarded. Visit near-to-far so
-    // equal maxima retain the nearest visible voxel and later equal bricks can be skipped.
-    RayResult result = RayResult(visibleMinimumHu - 1, 0.0, vec4(0), vesselAmbient);
-    ivec2 windowHu = vesselsOnly ? ivec2(draw.vesselWindowHu & 0xffffu, draw.vesselWindowHu >> 16)
-                                  : ivec2(visibleMinimumHu, 0);
+    // The strictly increasing HU transform preserves exact integer ordering.
+    // Visit near-to-far so equal maxima retain the nearest visible voxel.
+    RayResult result = RayResult(volume.displayLimits.x - 1, 0.0, vec4(0), vesselAmbient);
+    ivec4 window = vesselsOnly ? volume.vesselPresets[draw.vesselPreset] : ivec4(volume.displayLimits.yz, 0, 0);
     float rayLengthMm = useTransfer ? length(eyeMetres - exitMetres) * 1000.0 : 0.0;
     if (segmentNear > rayFar) {
         ivec3 brick = cellJustBelow(ray, segmentNear, brickEdge, dimensions);
@@ -269,10 +274,10 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
             float crossing = lastCrossing(crossings);
             float segmentFar = max(crossing, rayFar);
             if (segmentNear > segmentFar) {
-                int upperHu = texelFetch(brickMaxima, brick, 0).r;
-                int threshold = useTransfer ? windowHu.x : result.maximum;
-                if (upperHu > threshold) {
-                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperHu, windowHu, rayLengthMm, result);
+                int upperSample = texelFetch(brickMaxima, brick, 0).r;
+                int threshold = useTransfer ? window.x - 1 : result.maximumSample;
+                if (upperSample > threshold) {
+                    scanBrick(ray, dimensions, segmentNear, segmentFar, upperSample, window, rayLengthMm, result);
                     if (useTransfer && result.premultiplied.a >= opaqueEnough) {
                         break;
                     }
@@ -282,7 +287,7 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
             segmentNear = segmentFar;
         }
     }
-    if (useTransfer ? result.premultiplied.a <= 0.0 : result.maximum < visibleMinimumHu) {
+    if (useTransfer ? result.premultiplied.a <= 0.0 : result.maximumSample < volume.displayLimits.x) {
         discard;
     }
     vec4 clipAtResult = mix(clipAtExit, clipAtEye, result.depthTime);
@@ -290,13 +295,13 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     if (shadedVessels) {
         result.premultiplied.rgb *= result.lighting;
     }
-    return useTransfer ? result.premultiplied : grayscale(result.maximum);
+    return useTransfer ? result.premultiplied : grayscale(sampleHu(result.maximumSample));
 }
 
 void main() {
     ivec3 dimensions = textureSize(phantom, 0);
     float depth = gl_FragCoord.z;
-    if (draw.mode == 0) {
+    if (draw.mode <= 0) {
         outColor = rayColor(dimensions, depth);
     } else {
         ivec3 voxel = sliceVoxel(modelCoordinate.xy, dimensions);
@@ -306,7 +311,7 @@ void main() {
                 discard;
             }
         }
-        outColor = grayscale(texelFetch(phantom, voxel, 0).r);
+        outColor = grayscale(sampleHu(texelFetch(phantom, voxel, 0).r));
     }
     gl_FragDepth = depth;
 }

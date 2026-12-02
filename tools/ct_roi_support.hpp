@@ -14,9 +14,12 @@ struct VoxelBox {
 };
 
 DicomImportResult import_directory(const std::filesystem::path& directory,
-                                   const DicomProgressCallback& progress = {});
+                                   const DicomProgressCallback& progress = {},
+                                   DicomHuStorage hu_storage = DicomHuStorage::Integral);
 
 VoxelBox centered_box(const DicomSeriesGeometry& geometry, const std::array<double, 3>& size_mm);
+
+livernav::xr::HybridEnvelope make_envelope(const DicomVolume& volume);
 
 // Publish a verified classic CT series in a new directory. The selected HU are unchanged.
 DicomSeriesGeometry export_crop(const std::filesystem::path& directory, const DicomVolume& source, VoxelBox box);

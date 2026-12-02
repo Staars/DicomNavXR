@@ -30,6 +30,7 @@ enum class SceneMode { DicomViewer, DicomDisabled, StereoTest, OffscreenBenchmar
 struct VolumeRenderOptions {
     bool transfer = false;
     bool hybrid = false;
+    bool allowCtPackages = false;
     std::optional<float> clipOffsetMetres;
     float tableClearanceMetres = defaultTableClearanceMm / millimetresPerMetre;
 };
@@ -48,7 +49,9 @@ public:
                      VolumeRenderOptions options);
     void setDicomVolume(const liver::DicomVolume& volume, const std::function<void(int)>& reportProgress,
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
-                        const std::optional<HybridEnvelope>& envelope = std::nullopt);
+                        const std::optional<HybridEnvelope>& envelope = std::nullopt,
+                        const std::function<void()>& commit = {});
+    bool hasVolume() const { return static_cast<bool>(volume_); }
     void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
     void toggleViewerHud() { viewerHudVisible_ = !viewerHudVisible_; }
     bool locateViewerTable(const XrPosef& headInLocalSpace);
@@ -100,8 +103,8 @@ private:
         VkDevice device;
         VolumeTexture voxels;
         VolumeTexture brickMaxima;
-        VkBuffer tableBuffer = VK_NULL_HANDLE;
-        VkDeviceMemory tableMemory = VK_NULL_HANDLE;
+        VkBuffer uniformBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
         TableDraw table;
         Transform<LocalSpace, VolumeSpace> localFromVolume;
         Transform<VolumeSpace, LocalSpace> volumeFromLocal;
@@ -121,6 +124,16 @@ private:
     static constexpr std::array<VesselPreset, 5> viewerVesselPresets{{
         {0, 0, false}, {120, 500, false}, {180, 650, false}, {250, 1200, false}, {300, 0, true},
     }};
+
+    // std140 offsets shared with phantom.frag.
+    struct VolumeUniform {
+        TableDraw table;
+        std::array<float, 4> huConversion;
+        std::array<std::int32_t, 4> displayLimits;
+        std::array<std::array<std::int32_t, 4>, viewerVesselPresets.size()> vesselPresets;
+    };
+    static_assert(offsetof(VolumeUniform, huConversion) == 96 && offsetof(VolumeUniform, displayLimits) == 112 &&
+                  offsetof(VolumeUniform, vesselPresets) == 128 && sizeof(VolumeUniform) == 208);
 
     struct Geometry {
         explicit Geometry(VkDevice device) : device(device) {}
@@ -180,7 +193,7 @@ private:
                       std::span<const int16_t> voxels,
                       const std::function<void(int)>& reportProgress);
     void createVolumeDescriptors();
-    void createTableUniform(Volume& volume);
+    void createVolumeUniform(Volume& volume, liver::DicomHuTransform huTransform);
     void writeVolumeDescriptors(const Volume& volume);
     void updateViewerVolumePose(Volume& volume) const;
     void resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head);

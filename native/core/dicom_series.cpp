@@ -11,6 +11,7 @@
 #include "dicom_validation.hpp"
 #include "volume.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -37,6 +38,19 @@ struct Slice {
     unsigned bits_stored{};
     bool signed_samples{};
 };
+
+std::optional<DicomHuTransform> shared_packed_transform(std::span<const Slice> slices) {
+    const auto packed = [](const Slice& slice) {
+        return detail::packed_dicom_hu_transform(slice.bits_stored, slice.signed_samples, slice.rescale);
+    };
+    const auto transform = packed(slices.front());
+    if (!transform.valid_for_int16() || !std::ranges::all_of(slices, [&](const Slice& slice) {
+        return packed(slice) == transform;
+    })) {
+        return std::nullopt;
+    }
+    return transform;
+}
 
 DcmElement* element(DcmItem& item, const DcmTagKey& tag) {
     DcmElement* value = nullptr;
@@ -172,7 +186,7 @@ DicomImportResult failed(std::string_view diagnostic) {
 DicomImportResult load_series(std::span<const std::filesystem::path> files,
                               DicomGeometryCallback on_geometry_validated,
                               const DicomProgressCallback& on_progress,
-                              DicomSeriesMatch expected_series) {
+                              DicomSeriesMatch expected_series, DicomHuStorage hu_storage) {
     if (files.size() < 2 || files.size() > std::numeric_limits<std::uint32_t>::max()) {
         return failed("A CT series requires at least two slice files and a supported slice count.");
     }
@@ -272,6 +286,8 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files,
     }
     result.hu.resize(static_cast<std::size_t>(*count));
     const std::size_t slice_count = static_cast<std::size_t>(dims.x) * dims.y;
+    const auto shared_transform = hu_storage == DicomHuStorage::AllowAffine
+        ? shared_packed_transform(slices) : std::nullopt;
     for (std::size_t z = 0; z < checked.order.size(); ++z) {
         auto& slice = slices[checked.order[z]];
         const Uint16* pixels = nullptr;
@@ -281,14 +297,21 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files,
             return failed("A CT pixel array could not be read completely.");
         }
         auto output = std::span{result.hu}.subspan(z * slice_count, slice_count);
-        if (!detail::decode_dicom_hu({pixels, slice_count}, slice.bits_stored, slice.signed_samples,
-                                     slice.rescale, output)) {
-            return failed("Rescaled HU must be exactly representable as signed 16-bit integers.");
+        if (shared_transform) {
+            detail::decode_dicom_samples({pixels, slice_count}, slice.bits_stored, slice.signed_samples, output);
+        } else if (!detail::decode_dicom_hu({pixels, slice_count}, slice.bits_stored, slice.signed_samples,
+                                            slice.rescale, output)) {
+            return failed(hu_storage == DicomHuStorage::AllowAffine
+                ? "Fractional or out-of-range HU require one shared positive rescale across the CT series."
+                : "Rescaled HU must be exactly representable as signed 16-bit integers.");
         }
         slice.file.reset();
         if (on_progress) {
             on_progress(files.size() + z + 1, 2 * files.size());
         }
+    }
+    if (shared_transform && !detail::materialize_integral_dicom_hu(result.hu, *shared_transform)) {
+        result.hu_transform = *shared_transform;
     }
     return {std::move(result), {}};
 }
@@ -298,9 +321,9 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files,
 DicomImportResult import_dicom_series(std::span<const std::filesystem::path> files,
                                      DicomGeometryCallback on_geometry_validated,
                                      const DicomProgressCallback& on_progress,
-                                     DicomSeriesMatch expected_series) {
+                                     DicomSeriesMatch expected_series, DicomHuStorage hu_storage) {
     try {
-        return load_series(files, on_geometry_validated, on_progress, expected_series);
+        return load_series(files, on_geometry_validated, on_progress, expected_series, hu_storage);
     } catch (const std::bad_alloc&) {
         return failed("There is insufficient memory to import the CT series.");
     } catch (const std::length_error&) {
@@ -313,7 +336,7 @@ DicomImportResult import_dicom_series(std::span<const std::filesystem::path> fil
 namespace liver {
 
 DicomImportResult import_dicom_series(std::span<const std::filesystem::path>, DicomGeometryCallback,
-                                     const DicomProgressCallback&, DicomSeriesMatch) {
+                                     const DicomProgressCallback&, DicomSeriesMatch, DicomHuStorage) {
     return {std::nullopt, "DICOM import is unavailable in this build."};
 }
 

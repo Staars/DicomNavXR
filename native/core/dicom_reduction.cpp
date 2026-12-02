@@ -84,8 +84,7 @@ DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, Dico
     if (!valid_dicom_reduction_factor(factor)) {
         throw std::invalid_argument("DICOM reduction factor must be 1, 2, 4, 8 or 16");
     }
-    auto geometry = volume.geometry;
-    const auto [width, height, depth] = geometry.dimensions;
+    const auto [width, height, depth] = volume.geometry.dimensions;
     const auto bytes = volume_bytes(width, height, depth, sizeof(int16_t));
     if (!bytes || *bytes / sizeof(int16_t) != volume.hu.size()) {
         throw std::invalid_argument("DICOM geometry does not match its voxel data");
@@ -93,27 +92,15 @@ DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, Dico
     if (factor == 1) {
         return volume;
     }
-    const auto reduce_axis = [factor](uint32_t size) { return size / factor + (size % factor != 0); };
-    const Extent3u target{reduce_axis(width), reduce_axis(height), reduce_axis(depth)};
+    if (volume.hu_transform != DicomHuTransform{} && filter != DicomReductionFilter::Maximum) {
+        throw std::invalid_argument("Affine CT samples support exact maximum reduction only.");
+    }
+    auto geometry = reduced_dicom_geometry(volume.geometry, factor);
+    const auto target = geometry.dimensions;
     auto samples = filter == DicomReductionFilter::Maximum
         ? reduce_samples<DicomReductionFilter::Maximum>(volume, target)
         : reduce_samples<DicomReductionFilter::Mean>(volume, target);
-    const auto before = geometry.spacing;
-    const DicomSpacingMillimeters after{
-        width * before.x / target.x, height * before.y / target.y, depth * before.z / target.z};
-    // Move the first center so the original lower voxel edge stays fixed in LPS.
-    const double x_shift = (after.x - before.x) / 2;
-    const double y_shift = (after.y - before.y) / 2;
-    const double z_shift = (after.z - before.z) / 2;
-    const auto& x = geometry.column_direction;
-    const auto& y = geometry.row_direction;
-    const auto& z = geometry.slice_direction;
-    geometry.first_voxel_center.x += x_shift * x.x + y_shift * y.x + z_shift * z.x;
-    geometry.first_voxel_center.y += x_shift * x.y + y_shift * y.y + z_shift * z.y;
-    geometry.first_voxel_center.z += x_shift * x.z + y_shift * y.z + z_shift * z.z;
-    geometry.spacing = after;
-    geometry.dimensions = target;
-    return {geometry, std::move(samples)};
+    return {geometry, std::move(samples), volume.hu_transform};
 }
 
 }  // namespace liver
