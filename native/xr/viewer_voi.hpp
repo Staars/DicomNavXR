@@ -17,6 +17,33 @@ struct VoiCenterSpace {};
 
 enum class VoiFrameStyle : int32_t { Idle = 1, Aimed = 2, Held = 3 };
 
+inline std::optional<float> viewerBoundsAimDistance(
+    const Transform<VolumeSpace, ViewerAimSpace>& volumeFromAim, const std::array<float, 4>& extentMetres,
+    const VoiBounds& box) {
+    float enter = 0.0f;
+    float exit = viewerAimRangeMetres;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const float origin = volumeFromAim.matrix[12 + axis];
+        const float direction = -volumeFromAim.matrix[8 + axis];  // OpenXR aim points along -Z.
+        const float low = (box.minimum[axis] - 0.5f) * extentMetres[axis];
+        const float high = (box.maximum[axis] - 0.5f) * extentMetres[axis];
+        if (std::abs(direction) < 1e-6f) {
+            if (origin < low || origin > high) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        const auto [near, far] = std::minmax({(low - origin) / direction, (high - origin) / direction});
+        enter = std::max(enter, near);
+        exit = std::min(exit, far);
+        if (enter > exit) {
+            return std::nullopt;
+        }
+    }
+    // Aiming from within the bounds reaches the exit face.
+    return enter > 0.0f ? enter : exit;
+}
+
 struct ViewerVoi {
     std::array<uint32_t, 3> dimensions;
     std::array<uint32_t, 3> windowSize;
@@ -51,29 +78,7 @@ struct ViewerVoi {
 
     std::optional<float> aimDistance(const Transform<VolumeSpace, ControllerAimSpace>& volumeFromAim,
                                      const std::array<float, 4>& extentMetres) const {
-        const auto box = bounds();
-        float enter = 0.0f;
-        float exit = viewerAimRangeMetres;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            const float origin = volumeFromAim.matrix[12 + axis];
-            const float direction = -volumeFromAim.matrix[8 + axis];  // OpenXR aim points along -Z.
-            const float low = (box.minimum[axis] - 0.5f) * extentMetres[axis];
-            const float high = (box.maximum[axis] - 0.5f) * extentMetres[axis];
-            if (std::abs(direction) < 1e-6f) {
-                if (origin < low || origin > high) {
-                    return std::nullopt;
-                }
-                continue;
-            }
-            const auto [near, far] = std::minmax({(low - origin) / direction, (high - origin) / direction});
-            enter = std::max(enter, near);
-            exit = std::min(exit, far);
-            if (enter > exit) {
-                return std::nullopt;
-            }
-        }
-        // Aiming from within the VOI reaches the exit face.
-        return enter > 0.0f ? enter : exit;
+        return viewerBoundsAimDistance(volumeFromAim, extentMetres, bounds());
     }
 
     void move(const TableDraw& table, const std::array<float, 4>& extentMetres,

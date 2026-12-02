@@ -1204,3 +1204,44 @@ python3 android/verify_apk.py "$apk" --apkanalyzer "$apkanalyzer"
 "$apkanalyzer" manifest min-sdk "$apk"
 "$apkanalyzer" manifest target-sdk "$apk"
 ```
+
+## M3 · Handsteuerung für Quest 3 am 2. Dezember 2026
+
+Der Viewer unterstützt Strahl und Pinch mit beiden Händen für den DICOM-Import
+und die HUD-Bedienung. VOI-Zug, Zweihanddrehung, Einhand-Drehschritte,
+Szenenversatz, Zoom und das erneute Öffnen des HUD sind in der
+[Bedienungsanleitung](HAND_CONTROLS.md) beschrieben.
+
+- **Host:** `cmake --build build/voi-grab-host -j 8` und
+  `ctest --test-dir build/voi-grab-host --output-on-failure -j 8` liefen
+  erfolgreich. 17/17 Tests bestanden, einschließlich Hand-HUD-Treffern,
+  einmaliger Pinch-Auslösung, VOI-Rastergrenze, Poseverlust im Griff,
+  Zweihanddrehung, Szenenversatz und HUD-Wiedereinblendung mit synthetischen Posen.
+- **Android:** Der abschließende SDK-37-Build und die APK-Prüfung waren
+  erfolgreich. `build/ct-trial/app-ct-hands.apk` enthält den nativen
+  ARM64-Build, eine v2-Signatur und die Handtracking-Deklarationen. Das
+  APK hat keine Internetberechtigung. SHA-256
+  `b7439b5613593037cc7ac1ad9abd55f796dec192a990d0afc19943c12048d911`.
+- **Quest 3:** Die USB-Installation des APK meldete `Success`. Android
+  bestätigte den Kaltstart mit vorbereitetem Hybridpaket bei 100 Prozent
+  Renderauflösung (`Status: ok`, 282 ms). Die Bedienabnahme mit getragenem
+  Headset steht aus. Die vorgesehenen Prüffälle stehen in der
+  [Bedienungsanleitung](HAND_CONTROLS.md).
+
+### Erweiterte Handgesten
+
+Die offene linke Hand zeigt nach 350 ms das Handgelenk-Menü. Der rechte
+Zeigefinger-Pinch wählt Einträge. Weitere Finger wählen HU-Presets direkt.
+Der Zweihandgriff dreht, verschiebt und zoomt anhand der Handposen. Die
+[Bedienungsanleitung](HAND_CONTROLS.md) beschreibt alle Belegungen.
+
+- **Host:** 17/17 CTests bestanden, einschließlich der erweiterten Tests
+  für Handgelenk-Menü, Preset-Pinches und Zweihandbewegung.
+- **Android:** Offline-Build mit SDK 37 erfolgreich. ARM64, APK-Signatur
+  v2 und fehlende Internetberechtigung geprüft. Testpaket
+  `build/ct-trial/app-ct-advanced-hands.apk`, SHA-256
+  `1ee4c6b94eb42726f366cce5670e55b191581071839358d3522847c380894965`.
+- **Quest 3:** USB-Installation erfolgreich. Android bestätigte den Kaltstart
+  mit dem lokalen Hybridpaket bei 100 Prozent Renderauflösung (`Status: ok`,
+  271 ms). Der Nutzer bewertete die Handsteuerung im Headset insgesamt positiv.
+  Ergebnisse zu einzelnen Gesten wurden bei diesem Test nicht erfasst.

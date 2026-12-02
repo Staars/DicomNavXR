@@ -138,6 +138,16 @@ dieselbe Platzierungsfunktion wie der Import, mit der aktuellen Kopfpose.
 Zoom, CT-Drehung und VOI kehren zur Startkonfiguration zurück. Bei
 senkrechtem Blick bestimmt die horizontale Kopfquerachse die Orientierung.
 
+Die [Handsteuerung](HAND_CONTROLS.md) verwendet denselben Treffertest für die
+Schaltflächen im HUD und am Handgelenk. Die Menüpose folgt der verfolgten linken
+Hand und richtet das Raster der Schaltflächen zum Kopf aus. Der Einhandzug misst
+den Positionsversatz der Handfläche ab Griffbeginn und transformiert ihn ins
+VOI-Raster. Der Zweihandgriff verwendet die Ausrichtung, den Abstand und den
+Mittelpunkt beider Handflächen für Rotation, Zoom und Verschiebung. Bei einem
+Wechsel der Eingabequelle endet der aktuelle Griff. Die Handsteuerung wirkt
+auf die Ansicht des Forschungsviewers. Phantomregistrierung hat einen eigenen
+Trackingpfad.
+
 Linkes Y wechselt die Intensitätsfenster des Volumenstrahls und stellt
 nach dem letzten Fenster den beim Start gewählten MIP- oder Transfermodus
 wieder her. Die Anzeige liest dieselben unveränderten HU-Texturen.

@@ -6,7 +6,8 @@
 
 namespace livernav::xr {
 
-struct ControllerAimSpace {};
+struct ViewerAimSpace {};
+using ControllerAimSpace = ViewerAimSpace;
 struct ControllerGripSpace {};
 
 struct ViewerControllerInput {
@@ -22,18 +23,32 @@ inline constexpr float viewerAimRangeMetres = 3.0f;
 inline constexpr float viewerGrabThreshold = 0.65f;
 inline constexpr float viewerReleaseThreshold = 0.45f;
 
-enum class ViewerButton : std::size_t { Reset, VoiOnly, Skin };
+enum class ViewerButton : std::size_t {
+    Reset, VoiOnly, Skin, Vessels, Move, ZoomOut, ZoomIn, Hide, RotateX, RotateY, RotateZ, Picker, OpenHud
+};
 
 struct ViewerButtonBounds {
     float centerX;
     float width;
+    float top;
+    float bottom;
 };
 
-inline constexpr std::array viewerButtons{ViewerButtonBounds{-0.300f, 0.18f},
-                                          ViewerButtonBounds{-0.054f, 0.288f},
-                                          ViewerButtonBounds{0.246f, 0.288f}};
-inline constexpr float viewerButtonsTop = 0.132f;
-inline constexpr float viewerButtonsBottom = 0.060f;
+inline constexpr std::array viewerButtons{
+    ViewerButtonBounds{-0.300f, 0.180f, 0.132f, 0.060f},
+    ViewerButtonBounds{-0.054f, 0.288f, 0.132f, 0.060f},
+    ViewerButtonBounds{ 0.246f, 0.288f, 0.132f, 0.060f},
+    ViewerButtonBounds{ 0.000f, 0.328f, 0.051f, 0.003f},
+    ViewerButtonBounds{-0.290f, 0.200f, -0.014f, -0.086f},
+    ViewerButtonBounds{-0.127f, 0.098f, -0.014f, -0.086f},
+    ViewerButtonBounds{ 0.127f, 0.098f, -0.014f, -0.086f},
+    ViewerButtonBounds{ 0.290f, 0.200f, -0.014f, -0.086f},
+    ViewerButtonBounds{-0.262f, 0.220f, -0.100f, -0.172f},
+    ViewerButtonBounds{ 0.000f, 0.220f, -0.100f, -0.172f},
+    ViewerButtonBounds{ 0.262f, 0.220f, -0.100f, -0.172f},
+    ViewerButtonBounds{ 0.000f, 0.330f, -0.186f, -0.258f},
+    ViewerButtonBounds{ 0.325f, 0.208f, 0.080f, 0.008f},
+};
 inline constexpr float viewerButtonsZ = -0.8f;
 
 struct ViewerButtonHit {
@@ -41,35 +56,66 @@ struct ViewerButtonHit {
     float distanceMetres;
 };
 
-inline bool viewerButtonAvailable(ViewerButton button, bool skinAvailable, bool voiAvailable) {
-    return button == ViewerButton::Reset || (button == ViewerButton::VoiOnly && voiAvailable) ||
-           (button == ViewerButton::Skin && skinAvailable);
-}
+struct ViewerHud {
+    bool visible = true;
+    bool hands = false;
+    bool volumePlaced = false;
+    bool skinAvailable = false;
+    bool voiAvailable = false;
+    bool pickerAvailable = false;
+    bool menuHandleVisible = false;
 
-inline std::optional<ViewerButtonHit> viewerButtonHit(
-    const Transform<HeadSpace, ControllerAimSpace>& headFromAim, bool skinAvailable, bool voiAvailable) {
-    const auto& aim = headFromAim.matrix;
+    bool shows(ViewerButton button) const {
+        if (!visible) {
+            return hands && menuHandleVisible && button == ViewerButton::OpenHud;
+        }
+        switch (button) {
+            case ViewerButton::OpenHud: return false;
+            case ViewerButton::Picker: return hands && pickerAvailable;
+            case ViewerButton::Hide: return hands && volumePlaced;
+            case ViewerButton::Reset: return volumePlaced;
+            case ViewerButton::VoiOnly: return volumePlaced && voiAvailable;
+            case ViewerButton::Skin: return volumePlaced && skinAvailable;
+            default: return hands && volumePlaced;
+        }
+    }
+};
+
+template <typename PanelSpace>
+inline std::optional<ViewerButtonHit> viewerPanelButtonHit(
+    const Transform<PanelSpace, ViewerAimSpace>& panelFromAim, float panelZ,
+    const std::array<ViewerButtonBounds, viewerButtons.size()>& buttons, const auto& shows) {
+    const auto& aim = panelFromAim.matrix;
     if (aim[10] <= 0.0f) {
         return std::nullopt;
     }
-    const float distance = (aim[14] - viewerButtonsZ) / aim[10];
+    const float distance = (aim[14] - panelZ) / aim[10];
     if (distance < 0.0f || distance > viewerAimRangeMetres) {
         return std::nullopt;
     }
     const float y = aim[13] - distance * aim[9];
-    if (y < viewerButtonsBottom || y > viewerButtonsTop) {
-        return std::nullopt;
-    }
     const float x = aim[12] - distance * aim[8];
-    for (std::size_t index = 0; index < viewerButtons.size(); ++index) {
+    for (std::size_t index = 0; index < buttons.size(); ++index) {
         const auto button = static_cast<ViewerButton>(index);
-        const auto bounds = viewerButtons[index];
-        if (viewerButtonAvailable(button, skinAvailable, voiAvailable) &&
+        const auto bounds = buttons[index];
+        if (shows(button) && y >= bounds.bottom && y <= bounds.top &&
             std::abs(x - bounds.centerX) <= bounds.width / 2.0f) {
             return ViewerButtonHit{button, distance};
         }
     }
     return std::nullopt;
+}
+
+inline std::optional<ViewerButtonHit> viewerButtonHit(
+    const Transform<HeadSpace, ViewerAimSpace>& headFromAim, const ViewerHud& hud) {
+    return viewerPanelButtonHit(headFromAim, viewerButtonsZ, viewerButtons,
+                               [&hud](ViewerButton button) { return hud.shows(button); });
+}
+
+inline std::optional<ViewerButtonHit> viewerButtonHit(
+    const Transform<HeadSpace, ViewerAimSpace>& headFromAim, bool skinAvailable, bool voiAvailable) {
+    return viewerButtonHit(headFromAim, {.volumePlaced = true, .skinAvailable = skinAvailable,
+                                        .voiAvailable = voiAvailable});
 }
 
 class ViewerButtonTrigger {
@@ -108,40 +154,22 @@ inline TableDraw viewerRotatedTable(TableDraw table, const ViewerRotation& rotat
     return table;
 }
 
-class ViewerVolumeGrab {
+class ViewerRotationGrab {
 public:
-    bool update(const ViewerControllerInputs& inputs, const Transform<LocalSpace, TableSpace>& localFromTable,
+    bool update(const ColumnMajorMatrix& rightGrip, const ColumnMajorMatrix& leftGrip,
+                const Transform<LocalSpace, TableSpace>& localFromTable,
                 ViewerRotation& rotation) {
-        for (const auto& input : inputs) {
-            if (!input.grip || !input.squeeze || !std::isfinite(*input.squeeze)) {
-                *this = {};
-                return false;
-            }
-        }
-        const float right = *inputs[0].squeeze, left = *inputs[1].squeeze;
-        if (right <= viewerReleaseThreshold || left <= viewerReleaseThreshold) {
-            start_.reset();
-        }
-        if (right <= viewerReleaseThreshold && left <= viewerReleaseThreshold) {
-            armed_ = true;
-        }
-        if (!start_ && !(armed_ && right >= viewerGrabThreshold && left >= viewerGrabThreshold)) {
-            return false;
-        }
-
         auto tableFromLocal = inverseRigid(localFromTable);
         std::fill_n(tableFromLocal.matrix.begin() + 12, 3, 0.0f);
-        const auto& rightGrip = inputs[0].grip->matrix;
-        const auto& leftGrip = inputs[1].grip->matrix;
         std::array x{rightGrip[12] - leftGrip[12], rightGrip[13] - leftGrip[13], rightGrip[14] - leftGrip[14]};
         if (!normalize(x, 0.02f)) {
             *this = {};
-            return true;
+            return false;
         }
         const auto along = [&](std::size_t axis) {
             return x[0] * rightGrip[4 * axis] + x[1] * rightGrip[4 * axis + 1] + x[2] * rightGrip[4 * axis + 2];
         };
-        // Choose the grip axis least aligned with the controller baseline and keep it for the gesture.
+        // Keep the initial axis for the entire gesture.
         std::size_t axis = start_ ? start_->gripAxis : 0;
         if (!start_) {
             for (std::size_t candidate = 1; candidate < 3; ++candidate) {
@@ -157,7 +185,7 @@ public:
         if (!normalize(y, 0.05f)) {
             // End the gesture at a singularity so crossing it cannot cause a half turn.
             *this = {};
-            return true;
+            return false;
         }
         const std::array z{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
         const Transform<LocalSpace, GrabSpace> localFromGrab{{x[0], x[1], x[2], 0, y[0], y[1], y[2], 0,
@@ -165,7 +193,6 @@ public:
         const auto tableFromGrab = multiply(tableFromLocal, localFromGrab);
         if (!start_) {
             start_ = Start{inverseRigid(tableFromGrab), rotation, axis};
-            armed_ = false;
         } else {
             rotation = multiply(multiply(tableFromGrab, start_->grabFromTable), start_->rotation);
             constexpr float tolerance = 0.00001f;
@@ -178,6 +205,8 @@ public:
         }
         return true;
     }
+
+    bool active() const { return start_.has_value(); }
 
 private:
     struct GrabSpace {};
@@ -198,8 +227,37 @@ private:
         return true;
     }
 
-    bool armed_ = false;
     std::optional<Start> start_;
+};
+
+class ViewerVolumeGrab {
+public:
+    bool update(const ViewerControllerInputs& inputs, const Transform<LocalSpace, TableSpace>& localFromTable,
+                ViewerRotation& rotation) {
+        for (const auto& input : inputs) {
+            if (!input.grip || !input.squeeze || !std::isfinite(*input.squeeze)) {
+                *this = {};
+                return false;
+            }
+        }
+        const float right = *inputs[0].squeeze, left = *inputs[1].squeeze;
+        if (right <= viewerReleaseThreshold || left <= viewerReleaseThreshold) {
+            rotationGrab_ = {};
+        }
+        if (right <= viewerReleaseThreshold && left <= viewerReleaseThreshold) {
+            armed_ = true;
+        }
+        if (!rotationGrab_.active() && !(armed_ && right >= viewerGrabThreshold && left >= viewerGrabThreshold)) {
+            return false;
+        }
+        armed_ = false;
+        rotationGrab_.update(inputs[0].grip->matrix, inputs[1].grip->matrix, localFromTable, rotation);
+        return true;
+    }
+
+private:
+    bool armed_ = false;
+    ViewerRotationGrab rotationGrab_;
 };
 
 }  // namespace livernav::xr

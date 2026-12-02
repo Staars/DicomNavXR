@@ -26,6 +26,10 @@ add_executable(viewer_voi_tests tests/viewer_voi_tests.cpp native/xr/hybrid_enve
 target_link_libraries(viewer_voi_tests PRIVATE livernav_dicom)
 target_include_directories(viewer_voi_tests PRIVATE native/xr)
 add_test(NAME viewer_voi_tests COMMAND viewer_voi_tests)
+add_executable(viewer_hand_tests tests/viewer_hand_tests.cpp)
+target_link_libraries(viewer_hand_tests PRIVATE livernav_dicom)
+target_include_directories(viewer_hand_tests PRIVATE native/xr)
+add_test(NAME viewer_hand_tests COMMAND viewer_hand_tests)
 
 if(LIVERNAV_ENABLE_DICOM)
     if(APPLE AND NOT ANDROID)

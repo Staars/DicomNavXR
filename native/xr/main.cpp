@@ -368,10 +368,15 @@ std::optional<Milliseconds> threadCpuTime() {
 
 struct ViewerInput {
     ViewerTableInput table;
-    bool cycleVessels = false;
-    bool resetPlacement = false;
+    XrActionStateBoolean picker{};
+    XrActionStateBoolean cycleVessels{};
+    XrActionStateBoolean resetPlacement{};
+    XrActionStateBoolean toggleHud{};
+    bool focused = false;
     bool actionsSynced = false;
 };
+
+enum class ViewerInputSource { None, Controllers, Hands };
 
 struct ViewerControllerBindings {
     std::vector<XrActionSuggestedBinding> touch;
@@ -387,7 +392,8 @@ public:
 
     void initialize(const std::function<void()>& pollStartupEvents);
     bool pollEvents();
-    ViewerInput pollViewerActions(JNIEnv* env, const DicomInbox& inbox);
+    ViewerInput pollViewerActions();
+    void openRequestedDicom(JNIEnv* env, const DicomInbox& inbox);
     void receiveDicomVolume(JNIEnv* env, DicomInbox& inbox, const std::function<bool()>& pollUploadEvents);
     void renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& input);
     bool running() const { return running_; }
@@ -399,6 +405,11 @@ private:
     void initializeViewerActions();
     ViewerControllerBindings initializeViewerControllerActions();
     ViewerControllerInputs locateViewerControllers(XrTime displayTime);
+    void initializeViewerHands();
+    void destroyViewerHands() noexcept;
+    ViewerHandInputs locateViewerHands(XrTime displayTime) const;
+    void updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrDuration displayPeriod,
+                                 DicomInbox* inbox, const ViewerInput& input);
     void cancelViewerInput();
     void reportViewerInteractionProfiles() const;
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
@@ -445,6 +456,10 @@ private:
     XrAction controllerTrigger_ = XR_NULL_HANDLE;
     XrAction controllerAim_ = XR_NULL_HANDLE;
     std::array<ViewerController, 2> viewerControllers_{};
+    std::array<XrHandTrackerEXT, 2> viewerHands_{};
+    PFN_xrDestroyHandTrackerEXT destroyHandTracker_ = nullptr;
+    PFN_xrLocateHandJointsEXT locateHandJoints_ = nullptr;
+    ViewerInputSource viewerInputSource_ = ViewerInputSource::None;
     std::array<XrSwapchain, eyeCount> swapchains_{};
     std::array<XrExtent2Di, eyeCount> sizes_{};
     VulkanRenderer graphics_;
@@ -462,9 +477,13 @@ private:
     bool refreshRateAvailable_ = false;
     bool runtimeMetricsAvailable_ = false;
     bool touchPlusAvailable_ = false;
+    bool handTrackingAvailable_ = false;
+    bool handDataSourceAvailable_ = false;
     bool userPresenceAvailable_ = false;
     bool userPresent_ = true;
-    bool hudToggleArmed_ = false;
+    bool controllerInputArmed_ = false;
+    bool viewerPickerRequested_ = false;
+    bool focused_ = false;
     bool running_ = false;
     bool firstFrame_ = true;
 };
@@ -476,6 +495,7 @@ XrApp::~XrApp() {
     destroyPassthrough();
     graphics_.destroyEyeTargets();
     if (session_ != XR_NULL_HANDLE) {
+        destroyViewerHands();
         for (XrSwapchain swapchain : swapchains_) {
             if (swapchain != XR_NULL_HANDLE) {
                 xrDestroySwapchain(swapchain);
@@ -569,14 +589,21 @@ void XrApp::initializeInstance() {
     } else {
         __android_log_print(ANDROID_LOG_INFO, logTag, "XR_FB_passthrough unavailable; using opaque VR");
     }
+    const auto controllerExtensionCount = enabled.size();
+    handTrackingAvailable_ = options_.dicomPickerEnabled() && available(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
+                             available(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    if (handTrackingAvailable_) {
+        enabled.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+        enabled.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+        handDataSourceAvailable_ = available(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+        if (handDataSourceAvailable_) {
+            enabled.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+        }
+    }
     for (const auto& extension : extensions) {
         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR extension available: %s v%u",
                             extension.extensionName, extension.extensionVersion);
     }
-    for (const char* extension : enabled) {
-        __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR extension enabled: %s", extension);
-    }
-
     XrInstanceCreateInfoAndroidKHR androidInfo{.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = activity_->vm;
     androidInfo.applicationActivity = activity_->clazz;
@@ -585,10 +612,30 @@ void XrApp::initializeInstance() {
     constexpr char name[] = "LiverNavXR";
     std::copy(std::begin(name), std::end(name), info.applicationInfo.applicationName);
     info.applicationInfo.applicationVersion = 1;
-    info.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    // Meta applies the hand aim and joint-location flag corrections at API version 1.1.49.
+    constexpr XrVersion controllerApiVersion = XR_MAKE_VERSION(1, 0, 0);
+    constexpr XrVersion handApiVersion = XR_MAKE_VERSION(1, 1, 54);
+    info.applicationInfo.apiVersion = handTrackingAvailable_ ? handApiVersion : controllerApiVersion;
     info.enabledExtensionCount = static_cast<uint32_t>(enabled.size());
     info.enabledExtensionNames = enabled.data();
-    checkXr(XR_NULL_HANDLE, xrCreateInstance(&info, &instance_), "xrCreateInstance");
+    auto result = xrCreateInstance(&info, &instance_);
+    if (result == XR_ERROR_API_VERSION_UNSUPPORTED && handTrackingAvailable_) {
+        handTrackingAvailable_ = false;
+        handDataSourceAvailable_ = false;
+        enabled.resize(controllerExtensionCount);
+        info.applicationInfo.apiVersion = controllerApiVersion;
+        info.enabledExtensionCount = static_cast<uint32_t>(enabled.size());
+        info.enabledExtensionNames = enabled.data();
+        result = xrCreateInstance(&info, &instance_);
+    }
+    checkXr(XR_NULL_HANDLE, result, "xrCreateInstance");
+    for (const char* extension : enabled) {
+        __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR extension enabled: %s", extension);
+    }
+    __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR API requested: %u.%u.%u",
+                        static_cast<unsigned>(XR_VERSION_MAJOR(info.applicationInfo.apiVersion)),
+                        static_cast<unsigned>(XR_VERSION_MINOR(info.applicationInfo.apiVersion)),
+                        static_cast<unsigned>(XR_VERSION_PATCH(info.applicationInfo.apiVersion)));
 
     XrInstanceProperties properties{.type = XR_TYPE_INSTANCE_PROPERTIES};
     checkXr(instance_, xrGetInstanceProperties(instance_, &properties), "xrGetInstanceProperties");
@@ -603,11 +650,14 @@ std::vector<XrViewConfigurationView> XrApp::initializeSystem() {
     get.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     checkXr(instance_, xrGetSystem(instance_, &get, &system_), "xrGetSystem");
     XrSystemUserPresencePropertiesEXT presence{.type = XR_TYPE_SYSTEM_USER_PRESENCE_PROPERTIES_EXT};
+    XrSystemHandTrackingPropertiesEXT handTracking{.type = XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+    handTracking.next = userPresenceAvailable_ ? &presence : nullptr;
     XrSystemProperties properties{.type = XR_TYPE_SYSTEM_PROPERTIES};
-    properties.next = userPresenceAvailable_ ? &presence : nullptr;
+    properties.next = handTrackingAvailable_ ? static_cast<void*>(&handTracking) : handTracking.next;
     checkXr(instance_, xrGetSystemProperties(instance_, system_, &properties),
             "xrGetSystemProperties");
     userPresenceAvailable_ = presence.supportsUserPresence == XR_TRUE;
+    handTrackingAvailable_ = handTracking.supportsHandTracking == XR_TRUE;
     __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR system: %s", properties.systemName);
 
     const auto configs = enumerate<XrViewConfigurationType>(
@@ -673,6 +723,7 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     headSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_VIEW);
     createSwapchains(views, pollStartupEvents);
     if (options_.dicomPickerEnabled()) {
+        initializeViewerHands();
         try {
             initializeViewerActions();
         } catch (const std::exception& error) {
@@ -681,7 +732,9 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
             tableMove_ = XR_NULL_HANDLE;
             tableYaw_ = XR_NULL_HANDLE;
             tableZoom_ = XR_NULL_HANDLE;
-            graphics_.setDicomImportStatus(DicomImportStatus::PickerUnavailable);
+            if (!locateHandJoints_) {
+                graphics_.setDicomImportStatus(DicomImportStatus::PickerUnavailable);
+            }
         }
     }
     if (!options_.stereoTest) {
@@ -986,9 +1039,131 @@ ViewerControllerInputs XrApp::locateViewerControllers(XrTime displayTime) {
     return inputs;
 }
 
-ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
-    if (dicomPicker_ == XR_NULL_HANDLE) {
+void XrApp::initializeViewerHands() {
+    if (!handTrackingAvailable_) {
+        return;
+    }
+    try {
+        const auto create = xrFunction<PFN_xrCreateHandTrackerEXT>(instance_, "xrCreateHandTrackerEXT");
+        destroyHandTracker_ = xrFunction<PFN_xrDestroyHandTrackerEXT>(instance_, "xrDestroyHandTrackerEXT");
+        locateHandJoints_ = xrFunction<PFN_xrLocateHandJointsEXT>(instance_, "xrLocateHandJointsEXT");
+        XrHandTrackingDataSourceEXT unobstructed = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
+        const XrHandTrackingDataSourceInfoEXT dataSource{
+            .type = XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT,
+            .requestedDataSourceCount = 1,
+            .requestedDataSources = &unobstructed,
+        };
+        constexpr std::array hands{XR_HAND_RIGHT_EXT, XR_HAND_LEFT_EXT};
+        for (std::size_t hand = 0; hand < hands.size(); ++hand) {
+            const XrHandTrackerCreateInfoEXT createInfo{
+                .type = XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT,
+                .next = handDataSourceAvailable_ ? &dataSource : nullptr,
+                .hand = hands[hand],
+                .handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT,
+            };
+            checkXr(instance_, create(session_, &createInfo, &viewerHands_[hand]), "xrCreateHandTrackerEXT");
+        }
+        __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer hand trackers created");
+    } catch (const std::exception& error) {
+        destroyViewerHands();
+        __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer hand input unavailable: %s", error.what());
+    }
+}
+
+void XrApp::destroyViewerHands() noexcept {
+    for (auto& tracker : viewerHands_) {
+        if (tracker != XR_NULL_HANDLE) {
+            destroyHandTracker_(tracker);
+            tracker = XR_NULL_HANDLE;
+        }
+    }
+    locateHandJoints_ = nullptr;
+}
+
+ViewerHandInputs XrApp::locateViewerHands(XrTime displayTime) const {
+    ViewerHandInputs inputs{};
+    if (!locateHandJoints_) {
+        return inputs;
+    }
+    const XrHandJointsLocateInfoEXT info{
+        .type = XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT,
+        .baseSpace = localSpace_,
+        .time = displayTime,
+    };
+    const auto trackedPose = [](const XrPosef& pose) -> std::optional<ColumnMajorMatrix> {
+        const auto [x, y, z, w] = pose.orientation;
+        const float normSquared = x * x + y * y + z * z + w * w;
+        if (!std::isfinite(normSquared) || std::abs(normSquared - 1.0f) > 0.01f) {
+            return std::nullopt;
+        }
+        const auto matrix = detail::matrixFromPose(pose);
+        if (!std::ranges::all_of(matrix, [](float value) { return std::isfinite(value); })) {
+            return std::nullopt;
+        }
+        return matrix;
+    };
+    constexpr XrSpaceLocationFlags tracked = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    constexpr auto systemGesture = XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB | XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB;
+    for (std::size_t hand = 0; hand < viewerHands_.size(); ++hand) {
+        std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
+        XrHandTrackingDataSourceStateEXT source{.type = XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT};
+        XrHandTrackingAimStateFB aim{
+            .type = XR_TYPE_HAND_TRACKING_AIM_STATE_FB,
+            .next = handDataSourceAvailable_ ? &source : nullptr,
+        };
+        XrHandJointLocationsEXT locations{
+            .type = XR_TYPE_HAND_JOINT_LOCATIONS_EXT,
+            .next = &aim,
+            .jointCount = static_cast<uint32_t>(joints.size()),
+            .jointLocations = joints.data(),
+        };
+        if (locateHandJoints_(viewerHands_[hand], &info, &locations) != XR_SUCCESS || !locations.isActive ||
+            (handDataSourceAvailable_ && (!source.isActive || source.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT))) {
+            continue;
+        }
+        auto& input = inputs[hand];
+        input.active = true;
+        if ((aim.status & systemGesture) != 0) {
+            continue;
+        }
+        input.pinching = (aim.status & XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB) != 0;
+        input.otherPinches = {
+            (aim.status & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) != 0,
+            (aim.status & XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB) != 0,
+            (aim.status & XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB) != 0,
+        };
+        if ((aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) != 0) {
+            if (const auto matrix = trackedPose(aim.aimPose)) {
+                input.aim = Transform<LocalSpace, ViewerAimSpace>{*matrix};
+            }
+        }
+        const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
+        if ((palm.locationFlags & tracked) == tracked) {
+            if (const auto matrix = trackedPose(palm.pose)) {
+                input.palm = Transform<LocalSpace, HandPalmSpace>{*matrix};
+            }
+        }
+        constexpr XrSpaceLocationFlags positionTracked =
+            XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+        const auto& wrist = joints[XR_HAND_JOINT_WRIST_EXT];
+        if ((wrist.locationFlags & positionTracked) == positionTracked) {
+            const auto [x, y, z] = wrist.pose.position;
+            if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+                input.wristInLocalMetres = std::array{x, y, z};
+            }
+        }
+    }
+    return inputs;
+}
+
+ViewerInput XrApp::pollViewerActions() {
+    if (!focused_) {
         return {};
+    }
+    if (dicomPicker_ == XR_NULL_HANDLE) {
+        return {.focused = true};
     }
     const XrActiveActionSet active{dicomActions_, XR_NULL_PATH};
     const XrActionsSyncInfo sync{
@@ -1008,32 +1183,6 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
         checkXr(instance_, xrGetActionStateBoolean(session_, &getButton, &button), "xrGetActionStateBoolean (viewer)");
         return button;
     };
-    const auto hud = readButton(toggleHud_);
-    if (hudToggleArmed_ && hud.isActive && hud.changedSinceLastSync && hud.currentState) {
-        graphics_.toggleViewerHud();
-    }
-    // Require a release after focus or controller activity returns.
-    hudToggleArmed_ = hud.isActive && !hud.currentState;
-    if (!inbox.canOpenPicker()) {
-        return {};
-    }
-    const auto state = readButton(dicomPicker_);
-    if (state.isActive && state.changedSinceLastSync && state.currentState) {
-        bool opened = false;
-#if LIVERNAV_CT_TRIAL_ENABLED
-        if (options_.loadStagedHybrid) {
-            opened = startStagedHybrid(env, activity_->clazz);
-        } else
-#endif
-        {
-            opened = openDicomPicker(env, activity_->clazz);
-        }
-        if (!opened) {
-            __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not open the DICOM picker");
-            DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PickerFailed);
-        }
-        return {};
-    }
     const XrActionStateGetInfo getMove{.type = XR_TYPE_ACTION_STATE_GET_INFO, .action = tableMove_};
     XrActionStateVector2f move{.type = XR_TYPE_ACTION_STATE_VECTOR2F};
     const XrResult moveResult = xrGetActionStateVector2f(session_, &getMove, &move);
@@ -1047,8 +1196,6 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
     const XrResult zoomResult = xrGetActionStateFloat(session_, &getZoom, &zoom);
     checkXr(instance_, zoomResult, "xrGetActionStateFloat (table zoom)");
     const auto height = readButton(tableHeight_);
-    const auto vessels = readButton(vesselPreset_);
-    const auto reset = readButton(resetViewer_);
     return {
         .table = {
             .moveX = moveResult == XR_SUCCESS && move.isActive ? move.currentState.x : 0.0f,
@@ -1057,22 +1204,105 @@ ViewerInput XrApp::pollViewerActions(JNIEnv* env, const DicomInbox& inbox) {
             .zoomY = zoomResult == XR_SUCCESS && zoom.isActive ? zoom.currentState : 0.0f,
             .heightModifier = height.isActive && height.currentState,
         },
-        .cycleVessels = vessels.isActive && vessels.changedSinceLastSync && vessels.currentState,
-        .resetPlacement = reset.isActive && reset.changedSinceLastSync && reset.currentState,
+        .picker = readButton(dicomPicker_),
+        .cycleVessels = readButton(vesselPreset_),
+        .resetPlacement = readButton(resetViewer_),
+        .toggleHud = readButton(toggleHud_),
+        .focused = true,
         .actionsSynced = true,
     };
 }
 
+void XrApp::openRequestedDicom(JNIEnv* env, const DicomInbox& inbox) {
+    if (!std::exchange(viewerPickerRequested_, false) || !focused_ || !inbox.canOpenPicker()) {
+        return;
+    }
+    bool opened = false;
+#if LIVERNAV_CT_TRIAL_ENABLED
+    if (options_.loadStagedHybrid) {
+        opened = startStagedHybrid(env, activity_->clazz);
+    } else
+#endif
+    {
+        opened = openDicomPicker(env, activity_->clazz);
+    }
+    if (!opened) {
+        __android_log_print(ANDROID_LOG_WARN, logTag, "M3 could not open the DICOM picker");
+        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PickerFailed);
+    }
+}
+
+void XrApp::updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrDuration displayPeriod,
+                                    DicomInbox* inbox, const ViewerInput& input) {
+    auto controllers = input.actionsSynced ? locateViewerControllers(displayTime) : ViewerControllerInputs{};
+    const auto hands = input.focused ? locateViewerHands(displayTime) : ViewerHandInputs{};
+    const bool handsActive = std::ranges::any_of(hands, &ViewerHandInput::active);
+    const bool controllersActive = input.picker.isActive || std::ranges::any_of(controllers, [](const auto& controller) {
+        return controller.aim || controller.grip || controller.trigger || controller.squeeze;
+    });
+    const auto source = handsActive && (handDataSourceAvailable_ || !controllersActive) ? ViewerInputSource::Hands
+        : controllersActive ? ViewerInputSource::Controllers : ViewerInputSource::None;
+    if (source != viewerInputSource_) {
+        cancelViewerInput();
+        viewerInputSource_ = source;
+        if (source != ViewerInputSource::None) {
+            graphics_.setViewerHandControls(source == ViewerInputSource::Hands);
+            __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer input source: %s",
+                                source == ViewerInputSource::Hands ? "hands" : "controllers");
+        }
+    }
+    const bool pickerAvailable = inbox && inbox->canOpenPicker();
+    if (source == ViewerInputSource::Hands) {
+        viewerPickerRequested_ = graphics_.adjustViewerHands(head, hands, pickerAvailable,
+                                                             std::chrono::nanoseconds{displayTime});
+    } else if (source == ViewerInputSource::Controllers) {
+        const auto down = [](const XrActionStateBoolean& action) { return action.isActive && action.currentState; };
+        const auto pressed = [&down](const XrActionStateBoolean& action) {
+            return down(action) && action.changedSinceLastSync;
+        };
+        const auto& table = input.table;
+        if (!controllerInputArmed_) {
+            const bool sticksNeutral = detail::viewerStickValue(table.moveX) == 0 &&
+                detail::viewerStickValue(table.moveY) == 0 && detail::viewerStickValue(table.yawX) == 0 &&
+                detail::viewerStickValue(table.zoomY) == 0 && !table.heightModifier;
+            const bool gripsReleased = std::ranges::all_of(controllers, [](const auto& controller) {
+                return controller.squeeze.value_or(0.0f) <= viewerReleaseThreshold &&
+                       controller.trigger.value_or(0.0f) <= viewerReleaseThreshold;
+            });
+            controllerInputArmed_ = sticksNeutral && gripsReleased && !down(input.picker) &&
+                !down(input.toggleHud) && !down(input.cycleVessels) && !down(input.resetPlacement);
+        }
+        if (controllerInputArmed_ && pressed(input.toggleHud)) {
+            graphics_.toggleViewerHud();
+        }
+        if (controllerInputArmed_ && pickerAvailable && pressed(input.picker)) {
+            viewerPickerRequested_ = true;
+            return;
+        }
+        if (!controllerInputArmed_) {
+            for (auto& controller : controllers) {
+                controller.trigger.reset();
+                controller.squeeze.reset();
+            }
+        }
+        graphics_.adjustViewerPose(head, controllerInputArmed_ ? table : ViewerTableInput{}, controllers,
+                                   controllerInputArmed_ && pressed(input.cycleVessels),
+                                   controllerInputArmed_ && pressed(input.resetPlacement),
+                                   std::chrono::nanoseconds{displayPeriod});
+    }
+}
+
 void XrApp::cancelViewerInput() {
     graphics_.cancelViewerInteraction();
-    hudToggleArmed_ = false;
+    controllerInputArmed_ = false;
+    viewerPickerRequested_ = false;
 }
 
 void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
                               const std::function<bool()>& pollUploadEvents) {
     auto [status, progressPercent, pending] = inbox.take();
     if (!pending) {
-        graphics_.setDicomImportStatus(dicomPicker_ == XR_NULL_HANDLE && status == DicomImportStatus::Idle
+        graphics_.setDicomImportStatus(dicomPicker_ == XR_NULL_HANDLE && !locateHandJoints_ && status == DicomImportStatus::Idle
                                                ? DicomImportStatus::PickerUnavailable : status,
                                        progressPercent);
         return;
@@ -1328,7 +1558,8 @@ bool XrApp::pollEvents() {
                 if (changed.session != session_) {
                     break;
                 }
-                if (changed.state != XR_SESSION_STATE_FOCUSED) {
+                focused_ = changed.state == XR_SESSION_STATE_FOCUSED;
+                if (!focused_) {
                     cancelViewerInput();
                 }
                 switch (changed.state) {
@@ -1390,7 +1621,7 @@ bool XrApp::pollEvents() {
                 break;
             }
             case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
-                graphics_.cancelViewerInteraction();
+                cancelViewerInput();
                 reportViewerInteractionProfiles();
                 break;
             case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
@@ -1446,6 +1677,7 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
     const XrTime displayTime = frame.predictedDisplayTime;
     while (!pendingLocalChanges_.empty() && displayTime >= pendingLocalChanges_.front().changeTime) {
         const auto& change = pendingLocalChanges_.front();
+        cancelViewerInput();
         graphics_.changeViewerLocalSpace(change.poseValid ? std::optional{change.poseInPreviousSpace} : std::nullopt);
         pendingLocalChanges_.pop_front();
     }
@@ -1479,12 +1711,10 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
                 inbox->finishPlacement();
             }
         } else {
-            const auto controllers = input.actionsSynced ? locateViewerControllers(displayTime) : ViewerControllerInputs{};
-            graphics_.adjustViewerPose(head.pose, input.table, controllers, input.cycleVessels, input.resetPlacement,
-                                       std::chrono::nanoseconds{frame.predictedDisplayPeriod});
+            updateViewerInteraction(head.pose, displayTime, frame.predictedDisplayPeriod, inbox, input);
         }
     } else {
-        graphics_.cancelViewerInteraction();
+        cancelViewerInput();
     }
     graphics_.updateViewerPresentation(views, head.pose);
 
@@ -1547,7 +1777,7 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
             layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
             end.layers = layers.data();
         } else {
-            graphics_.cancelViewerInteraction();
+            cancelViewerInput();
         }
     } catch (...) {
         xrEndFrame(session_, &end);
@@ -1664,11 +1894,14 @@ extern "C" void android_main(android_app* app) {
                 if (state.resumed && xr.userPresent() && dicomInbox) {
                     xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
                     if (state.resumed && xr.running() && xr.userPresent()) {
-                        input = xr.pollViewerActions(env, *dicomInbox);
+                        input = xr.pollViewerActions();
                     }
                 }
                 if (xr.running()) {
                     xr.renderFrame(state.resumed && xr.userPresent(), dicomInbox ? &*dicomInbox : nullptr, input);
+                    if (dicomInbox) {
+                        xr.openRequestedDicom(env, *dicomInbox);
+                    }
                 }
             }
         }

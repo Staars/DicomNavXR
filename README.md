@@ -9,7 +9,7 @@ Autarker Forschungsprototyp für CT-Volumenvisualisierung auf Meta Quest 3 mit l
 5. Ordner in Codex öffnen und MASTER_PROMPT.md als Auftrag verwenden.
 6. Quest-Entwicklermodus und USB-Debugging einrichten; `adb devices` prüfen.
 
-Der Host-Build prüft den C++20-Core. Die native OpenXR/Vulkan-App zeigt lokal ausgewählte DICOM-Serien als 3D-Volumen. Build- und ADB-Befehle stehen in der [Android-Anleitung](android/README.md). Der [Projektstand](docs/STATUS.md) weist den APK-Build und die Quest-Abnahme getrennt aus.
+Der Host-Build prüft den C++20-Core. Die native OpenXR/Vulkan-App zeigt lokal ausgewählte DICOM-Serien als 3D-Volumen. Die [Handsteuerung](docs/HAND_CONTROLS.md) ergänzt die Controller-Bedienung. Build- und ADB-Befehle stehen in der [Android-Anleitung](android/README.md). Der [Projektstand](docs/STATUS.md) weist den APK-Build und die Quest-Abnahme getrennt aus.
 
 Der Forschungsviewer verarbeitet synthetische CT-Serien, Phantomaufnahmen und für die Forschung freigegebene, vorab anonymisierte reale CT-Serien. Reale CT-Serien und daraus erzeugte Bilddaten bleiben lokal auf Mac und Quest. Diese Daten sowie patientenbezogene Angaben gehören weder in Codex noch in Git, Logs oder Cloud. Die Quest-App benötigt keine Netzwerkberechtigung.
 

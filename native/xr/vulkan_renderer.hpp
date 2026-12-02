@@ -4,6 +4,7 @@
 #include "hybrid_envelope.hpp"
 #include "transform.hpp"
 #include "viewer_direction.hpp"
+#include "viewer_hands.hpp"
 #include "viewer_table.hpp"
 #include "viewer_voi.hpp"
 #include "xr_checks.hpp"
@@ -53,6 +54,9 @@ public:
     bool locateViewerTable(const XrPosef& headInLocalSpace);
     void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
                           bool cycleVessels, bool resetPlacement, std::chrono::duration<float> framePeriod);
+    bool adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands, bool pickerAvailable,
+                           std::chrono::nanoseconds displayTime);
+    void setViewerHandControls(bool enabled) { viewerHandControls_ = enabled; }
     void cancelViewerInteraction();
     void changeViewerLocalSpace(std::optional<XrPosef> localInPreviousSpace);
     void updateViewerPresentation(const std::array<XrView, eyeCount>& viewsInLocalSpace,
@@ -138,16 +142,26 @@ private:
             uint32_t count = 0;
         };
         std::array<std::array<Range, 4>, viewerButtons.size()> buttons;
+        std::array<std::array<Range, 4>, viewerWristButtons.size()> wristButtons;
+        std::array<Range, 2> controllerResetButtons;
         std::array<Range, 2> aimBeams;
-        std::array<Range, viewerVesselPresets.size()> vesselLabels;
+        std::array<std::array<Range, viewerVesselPresets.size()>, 2> vesselLabels;
+        std::array<Range, viewerVesselPresets.size()> wristVesselLabels;
+        std::array<Range, 16> zoomLabels;
+        Range handStatus;
+        Range aimPoint;
     };
 
     enum class PipelineKind { Geometry, Volume, Vessels, ShadedVessels, Envelope };
 
     struct ViewerAim {
-        Transform<LocalSpace, ControllerAimSpace> localFromAim;
+        Transform<LocalSpace, ViewerAimSpace> localFromAim;
         std::optional<ViewerButtonHit> button;
+        std::optional<float> handHitDistance;
     };
+
+    ViewerHud viewerHud() const;
+    bool applyViewerVolumeButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head);
 
     void selectGraphicsQueue(const VkPhysicalDeviceProperties& deviceProperties);
     void createCommandResources();
@@ -208,10 +222,17 @@ private:
     float viewerZoom_ = viewerDefaultZoom;
     ViewerRotation viewerRotation_ = viewerDefaultRotation;
     ViewerVolumeGrab viewerVolumeGrab_;
+    ViewerHandInteraction viewerHandInteraction_;
+    ViewerHandMenuGesture viewerHandMenuGesture_;
+    ViewerWristMenuGesture viewerWristMenuGesture_;
+    std::optional<Transform<LocalSpace, WristMenuSpace>> localFromWristMenu_;
     std::array<ViewerButtonTrigger, 2> viewerButtonTriggers_;
     std::array<std::optional<ViewerAim>, 2> viewerAims_;
     std::size_t viewerVesselPreset_ = 0;
     bool viewerHudVisible_ = true;
+    bool viewerHandControls_ = false;
+    bool viewerPickerAvailable_ = false;
+    bool viewerHandMenuVisible_ = false;
     bool viewerSkinEnabled_ = true;
     float viewerSkinVisibility_ = 0.0f;
     ViewerVoiGrab viewerVoiGrab_;

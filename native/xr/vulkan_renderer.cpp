@@ -38,22 +38,44 @@ static_assert(offsetof(VolumeDraw, clipOffsetMetres) == 76 && offsetof(VolumeDra
               offsetof(VolumeDraw, voiMaximum) == 112 && offsetof(VolumeDraw, displayValue) == 124 &&
               sizeof(VolumeDraw) == 128);
 
-void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool selected, bool hovered) {
-    const auto bounds = viewerButtons[static_cast<std::size_t>(button)];
+void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool selected, bool hovered, bool hybrid,
+                     bool hands = true, bool wrist = false) {
+    const auto index = static_cast<std::size_t>(button);
+    const auto bounds = wrist ? viewerWristButtons[index] : viewerButtons[index];
+    const float z = wrist ? viewerWristMenuZ : viewerButtonsZ;
     const auto border = hovered ? std::array{1.0f, 0.80f, 0.26f} :
         selected ? std::array{0.25f, 0.80f, 1.0f} : std::array{0.25f, 0.35f, 0.46f};
     const auto background = selected ? std::array{0.045f, 0.23f, 0.34f} : std::array{0.018f, 0.022f, 0.038f};
-    constexpr float inset = 0.003f;
+    const float inset = wrist ? 0.0015f : 0.003f;
     const float left = bounds.centerX - 0.5f * bounds.width;
-    const float height = viewerButtonsTop - viewerButtonsBottom;
-    addRectangle(vertices, left, viewerButtonsTop, bounds.width, height, viewerButtonsZ, border);
-    addRectangle(vertices, left + inset, viewerButtonsTop - inset, bounds.width - 2 * inset,
-                 height - 2 * inset, viewerButtonsZ + 0.001f, background);
-    const auto caption = button == ViewerButton::Reset ? "B RESET" :
-        button == ViewerButton::VoiOnly ? "VOI ONLY" : selected ? "HAUT AN" : "HAUT AUS";
-    addStatusLine(vertices, caption,
-                  viewerButtonsTop - 0.016f, {0.95f, 0.96f, 1.0f}, bounds.centerX, viewerButtonsZ + 0.002f,
-                  button == ViewerButton::Reset ? 0.006f : 0.008f);
+    const float height = bounds.top - bounds.bottom;
+    addRectangle(vertices, left, bounds.top, bounds.width, height, z, border);
+    addRectangle(vertices, left + inset, bounds.top - inset, bounds.width - 2 * inset,
+                 height - 2 * inset, z + 0.001f, background);
+    const auto caption = [&]() -> std::string_view {
+        switch (button) {
+            case ViewerButton::Reset: return hands ? "RESET" : "B RESET";
+            case ViewerButton::VoiOnly: return "VOI ONLY";
+            case ViewerButton::Skin: return selected ? "HAUT AN" : "HAUT AUS";
+            case ViewerButton::Vessels: return {};
+            case ViewerButton::Move: return "VERSCHIEBEN";
+            case ViewerButton::ZoomOut: return "-";
+            case ViewerButton::ZoomIn: return "+";
+            case ViewerButton::Hide: return "HUD AUS";
+            case ViewerButton::RotateX: return "DREH X";
+            case ViewerButton::RotateY: return "DREH Y";
+            case ViewerButton::RotateZ: return "DREH Z";
+            case ViewerButton::Picker: return hybrid ? "HYBRID LADEN" : "DICOM LADEN";
+            case ViewerButton::OpenHud: return "HUD AN";
+        }
+        return {};
+    }();
+    if (!caption.empty()) {
+        const float pixel = wrist ? std::min(0.0035f, (bounds.width - 0.008f) / (4 * caption.size() - 1)) :
+            button == ViewerButton::Move ? 0.0044f : 0.0065f;
+        addStatusLine(vertices, caption, (bounds.top + bounds.bottom + 5 * pixel) / 2,
+                      {0.95f, 0.96f, 1.0f}, bounds.centerX, z + 0.002f, pixel);
+    }
 }
 
 void addVoiFrame(std::vector<Vertex>& vertices) {
@@ -370,6 +392,19 @@ bool VulkanRenderer::locateViewerTable(const XrPosef& headInLocalSpace) {
     return true;
 }
 
+ViewerHud VulkanRenderer::viewerHud() const {
+    const bool volumePlaced = volume_ && localFromTable_;
+    return {
+        .visible = viewerHudVisible_,
+        .hands = viewerHandControls_,
+        .volumePlaced = volumePlaced,
+        .skinAvailable = volumePlaced && volume_->envelopeSurface.has_value(),
+        .voiAvailable = volumePlaced && volume_->voi.has_value(),
+        .pickerAvailable = viewerPickerAvailable_,
+        .menuHandleVisible = viewerHandMenuVisible_,
+    };
+}
+
 void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input,
                                       ViewerControllerInputs controllers, bool cycleVessels, bool resetPlacement,
                                       std::chrono::duration<float> framePeriod) {
@@ -379,16 +414,14 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     const auto head = localFromHead(headInLocalSpace);
     const auto headFromLocal = inverseRigid(head);
     const bool controlsAvailable = localFromTable_ && volume_;
+    const auto hud = viewerHud();
     std::optional<ViewerButton> selected;
     for (std::size_t hand = 0; hand < controllers.size(); ++hand) {
         auto& controller = controllers[hand];
         std::optional<ViewerButtonHit> hit;
         viewerAims_[hand].reset();
         if (controller.aim) {
-            if (viewerHudVisible_ && controlsAvailable) {
-                const bool skinAvailable = volume_->envelopeSurface.has_value();
-                hit = viewerButtonHit(multiply(headFromLocal, *controller.aim), skinAvailable, volume_->voi.has_value());
-            }
+            hit = viewerButtonHit(multiply(headFromLocal, *controller.aim), hud);
             viewerAims_[hand] = ViewerAim{*controller.aim, hit};
             if (hit) {
                 controller.aim.reset();
@@ -402,28 +435,18 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     if (!controlsAvailable) {
         return;
     }
-    if (resetPlacement || selected == ViewerButton::Reset) {
+    if (resetPlacement) {
         resetViewerPlacement(head);
         return;
     }
-    if (selected == ViewerButton::Skin) {
-        viewerSkinEnabled_ = !viewerSkinEnabled_;
+    if (selected == ViewerButton::Reset) {
+        applyViewerVolumeButton(*selected, head);
+        return;
     }
     if (cycleVessels) {
         viewerVesselPreset_ = (viewerVesselPreset_ + 1) % viewerVesselPresets.size();
     }
-    if (selected == ViewerButton::VoiOnly) {
-        const auto placement = viewerVoiTablePose(head, volume_->table, *volume_->voi, volume_->extentMetres);
-        if (placement) {
-            localFromTable_ = *placement;
-            viewerZoom_ = viewerVoiOnlyZoom;
-            viewerRotation_ = viewerVoiUprightRotation;
-            viewerSkinEnabled_ = false;
-            viewerVolumeGrab_ = {};
-            viewerVoiGrab_ = {};
-            voiFrameStyle_ = VoiFrameStyle::Idle;
-            updateViewerVolumePose(*volume_);
-        }
+    if (selected && applyViewerVolumeButton(*selected, head)) {
         return;
     }
     if (viewerVolumeGrab_.update(controllers, *localFromTable_, viewerRotation_)) {
@@ -454,6 +477,138 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     }
 }
 
+bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands,
+                                       bool pickerAvailable, std::chrono::nanoseconds displayTime) {
+    if (sceneMode_ != SceneMode::DicomViewer || dicomImportInProgress(dicomImportStatus_)) {
+        return false;
+    }
+    const auto head = localFromHead(headInLocalSpace);
+    const auto headFromLocal = inverseRigid(head);
+    viewerPickerAvailable_ = pickerAvailable;
+    localFromWristMenu_ = viewerWristMenuGesture_.update(hands[1], head, displayTime, viewerHandInteraction_.grabbing());
+    if (!viewerHudVisible_ && !localFromWristMenu_) {
+        auto legacyHands = hands;
+        if (hands[1].wristInLocalMetres) {
+            legacyHands[1] = {};
+        }
+        viewerHandMenuVisible_ = viewerHandMenuGesture_.update(legacyHands, displayTime);
+    } else {
+        viewerHandMenuGesture_ = {};
+        viewerHandMenuVisible_ = false;
+    }
+    const auto hud = viewerHud();
+    std::array<ViewerHandTarget, 2> targets{};
+    viewerAims_ = {};
+    for (std::size_t hand = 0; hand < hands.size(); ++hand) {
+        const auto& aim = hands[hand].aim;
+        if (!aim || (localFromWristMenu_ && hand != 0)) {
+            continue;
+        }
+        auto& target = targets[hand];
+        target.button = localFromWristMenu_
+            ? viewerWristButtonHit(multiply(inverseRigid(*localFromWristMenu_), *aim), hud)
+            : viewerButtonHit(multiply(headFromLocal, *aim), hud);
+        if (hud.volumePlaced && !localFromWristMenu_ && !target.button) {
+            const auto volumeFromAim = multiply(volume_->volumeFromLocal, *aim);
+            target.volumeDistance = viewerBoundsAimDistance(volumeFromAim, volume_->extentMetres, {});
+            if (volume_->voi) {
+                target.voiDistance = volume_->voi->aimDistance(volumeFromAim, volume_->extentMetres);
+            }
+        }
+        const auto distance = target.button ? std::optional{target.button->distanceMetres}
+            : target.voiDistance ? target.voiDistance : target.volumeDistance;
+        viewerAims_[hand] = ViewerAim{*aim, target.button, distance};
+    }
+
+    std::optional<ViewerHandScene> scene;
+    if (hud.volumePlaced) {
+        scene.emplace(ViewerHandScene{*localFromTable_, viewerRotation_, viewerZoom_, volume_->localFromVolume,
+                                      volume_->volumeFromLocal, volume_->extentMetres,
+                                      volume_->voi ? &*volume_->voi : nullptr});
+    }
+    const auto update = viewerHandInteraction_.update(hands, targets, scene ? &*scene : nullptr,
+                                                       localFromWristMenu_.has_value());
+    voiFrameStyle_ = update.voiFrameStyle;
+    if (update.placementChanged) {
+        updateViewerVolumePose(*volume_);
+    }
+    if (update.vesselPreset) {
+        const auto preset = static_cast<std::size_t>(*update.vesselPreset);
+        static_assert(static_cast<std::size_t>(HandVesselPreset::Shaded) + 1 == viewerVesselPresets.size());
+        viewerVesselPreset_ = viewerVesselPreset_ == preset ? 0 : preset;
+    }
+    if (!update.button) {
+        return false;
+    }
+    switch (*update.button) {
+        case ViewerButton::Picker:
+            return true;
+        case ViewerButton::Hide:
+            viewerHandInteraction_ = {};
+            [[fallthrough]];
+        case ViewerButton::OpenHud:
+            toggleViewerHud();
+            viewerHandMenuGesture_ = {};
+            viewerHandMenuVisible_ = false;
+            break;
+        case ViewerButton::Move:
+            viewerHandInteraction_.toggleMove();
+            break;
+        case ViewerButton::Vessels:
+            viewerVesselPreset_ = (viewerVesselPreset_ + 1) % viewerVesselPresets.size();
+            break;
+        case ViewerButton::ZoomOut:
+        case ViewerButton::ZoomIn: {
+            const float step = *update.button == ViewerButton::ZoomIn ? 1.0f : -1.0f;
+            viewerZoom_ = std::clamp((std::round(viewerZoom_ * 10) + step) / 10,
+                                     viewerMinimumZoom, viewerMaximumZoom);
+            updateViewerVolumePose(*volume_);
+            break;
+        }
+        case ViewerButton::RotateX:
+        case ViewerButton::RotateY:
+        case ViewerButton::RotateZ: {
+            const auto axis = static_cast<std::size_t>(*update.button) - static_cast<std::size_t>(ViewerButton::RotateX);
+            viewerRotation_ = viewerHandRotationStep(volume_->table, viewerRotation_, axis);
+            updateViewerVolumePose(*volume_);
+            break;
+        }
+        default:
+            applyViewerVolumeButton(*update.button, head);
+            break;
+    }
+    return false;
+}
+
+bool VulkanRenderer::applyViewerVolumeButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head) {
+    switch (button) {
+        case ViewerButton::Reset:
+            resetViewerPlacement(head);
+            return true;
+        case ViewerButton::Skin:
+            viewerSkinEnabled_ = !viewerSkinEnabled_;
+            break;
+        case ViewerButton::VoiOnly: {
+            const auto placement = viewerVoiTablePose(head, volume_->table, *volume_->voi, volume_->extentMetres);
+            if (placement) {
+                localFromTable_ = *placement;
+                viewerZoom_ = viewerVoiOnlyZoom;
+                viewerRotation_ = viewerVoiUprightRotation;
+                viewerSkinEnabled_ = false;
+                viewerVolumeGrab_ = {};
+                viewerVoiGrab_ = {};
+                viewerHandInteraction_ = {};
+                voiFrameStyle_ = VoiFrameStyle::Idle;
+                updateViewerVolumePose(*volume_);
+            }
+            return true;
+        }
+        default:
+            break;
+    }
+    return false;
+}
+
 void VulkanRenderer::resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head) {
     const auto placement = viewerTablePose(head, volume_->table, volume_->extentMetres);
     if (!placement) {
@@ -466,6 +621,7 @@ void VulkanRenderer::resetViewerPlacement(const Transform<LocalSpace, HeadSpace>
     viewerSkinEnabled_ = true;
     viewerVolumeGrab_ = {};
     viewerVoiGrab_ = {};
+    viewerHandInteraction_ = {};
     voiFrameStyle_ = VoiFrameStyle::Idle;
     if (volume_->voi) {
         const auto [width, height, depth] = volume_->voi->dimensions;
@@ -480,6 +636,11 @@ void VulkanRenderer::cancelViewerInteraction() {
     viewerButtonTriggers_ = {};
     viewerVolumeGrab_ = {};
     viewerVoiGrab_ = {};
+    viewerHandInteraction_ = {};
+    viewerHandMenuGesture_ = {};
+    viewerWristMenuGesture_ = {};
+    localFromWristMenu_.reset();
+    viewerHandMenuVisible_ = false;
     voiFrameStyle_ = VoiFrameStyle::Idle;
 }
 
@@ -837,13 +998,29 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
             draw();
             range.count = static_cast<uint32_t>(vertices.size()) - range.first;
         };
+        appendRange(geometry->handStatus, [&] {
+            const bool loading = dicomImportInProgress(status);
+            const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO DICOM LOADED";
+            addResearchStatus(vertices, !loading && volume ? 0.11f : -0.17f, loading ? "" : loaded,
+                              {}, dicomStatusLabel(status), progressPercent);
+        });
         for (std::size_t button = 0; button < geometry->buttons.size(); ++button) {
             auto& variants = geometry->buttons[button];
             for (std::size_t state = 0; state < variants.size(); ++state) {
                 appendRange(variants[state], [&] {
-                    addViewerButton(vertices, static_cast<ViewerButton>(button), (state & 2) != 0, (state & 1) != 0);
+                    addViewerButton(vertices, static_cast<ViewerButton>(button), (state & 2) != 0, (state & 1) != 0,
+                                    volumeOptions_.hybrid);
+                });
+                appendRange(geometry->wristButtons[button][state], [&] {
+                    addViewerButton(vertices, static_cast<ViewerButton>(button), (state & 2) != 0, (state & 1) != 0,
+                                    volumeOptions_.hybrid, true, true);
                 });
             }
+        }
+        for (std::size_t state = 0; state < geometry->controllerResetButtons.size(); ++state) {
+            appendRange(geometry->controllerResetButtons[state], [&] {
+                addViewerButton(vertices, ViewerButton::Reset, false, state != 0, volumeOptions_.hybrid, false);
+            });
         }
         for (std::size_t state = 0; state < geometry->aimBeams.size(); ++state) {
             appendRange(geometry->aimBeams[state], [&] {
@@ -851,17 +1028,46 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
                 addBox(vertices, {-0.0015f, -0.0015f, -1.0f}, {0.0015f, 0.0015f, 0.0f}, color);
             });
         }
+        appendRange(geometry->aimPoint, [&] {
+            addBox(vertices, {-0.005f, -0.005f, -0.005f}, {0.005f, 0.005f, 0.005f}, {1.0f, 0.80f, 0.26f});
+        });
+        for (const bool hands : {false, true}) {
+            for (std::size_t preset = 0; preset < viewerVesselPresets.size(); ++preset) {
+                appendRange(geometry->vesselLabels[hands][preset], [&] {
+                    const auto bounds = viewerButtons[static_cast<std::size_t>(ViewerButton::Vessels)];
+                    const auto [low, high, shaded] = viewerVesselPresets[preset];
+                    std::string label;
+                    if (preset == 0) {
+                        label = hands ? "HU PRESET AUS" : "Y VESSELS OFF";
+                    } else {
+                        label = shaded ? "SOFT " + std::to_string(low) + "+ HU" :
+                            std::to_string(low) + "-" + std::to_string(high) + " HU";
+                        if (!hands) {
+                            label.insert(0, "Y ");
+                        }
+                    }
+                    addStatusLine(vertices, label, bounds.top - 0.009f, {0.64f, 0.87f, 1.0f}, bounds.centerX,
+                                  viewerButtonsZ + 0.002f, 0.006f);
+                });
+            }
+        }
         for (std::size_t preset = 0; preset < viewerVesselPresets.size(); ++preset) {
-            appendRange(geometry->vesselLabels[preset], [&] {
-                constexpr float top = 0.051f;
-                addRectangle(vertices, -0.164f, top, 0.328f, 0.042f, viewerButtonsZ,
-                             {0.018f, 0.022f, 0.038f});
+            appendRange(geometry->wristVesselLabels[preset], [&] {
+                const auto bounds = viewerWristButtons[static_cast<std::size_t>(ViewerButton::Vessels)];
                 const auto [low, high, shaded] = viewerVesselPresets[preset];
-                const std::string label = preset == 0 ? "Y VESSELS OFF" : shaded ?
-                    "Y SOFT " + std::to_string(low) + "+ HU" :
-                    "Y " + std::to_string(low) + "-" + std::to_string(high) + " HU";
-                addStatusLine(vertices, label, top - 0.006f, {0.64f, 0.87f, 1.0f}, 0.0f,
-                              viewerButtonsZ + 0.002f, 0.006f);
+                const auto label = preset == 0 ? std::string{"HU AUS"} : shaded ? std::to_string(low) + "+ HU" :
+                    std::to_string(low) + "-" + std::to_string(high) + " HU";
+                constexpr float pixel = 0.0023f;
+                addStatusLine(vertices, label, (bounds.top + bounds.bottom + 5 * pixel) / 2,
+                              {0.64f, 0.87f, 1.0f}, bounds.centerX, viewerWristMenuZ + 0.002f, pixel);
+            });
+        }
+        for (std::size_t tenth = 0; tenth < geometry->zoomLabels.size(); ++tenth) {
+            appendRange(geometry->zoomLabels[tenth], [&] {
+                const std::size_t zoom = tenth + 5;
+                const auto label = std::to_string(zoom / 10) + "." + std::to_string(zoom % 10) + "X";
+                addStatusLine(vertices, label, -0.034f, {0.64f, 0.87f, 1.0f}, 0,
+                              viewerButtonsZ + 0.002f, 0.007f);
             });
         }
     }
@@ -1125,15 +1331,21 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
         drawScene(clipFromLocal.matrix);
     }
 
-    const bool showHud = !showViewer || viewerHudVisible_;
-    if (showHud) {
+    const auto hud = viewerHud();
+    const bool showHud = !showViewer || hud.visible;
+    const bool showViewerControls = showViewer && !dicomImportInProgress(dicomImportStatus_);
+    if (showHud || (showViewerControls && hud.hands)) {
         bindGeometry();
         const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
         const VkClearRect statusArea{area, 0, 1};
         vkCmdClearAttachments(commands_, 1, &statusDepth, 1, &statusArea);
+    }
+    if (showHud) {
         vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                            sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
-        vkCmdDraw(commands_, geometry_->statusVertices, 1, geometry_->sceneVertices, 0);
+        const auto status = hud.hands ? geometry_->handStatus :
+            Geometry::Range{geometry_->sceneVertices, geometry_->statusVertices};
+        vkCmdDraw(commands_, status.count, 1, status.first, 0);
         if (headFromDirectionArrow_ && geometry_->directionVertices != 0) {
             const auto clipFromArrow = multiply(clipFromHead, *headFromDirectionArrow_);
             vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
@@ -1142,32 +1354,66 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                       geometry_->sceneVertices + geometry_->statusVertices, 0);
         }
     }
-    if (showHud && showViewer && !dicomImportInProgress(dicomImportStatus_)) {
-        if (volumePlaced) {
+    if (showViewerControls && (showHud || hud.hands)) {
+        const auto buttonHovered = [this](ViewerButton button) {
+            return std::ranges::any_of(viewerAims_, [button](const auto& aim) {
+                return aim && aim->button && aim->button->button == button;
+            });
+        };
+        const auto buttonSelected = [this](ViewerButton button) {
+            return (button == ViewerButton::Skin && viewerSkinEnabled_) ||
+                   (button == ViewerButton::Move && viewerHandInteraction_.moveArmed());
+        };
+        vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                           sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
+        for (std::size_t index = 0; index < geometry_->buttons.size(); ++index) {
+            const auto button = static_cast<ViewerButton>(index);
+            if (!hud.shows(button)) {
+                continue;
+            }
+            const bool hovered = !localFromWristMenu_ && buttonHovered(button);
+            const bool selected = buttonSelected(button);
+            const auto range = button == ViewerButton::Reset && !hud.hands ? geometry_->controllerResetButtons[hovered]
+                : geometry_->buttons[index][2 * selected + hovered];
+            vkCmdDraw(commands_, range.count, 1, range.first, 0);
+        }
+        if (showHud && volumePlaced) {
+            if (!hud.hands) {
+                const auto base = geometry_->buttons[static_cast<std::size_t>(ViewerButton::Vessels)][0];
+                vkCmdDraw(commands_, base.count, 1, base.first, 0);
+            }
+            const auto label = geometry_->vesselLabels[hud.hands][viewerVesselPreset_];
+            vkCmdDraw(commands_, label.count, 1, label.first, 0);
+            if (hud.hands) {
+                const auto zoomLabel = geometry_->zoomLabels[std::lround(10 * viewerZoom_) - 5];
+                vkCmdDraw(commands_, zoomLabel.count, 1, zoomLabel.first, 0);
+            }
+        }
+        if (hud.hands && localFromWristMenu_) {
+            const auto clipFromMenu = multiply(clipFromLocal, *localFromWristMenu_);
             vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
-                               sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
-            for (std::size_t index = 0; index < geometry_->buttons.size(); ++index) {
+                               sizeof(ColumnMajorMatrix), clipFromMenu.matrix.data());
+            for (std::size_t index = 0; index < geometry_->wristButtons.size(); ++index) {
                 const auto button = static_cast<ViewerButton>(index);
-                const bool skinAvailable = volume_->envelopeSurface.has_value();
-                if (!viewerButtonAvailable(button, skinAvailable, volume_->voi.has_value())) {
-                    continue;
+                if (viewerWristShows(hud, button)) {
+                    const auto range = geometry_->wristButtons[index][2 * buttonSelected(button) +
+                                                                     buttonHovered(button)];
+                    vkCmdDraw(commands_, range.count, 1, range.first, 0);
                 }
-                const bool hovered = std::any_of(viewerAims_.begin(), viewerAims_.end(), [button](const auto& aim) {
-                    return aim && aim->button && aim->button->button == button;
-                });
-                const bool selected = button == ViewerButton::Skin && viewerSkinEnabled_;
-                const auto range = geometry_->buttons[index][2 * selected + hovered];
+            }
+            if (volumePlaced) {
+                const auto range = geometry_->wristVesselLabels[viewerVesselPreset_];
                 vkCmdDraw(commands_, range.count, 1, range.first, 0);
             }
-            const auto label = geometry_->vesselLabels[viewerVesselPreset_];
-            vkCmdDraw(commands_, label.count, 1, label.first, 0);
         }
         for (const auto& aim : viewerAims_) {
             if (!aim) {
                 continue;
             }
             float distance = viewerAimRangeMetres;
-            if (aim->button) {
+            if (hud.hands) {
+                distance = aim->handHitDistance.value_or(distance);
+            } else if (aim->button) {
                 distance = aim->button->distanceMetres;
             } else if (volumePlaced && volume_->voi) {
                 distance = volume_->voi->aimDistance(multiply(volume_->volumeFromLocal, aim->localFromAim),
@@ -1180,8 +1426,19 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
             const auto clipFromBeam = multiply(clipFromLocal, beam);
             vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                                sizeof(ColumnMajorMatrix), clipFromBeam.matrix.data());
-            const auto range = geometry_->aimBeams[aim->button.has_value()];
+            const auto range = geometry_->aimBeams[aim->button || aim->handHitDistance];
             vkCmdDraw(commands_, range.count, 1, range.first, 0);
+            if (aim->handHitDistance) {
+                auto point = aim->localFromAim;
+                for (std::size_t row = 0; row < 3; ++row) {
+                    point.matrix[12 + row] -= point.matrix[8 + row] * std::max(0.0f, distance - 0.008f);
+                }
+                const auto clipFromPoint = multiply(clipFromLocal, point);
+                vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                                   sizeof(ColumnMajorMatrix), clipFromPoint.matrix.data());
+                const auto marker = geometry_->aimPoint;
+                vkCmdDraw(commands_, marker.count, 1, marker.first, 0);
+            }
         }
     }
 
