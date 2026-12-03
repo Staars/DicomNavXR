@@ -46,7 +46,7 @@ with the large imported dataset before testing markers on the headset.
 
 ### Next viewer test · CT on a table
 
-1. Display the approved CT series with direct volume rendering. Start
+1. Display the selected local CT series with direct volume rendering. Start
    at volume factor 2, 25% render resolution and 72 Hz. Prior immersive
    confirmation covers MIP. Evaluate the transfer function separately on
    the device. While loading, show only the imported volume and status.
@@ -75,7 +75,7 @@ with the large imported dataset before testing markers on the headset.
 
 1. The Mac generates a validated, simplified skin mesh and a package of
    unchanged HU blocks, optional lower resolutions and occupancy data
-   from the approved local series. The mesh and voxels share the same LPS
+   from the selected local series. The mesh and voxels share the same LPS
    geometry in millimeters and refer to the validated source grid. The
    separately exported DICOM crops currently receive new reference UIDs.
    For the hybrid path a shared package explicitly carries the transform
@@ -86,15 +86,10 @@ with the large imported dataset before testing markers on the headset.
    continues to use the OpenXR-recommended resolution per eye. For
    compositing, exclude the front skin surface within the active window
    or test depth order and transparency separately.
-3. For the first wireless run, transfer a local package using Wi-Fi ADB
-   on the local Mac–Quest network and prefetch contiguous neighboring
-   blocks. The view stays interactive with data already loaded if the
-   connection drops. Missing blocks remain visibly empty until the
-   correct data arrive. Use a synthetic dataset for the first package
-   test. The APK retains its existing permissions.
-   [Android wireless debugging](https://developer.android.com/tools/adb#wireless)
-   · [Android local network permissions](https://developer.android.com/privacy-and-security/local-network-permission)
-   · [macOS local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+3. Use the [local package transfer](#mac-preparation-and-local-quest-package-loading).
+   For future block-based loading, prefetch contiguous neighboring blocks.
+   The view stays interactive with data already loaded if the connection
+   drops. Missing blocks remain visibly empty until the correct data arrive.
 4. Compare the same selected vessel segment for a clear path, identifiable
    branches, correct placement relative to the body surface as the window
    moves, smooth stereo and absence of visible block seams. Measure GPU
@@ -114,16 +109,35 @@ testing on the synthetic phantom.
    and optional shell into a versioned `.lvrct` file. Quest loads the
    package through the shared Vulkan upload path. The direct DICOM path
    remains available. [Package architecture](ARCHITECTURE.md#local-ct-package-from-the-mac)
-2. The debug path transfers complete packages through USB ADB or Wi-Fi ADB
-   on the local Mac–Quest network. Classic Wi-Fi ADB is supported. Paired
-   Wi-Fi ADB with TLS is an option when available. Additional transfer
-   authentication and encryption are optional. Standard ADB device
-   authorization still applies. The app stores the active and previous
-   generations locally. Device acceptance includes offline cold start,
-   recovery, damaged packages and interrupted transfers.
+2. Connect the Quest over USB, authorize ADB on the headset and send the
+   first package from MLX_DCM. The first successful USB transfer enrolls
+   that headset automatically for later wireless sends on the local
+   Mac–Quest network. MLX_DCM sends complete packages through the Mac's ADB
+   server to the Quest's system ADB daemon (`adbd`). The viewer APK needs
+   no network permission.
+   - When the headset supports Wireless debugging and is already paired
+     with the Mac, use its TLS transport. ADB discovers the connection
+     endpoint through mDNS. MLX_DCM checks that the wireless endpoint
+     belongs to the enrolled headset and prefers USB when both links are
+     available.
+   - To use classic Wi-Fi ADB on a trusted local network, opt in while the
+     enrolled Quest is connected over USB. MLX_DCM reads the headset's
+     local Wi-Fi address through USB, tells `adbd` to listen on TCP port
+     5555 and connects to that address. Classic ADB uses standard ADB
+     authorization over an unencrypted transport. MLX_DCM verifies the
+     enrolled headset's identity again after reconnecting. Repeat classic
+     setup over USB if its local Wi-Fi address changes.
+   - The app stores the active and previous package generations locally.
+     Verify automatic enrollment on the first successful USB send and
+     package delivery with the cable unplugged. Device acceptance also
+     covers offline cold start, recovery, damaged packages and interrupted
+     transfers that preserve the active generation.
+
    [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
+   · [ADB Wi-Fi architecture](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/adb_wifi.md)
+   · [macOS local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 3. Check HU, LPS orientation, physical scale, VOI and shell placement
-   against synthetic references. Then compare a local approved research
+   against synthetic references. Compare rendering performance with a local
    series at the same VOI size, preset and native eye resolution. Record
    time to a visible VOI, GPU time per stereo frame, dropped frames and
    memory use. Switching the default and adding a later release transfer
