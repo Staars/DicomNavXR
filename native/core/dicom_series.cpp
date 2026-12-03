@@ -1,4 +1,4 @@
-#if LIVERNAV_ENABLE_DICOM
+#if DICOMNAV_ENABLE_DICOM
 #include <dcmtk/config/osconfig.h>
 #include <dcmtk/dcmdata/dctk.h>
 #include <dcmtk/dcmdata/dcvrui.h>
@@ -7,7 +7,7 @@
 
 #include "dicom_series.hpp"
 
-#if LIVERNAV_ENABLE_DICOM
+#if DICOMNAV_ENABLE_DICOM
 #include "dicom_validation.hpp"
 #include "volume.hpp"
 
@@ -21,7 +21,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace liver {
+namespace dicomnav {
 namespace {
 
 struct SeriesIdentity {
@@ -70,6 +70,12 @@ std::optional<std::string> string_value(DcmItem& item, const DcmTagKey& tag, Dcm
         return std::nullopt;
     }
     return std::string(text.c_str(), text.size());
+}
+
+bool is_synthetic_fixture(DcmItem& dataset) {
+    const auto id = string_value(dataset, DCM_PatientID, EVR_LO);
+    return (id == "DICOMNAVXR-TEST" || id == "LIVERNAVXR-TEST") &&
+           string_value(dataset, DCM_PatientName, EVR_PN) == "SYNTHETIC^PHANTOM";
 }
 
 template <std::size_t N>
@@ -238,9 +244,7 @@ DicomImportResult load_series(std::span<const std::filesystem::path> files,
             return failed("Missing or invalid Study, Series or Frame of Reference UID.");
         }
         if ((!expected_series.uid.empty() && *series != expected_series.uid) ||
-            (expected_series.synthetic_only &&
-             (string_value(dataset, DCM_PatientName, EVR_PN) != "SYNTHETIC^PHANTOM" ||
-              string_value(dataset, DCM_PatientID, EVR_LO) != "LIVERNAVXR-TEST"))) {
+            (expected_series.synthetic_only && !is_synthetic_fixture(dataset))) {
             return failed("The CT series does not match the hybrid envelope.");
         }
         const SeriesIdentity identity{*study, *series, *frame};
@@ -331,14 +335,14 @@ DicomImportResult import_dicom_series(std::span<const std::filesystem::path> fil
     }
 }
 
-}  // namespace liver
+}  // namespace dicomnav
 #else
-namespace liver {
+namespace dicomnav {
 
 DicomImportResult import_dicom_series(std::span<const std::filesystem::path>, DicomGeometryCallback,
                                      const DicomProgressCallback&, DicomSeriesMatch, DicomHuStorage) {
     return {std::nullopt, "DICOM import is unavailable in this build."};
 }
 
-}  // namespace liver
+}  // namespace dicomnav
 #endif

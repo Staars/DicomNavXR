@@ -15,7 +15,7 @@ def rejected(tool, expected, *args):
 
 def main():
     tool, verifier, fixtures = map(Path, sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="livernav-roi-test-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dicomnav-roi-test-") as temporary:
         work = Path(temporary)
         manual = work / "manual"
         centered = work / "centered"

@@ -9,7 +9,7 @@
 #include <optional>
 #include <string>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 enum class DicomImportStatus {
     // Values sent by MainActivity.reportDicomPickerStatus.
@@ -60,7 +60,7 @@ struct CtPackageImport {
 class DicomInbox {
 public:
     struct Import {
-        liver::DicomVolume volume;
+        dicomnav::DicomVolume volume;
         std::optional<TissueBounds> tissueBounds;
         bool trialRoi;
         std::optional<HybridEnvelope> envelope;
@@ -73,7 +73,7 @@ public:
         std::optional<Import> import;
     };
 
-    DicomInbox(jobject activity, uint32_t reductionFactor, liver::DicomReductionFilter reductionFilter);
+    DicomInbox(jobject activity, uint32_t reductionFactor, dicomnav::DicomReductionFilter reductionFilter);
     ~DicomInbox();
     DicomInbox(const DicomInbox&) = delete;
     DicomInbox& operator=(const DicomInbox&) = delete;
@@ -92,7 +92,7 @@ public:
 private:
     jobject activity_;
     const uint32_t reductionFactor_;
-    const liver::DicomReductionFilter reductionFilter_;
+    const dicomnav::DicomReductionFilter reductionFilter_;
     uint64_t generation_ = 0;
     DicomImportStatus status_ = DicomImportStatus::Idle;
     int progressPercent_ = -1;
@@ -103,10 +103,10 @@ bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request);
 bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package);
 bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed);
 bool openDicomPicker(JNIEnv* env, jobject activity);
-#if LIVERNAV_CT_TRIAL_ENABLED
+#if DICOMNAV_CT_TRIAL_ENABLED
 bool startStagedDicomRoi(JNIEnv* env, jobject activity);
 bool startStagedHybrid(JNIEnv* env, jobject activity);
 #endif
 void showDicomUploadError(JNIEnv* env, jobject activity);
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

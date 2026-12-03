@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace liver {
+namespace dicomnav {
 namespace {
 
 struct AxisBin {
@@ -103,4 +103,4 @@ DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, Dico
     return {geometry, std::move(samples), volume.hu_transform};
 }
 
-}  // namespace liver
+}  // namespace dicomnav

@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 void VulkanRenderer::createDevice(XrInstance instance, XrSystemId system) {
     const auto getRequirements = xrFunction<PFN_xrGetVulkanGraphicsRequirements2KHR>(
@@ -37,7 +37,7 @@ void VulkanRenderer::createDevice(XrInstance instance, XrSystemId system) {
     }
 
     VkApplicationInfo appInfo{.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    appInfo.pApplicationName = "LiverNavXR";
+    appInfo.pApplicationName = "DicomNavXR";
     appInfo.applicationVersion = 1;
     appInfo.apiVersion = apiVersion;
     VkInstanceCreateInfo vkInstanceInfo{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -86,4 +86,4 @@ void VulkanRenderer::createDevice(XrInstance instance, XrSystemId system) {
     createCommandResources();
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

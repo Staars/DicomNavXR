@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -52,7 +52,7 @@ struct LaunchOptions {
     uint32_t dicomVolumeFactor = 1;
 
     bool dicomPickerEnabled() const {
-        return LIVERNAV_DICOM_ENABLED && !stereoTest;
+        return DICOMNAV_DICOM_ENABLED && !stereoTest;
     }
 
     bool ctPackagesEnabled() const {
@@ -125,7 +125,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         std::pair{"volume_transfer", &LaunchOptions::volumeTransfer},
         std::pair{"volume_mip", &LaunchOptions::volumeMip},
         std::pair{"volume_clip", &LaunchOptions::volumeClip},
-#if LIVERNAV_CT_TRIAL_ENABLED
+#if DICOMNAV_CT_TRIAL_ENABLED
         std::pair{"load_staged_roi", &LaunchOptions::loadStagedRoi},
         std::pair{"load_staged_hybrid", &LaunchOptions::loadStagedHybrid},
 #endif
@@ -166,7 +166,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         }
         return value;
     };
-    const bool useTrialDefaults = LIVERNAV_CT_TRIAL_ENABLED && options.dicomPickerEnabled();
+    const bool useTrialDefaults = DICOMNAV_CT_TRIAL_ENABLED && options.dicomPickerEnabled();
     options.loadStagedRoi = useTrialDefaults && options.loadStagedRoi;
     const jint defaultDicomFactor = options.loadStagedHybrid ? 1 :
                                    options.loadStagedRoi ? 2 : useTrialDefaults ? 16 : 1;
@@ -187,7 +187,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         options.renderScalePercent > maxRenderScalePercent) {
         throw std::runtime_error("render_scale_percent must be between 20 and 100");
     }
-    if (!liver::valid_dicom_reduction_factor(options.dicomVolumeFactor)) {
+    if (!dicomnav::valid_dicom_reduction_factor(options.dicomVolumeFactor)) {
         throw std::runtime_error("dicom_volume_factor must be 1, 2, 4, 8 or 16");
     }
     if (options.loadStagedHybrid &&
@@ -200,8 +200,8 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
 
 bool showFailure(JNIEnv* env, jobject activity, const char* details) {
     const std::string message =
-        "Der XR-Modus konnte nicht gestartet oder fortgesetzt werden. "
-        "Schließe LiverNavXR und starte die App erneut.\n\n" + std::string(details);
+        "XR mode could not start or resume. "
+        "Close DicomNavXR and open it again.\n\n" + std::string(details);
     const jclass activityClass = env->GetObjectClass(activity);
     const jmethodID show = env->GetMethodID(activityClass, "showStartupError", "(Ljava/lang/String;)V");
     env->DeleteLocalRef(activityClass);
@@ -549,7 +549,7 @@ void XrApp::initializeInstance() {
         [](uint32_t capacity, uint32_t* count, XrExtensionProperties* data) {
             const XrResult result = xrEnumerateInstanceExtensionProperties(nullptr, capacity, count, data);
             if (result == XR_ERROR_RUNTIME_UNAVAILABLE) {
-                throw std::runtime_error("Android meldet keine verfügbare OpenXR-Laufzeit "
+                throw std::runtime_error("Android reports no available OpenXR runtime "
                                          "(XR_ERROR_RUNTIME_UNAVAILABLE).");
             }
             return result;
@@ -566,8 +566,8 @@ void XrApp::initializeInstance() {
     };
     for (const char* extension : enabled) {
         if (!available(extension)) {
-            throw std::runtime_error(std::string("Die OpenXR-Laufzeit benötigt die Erweiterung ") +
-                                     extension + " für diese App.");
+            throw std::runtime_error(std::string("The OpenXR runtime needs the ") +
+                                     extension + " extension to run this app.");
         }
     }
     if (!options_.stereoTest) {
@@ -618,7 +618,7 @@ void XrApp::initializeInstance() {
     androidInfo.applicationActivity = activity_->clazz;
     XrInstanceCreateInfo info{.type = XR_TYPE_INSTANCE_CREATE_INFO};
     info.next = &androidInfo;
-    constexpr char name[] = "LiverNavXR";
+    constexpr char name[] = "DicomNavXR";
     std::copy(std::begin(name), std::end(name), info.applicationInfo.applicationName);
     info.applicationInfo.applicationVersion = 1;
     // Meta applies the hand aim and joint-location flag corrections at API version 1.1.49.
@@ -675,7 +675,7 @@ std::vector<XrViewConfigurationView> XrApp::initializeSystem() {
             return xrEnumerateViewConfigurations(instance_, system_, capacity, count, data);
         });
     if (std::find(configs.begin(), configs.end(), stereo) == configs.end()) {
-        throw std::runtime_error("Die OpenXR-Laufzeit meldet keine primäre Stereo-Ansicht.");
+        throw std::runtime_error("The OpenXR runtime reports no primary stereo view configuration.");
     }
     const auto blendModes = enumerate<XrEnvironmentBlendMode>(
         instance_, "xrEnumerateEnvironmentBlendModes",
@@ -683,7 +683,7 @@ std::vector<XrViewConfigurationView> XrApp::initializeSystem() {
             return xrEnumerateEnvironmentBlendModes(instance_, system_, stereo, capacity, count, data);
         });
     if (std::find(blendModes.begin(), blendModes.end(), opaque) == blendModes.end()) {
-        throw std::runtime_error("Die OpenXR-Laufzeit meldet keinen opaken Stereo-Kompositionsmodus.");
+        throw std::runtime_error("The OpenXR runtime reports no opaque stereo blend mode.");
     }
     if (passthroughAllowed_) {
         XrSystemPassthroughPropertiesFB feature{.type = XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB};
@@ -703,7 +703,7 @@ std::vector<XrViewConfigurationView> XrApp::initializeSystem() {
         },
         XrViewConfigurationView{.type = XR_TYPE_VIEW_CONFIGURATION_VIEW});
     if (views.size() != eyeCount) {
-        throw std::runtime_error("Die OpenXR-Laufzeit meldet eine unerwartete Anzahl Stereo-Ansichten.");
+        throw std::runtime_error("The OpenXR runtime reports an unexpected number of stereo views.");
     }
     return views;
 }
@@ -1227,7 +1227,7 @@ void XrApp::openRequestedDicom(JNIEnv* env, const DicomInbox& inbox) {
         return;
     }
     bool opened = false;
-#if LIVERNAV_CT_TRIAL_ENABLED
+#if DICOMNAV_CT_TRIAL_ENABLED
     if (options_.loadStagedHybrid) {
         opened = startStagedHybrid(env, activity_->clazz);
     } else
@@ -1589,7 +1589,7 @@ bool XrApp::pollEvents() {
         checkXr(instance_, result, "xrPollEvent");
         switch (event.type) {
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
-                throw std::runtime_error("Die OpenXR-Laufzeit wurde beendet.");
+                throw std::runtime_error("The OpenXR runtime ended.");
             case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
                 const auto& changed = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
                 if (changed.session != session_) {
@@ -1628,7 +1628,7 @@ bool XrApp::pollEvents() {
                         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR session EXITING");
                         return false;
                     case XR_SESSION_STATE_LOSS_PENDING:
-                        throw std::runtime_error("Die OpenXR-Sitzung wurde von der Laufzeit beendet.");
+                        throw std::runtime_error("The OpenXR runtime ended the session.");
                     default:
                         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR session state: %d", changed.state);
                         break;
@@ -1829,7 +1829,7 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     }
     checkXr(instance_, ended, "xrEndFrame");
     if (lossPending || ended == XR_SESSION_LOSS_PENDING) {
-        throw std::runtime_error("Die OpenXR-Sitzung wurde von der Laufzeit beendet.");
+        throw std::runtime_error("The OpenXR runtime ended the session.");
     }
     if (!options_.stereoTest) {
         const auto cpuWallEnd = FrameClock::now();
@@ -1855,10 +1855,10 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
 }
 
 }  // namespace
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr
 
 extern "C" void android_main(android_app* app) {
-    using namespace livernav::xr;
+    using namespace dicomnav::xr;
     JNIEnv* env = nullptr;
     JavaVM* vm = app->activity->vm;
     if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
@@ -1887,14 +1887,14 @@ extern "C" void android_main(android_app* app) {
         std::optional<DicomInbox> dicomInbox;
         if (options.viewerEnabled()) {
             const bool transfer = options.volumeRenderOptions().transfer;
-            const auto filter = transfer ? liver::DicomReductionFilter::Mean
-                                         : liver::DicomReductionFilter::Maximum;
+            const auto filter = transfer ? dicomnav::DicomReductionFilter::Mean
+                                         : dicomnav::DicomReductionFilter::Maximum;
             dicomInbox.emplace(app->activity->clazz, options.dicomVolumeFactor, filter);
             if (options.dicomVolumeFactor != 1 || options.loadStagedRoi) {
                 __android_log_print(ANDROID_LOG_INFO, logTag, "M3 dicom_volume_factor=%u filter=%s",
                                     options.dicomVolumeFactor, transfer ? "mean" : "maximum");
             }
-#if LIVERNAV_CT_TRIAL_ENABLED
+#if DICOMNAV_CT_TRIAL_ENABLED
             if (options.loadStagedRoi || options.loadStagedHybrid) {
                 DicomInbox::reportPickerStatus(env, app->activity->clazz, DicomImportStatus::Staging);
                 const bool started = options.loadStagedHybrid ?

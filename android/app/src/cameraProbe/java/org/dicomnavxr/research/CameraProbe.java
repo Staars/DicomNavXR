@@ -1,4 +1,4 @@
-package org.livernavxr.research;
+package org.dicomnavxr.research;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -42,7 +42,7 @@ import java.util.function.IntConsumer;
 
 /** One camera burst. AprilTag detection runs separately from camera and lifecycle callbacks. */
 final class CameraProbe {
-    static final String TAG = "LiverNavXR-Camera";
+    static final String TAG = "DicomNavXR-Camera";
     private static final CameraCharacteristics.Key<Integer> SOURCE =
             new CameraCharacteristics.Key<>("com.meta.extra_metadata.camera_source", int.class);
     private static final CameraCharacteristics.Key<Integer> POSITION =

@@ -8,10 +8,10 @@
 
 namespace {
 
-using namespace livernav::xr;
+using namespace dicomnav::xr;
 using namespace std::chrono_literals;
 
-constexpr liver::DicomSeriesGeometry geometry{
+constexpr dicomnav::DicomSeriesGeometry geometry{
     {112, 88, 128}, {3, 3, 4}, {30, -80, 12.5}, {0, 1, 0}, {-1, 0, 0}, {0, 0, 1},
 };
 constexpr std::array<float, 4> extent{0.336f, 0.264f, 0.512f, 0.0f};
@@ -416,7 +416,7 @@ bool checkPackage(const std::filesystem::path& directory, unsigned long resoluti
     for (const auto& entry : std::filesystem::directory_iterator(directory / "dicom")) {
         files.push_back(entry.path());
     }
-    const auto result = liver::import_dicom_series(files, nullptr, {}, envelope.seriesMatch());
+    const auto result = dicomnav::import_dicom_series(files, nullptr, {}, envelope.seriesMatch());
     if (!result.volume) {
         std::cerr << result.diagnostic << '\n';
         return false;
@@ -472,7 +472,7 @@ bool checkPackage(const std::filesystem::path& directory, unsigned long resoluti
     const std::size_t sample = 27 * resolution + offset +
                                width * (55 * resolution + offset + height * (79 * resolution + offset));
     return result.volume->hu.at(sample) == 1060 &&
-           !liver::import_dicom_series(files, nullptr, {}, {"2.25.0", true}).volume;
+           !dicomnav::import_dicom_series(files, nullptr, {}, {"2.25.0", true}).volume;
 }
 
 }  // namespace

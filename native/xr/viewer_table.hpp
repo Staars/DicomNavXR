@@ -12,7 +12,7 @@
 #include <optional>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct VolumeSpace {};
 struct TableSpace {};
@@ -161,11 +161,11 @@ inline bool adjustViewerTable(Transform<LocalSpace, TableSpace>& localFromTable,
 }
 
 struct TissueBounds {
-    liver::DicomLpsMillimeters minimum;
-    liver::DicomLpsMillimeters maximum;
+    dicomnav::DicomLpsMillimeters minimum;
+    dicomnav::DicomLpsMillimeters maximum;
 };
 
-inline std::optional<TissueBounds> sampleTissueBounds(const liver::DicomVolume& source) {
+inline std::optional<TissueBounds> sampleTissueBounds(const dicomnav::DicomVolume& source) {
     const auto [width, height, depth] = source.geometry.dimensions;
     using Index = std::uint32_t;
     if (width == 0 || height == 0 || depth == 0 || source.hu.empty()) {
@@ -248,11 +248,11 @@ inline std::optional<TissueBounds> sampleTissueBounds(const liver::DicomVolume& 
     return best;
 }
 
-inline TableDraw makeViewerTable(const liver::DicomSeriesGeometry& g,
+inline TableDraw makeViewerTable(const dicomnav::DicomSeriesGeometry& g,
                                  const std::optional<TissueBounds>& bounds, float clearanceMetres) {
     const auto last = g.voxel_center_mm(g.dimensions.x - 1, g.dimensions.y - 1, g.dimensions.z - 1);
     const auto& first = g.first_voxel_center;
-    const liver::DicomLpsMillimeters center{0.5 * (first.x + last.x), 0.5 * (first.y + last.y),
+    const dicomnav::DicomLpsMillimeters center{0.5 * (first.x + last.x), 0.5 * (first.y + last.y),
                                             0.5 * (first.z + last.z)};
     auto origin = center;
     if (bounds) {
@@ -260,7 +260,7 @@ inline TableDraw makeViewerTable(const liver::DicomSeriesGeometry& g,
                   0.5 * (bounds->minimum.z + bounds->maximum.z)};
     }
     const auto metres = [](double mm) { return static_cast<float>(mm / millimetresPerMetre); };
-    const auto directionInTable = [](liver::DicomLpsDirection d) {
+    const auto directionInTable = [](dicomnav::DicomLpsDirection d) {
         return std::array{static_cast<float>(d.x), static_cast<float>(-d.y), static_cast<float>(-d.z)};
     };
     const auto x = directionInTable(g.column_direction);
@@ -280,4 +280,4 @@ inline TableDraw makeViewerTable(const liver::DicomSeriesGeometry& g,
     return draw;
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

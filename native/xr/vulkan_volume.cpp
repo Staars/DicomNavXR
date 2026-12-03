@@ -12,7 +12,7 @@
 #include <limits>
 #include <span>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 constexpr VkFormat volumeFormat = VK_FORMAT_R16_SINT;
@@ -22,7 +22,7 @@ constexpr std::int32_t minimumSample = std::numeric_limits<std::int16_t>::min();
 constexpr std::int32_t maximumSample = std::numeric_limits<std::int16_t>::max();
 constexpr std::int16_t visibleMinimumHu = -200;
 
-std::int32_t firstMatchingSample(liver::DicomHuTransform transform, std::int16_t threshold, bool inclusive) {
+std::int32_t firstMatchingSample(dicomnav::DicomHuTransform transform, std::int16_t threshold, bool inclusive) {
     std::int32_t lower = minimumSample;
     std::int32_t upper = maximumSample + 1;
     // The affine mapping is strictly increasing. Use quotient and remainder so
@@ -68,7 +68,7 @@ VulkanRenderer::Volume::~Volume() {
     }
 }
 
-void VulkanRenderer::createVolumeUniform(Volume& volume, liver::DicomHuTransform huTransform) {
+void VulkanRenderer::createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform) {
     // Anchor the shader conversion at the sample nearest 0 HU to avoid
     // subtracting large rounded values near the display windows.
     const auto zero = firstMatchingSample(huTransform, 0, true);
@@ -118,7 +118,7 @@ void VulkanRenderer::createVolumeUniform(Volume& volume, liver::DicomHuTransform
     vkUnmapMemory(device_, volume.uniformMemory);
 }
 
-void VulkanRenderer::createVolumeTextures(Volume& volume, liver::Extent3u dimensions) {
+void VulkanRenderer::createVolumeTextures(Volume& volume, dicomnav::Extent3u dimensions) {
     const VkExtent3D extent{dimensions.x, dimensions.y, dimensions.z};
     const uint64_t voxelBytes = uint64_t{extent.width} * extent.height * extent.depth * sizeof(int16_t);
 
@@ -190,7 +190,7 @@ void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
     texture.view = createImageView(texture.image, volumeFormat, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
 }
 
-void VulkanRenderer::uploadVolume(Volume& volume, liver::Extent3u dimensions,
+void VulkanRenderer::uploadVolume(Volume& volume, dicomnav::Extent3u dimensions,
                                   std::span<const int16_t> voxels,
                                   const std::function<void(int)>& reportProgress) {
     const auto start = std::chrono::steady_clock::now();
@@ -368,4 +368,4 @@ void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
     vkUpdateDescriptorSets(device_, static_cast<uint32_t>(updates.size()), updates.data(), 0, nullptr);
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

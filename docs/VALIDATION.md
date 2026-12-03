@@ -1,43 +1,54 @@
-# Verifikation und Validierung
-Host: Speicherarithmetik, später Koordinaten, HU, Geometrie, Fehlerfälle. Android: Build, Lifecycle, XR-Sessionverlust, Berechtigungen, Speicherknappheit. Renderer: synthetische Referenzvolumina, MPR und Skalierung gegen unabhängige Referenz prüfen. Performance: CPU/GPU-Zeiten, ausgelassene Frames, Speicher und Temperatur über längere Sitzungen protokollieren. Phantom: unabhängige Ground Truth für sichtbaren Überlagerungsfehler und TRE; unterschiedliche Blickwinkel, Entfernungen, Verdeckung und Bewegung prüfen. Fehlerverteilungen und Ausfälle berichten, keine klinischen Grenzwerte erfinden. Hardwaretests offen, bis tatsächlich durchgeführt. Testdaten und Versionen dokumentieren.
+# Verification and validation
 
-## M1 · Abnahmeprotokoll
+On the host, verify memory-size calculations, followed by coordinates, HU,
+geometry, and error cases. On Android, verify the build, lifecycle, XR
+session loss, permissions, and low-storage behavior. Compare the renderer's
+synthetic reference volumes, MPR, and scaling against an independent
+reference. Record CPU and GPU timings, missed frames, memory, and
+temperature over longer sessions. Use independent ground truth to measure
+visible overlay error and target registration error (TRE) on phantoms.
+Test different viewing angles, distances, occlusions, and motion. Report
+error distributions and failures. Avoid inventing clinical thresholds.
+Hardware tests remain open until they are performed. Document test data
+and versions.
 
-Für jeden Lauf Datum, Quellstand, Toolchain, Ergebnis und gegebenenfalls
-bereinigte Logauszüge erfassen. Bei Quest-Tests zusätzlich Horizon OS,
-OpenXR-Runtime und erkannte Extensions dokumentieren. Vor der Installation
-eine gesonderte Freigabe einholen.
+## M1 · Acceptance protocol
 
-| Prüfung | Erwartetes Ergebnis |
+For each run, record the date, source revision, toolchain, outcome, and
+sanitized log excerpts where applicable. For Quest tests, also record the
+Horizon OS version, OpenXR runtime, and detected extensions. Obtain
+separate approval before installation.
+
+| Check | Expected result |
 | --- | --- |
-| Host | CMake konfiguriert und baut den C++20-Core. CTest meldet alle vorhandenen Tests separat vom Android-Build. |
-| Android-Artefakt | Gradle erzeugt eine Debug-APK mit ARM64-Bibliotheken und beiden SPIR-V-Assets. Das APK-Manifest enthält den immersiven Launcher-Einstieg, die native Bibliothekszuordnung und die Runtime-Abfragen des Loaders. Die APK fordert keine Internetberechtigung an. |
-| Quest-Kaltstart | Aus dem Launcher erscheint die immersive Szene mit sichtbarem Forschungsstatus und korrekter Stereo-Parallaxe. Kopfbewegung verändert die Perspektive konsistent. |
-| Lifecycle | Nach Hintergrund/Vordergrund erscheint die Szene erneut. Beenden und erneuter Kaltstart führen zur selben Darstellung. Eine fehlgeschlagene Initialisierung zeigt eine verständliche Fehleranzeige. |
-| Passthrough | Bei unterstützter und verfügbarer Funktion erscheint das reale Umfeld hinter der Testszene. Der erzwungene opake Modus zeigt dieselbe Stereogeometrie vor opakem Hintergrund. |
-| Passthrough-Ausfall | Nach gestartetem Passthrough wechselt ein terminaler oder simulierter Ausfall zur opaken Szene. Die Ursache erscheint im Log. Eine Simulation und ein echtes Runtime-Ereignis getrennt ausweisen. |
+| Host | CMake configures and builds the C++20 core. CTest reports all existing tests separately from the Android build. |
+| Android artifact | Gradle produces a debug APK with ARM64 libraries and both SPIR-V assets. The APK manifest includes the immersive launcher entry point, native library mapping, and loader runtime queries. The APK requests no internet permission. |
+| Quest cold start | The immersive scene opens from the launcher with a visible research notice and correct stereo parallax. Head movements change the perspective consistently. |
+| Lifecycle | The scene returns when the app returns to the foreground. Terminating and cold-starting the app produces the same view. An initialization failure displays a clear error message. |
+| Passthrough | When supported and available, the real surroundings appear behind the test scene. Forced opaque mode displays the same stereo geometry against an opaque background. |
+| Passthrough failure | After passthrough starts, a terminal or simulated failure switches to the opaque scene. The log shows the cause. Report simulations and actual runtime events separately. |
 
-Die Ergebnisse für Android-Artefakt und Quest-Läufe in [STATUS.md](STATUS.md)
-als eigene Einträge erfassen.
+Record Android artifact and Quest run results as separate entries in
+[STATUS.md](STATUS.md).
 
-## M2 · Volumen, MPR und GPU-Baseline
+## M2 · Volume, MPR, and GPU baseline
 
-Die Quest-Vorschau in dieser Tabelle bezieht sich auf den historischen
-M2-Stand. Das Prüfverfahren für den aktuellen immersiven Viewer steht unter M3.
+The Quest preview in this table refers to the historical M2 build.
+M3 describes the verification procedure for the current immersive viewer.
 
-| Prüfung | Erwartetes Ergebnis |
+| Check | Expected result |
 | --- | --- |
-| Host-Phantom | Reproduzierbare vorzeichenbehaftete HU-Werte, getrennte mm- und XR-Maßeinheiten, korrekte Voxelreihenfolge und unabhängige Referenz für alle drei zentralen Schnitte. |
-| Android-Artefakt | ARM64-Bibliothek und vier SPIR-V-Assets. Der APK-Prüfer bestätigt außerdem das immersive Manifest und das Fehlen einer Internetberechtigung. |
-| Quest-Vorschau | Beim Kaltstart erscheinen die perspektivische MIP und die beschrifteten axialen, koronalen und sagittalen MPR-Flächen. Die drei Schnitte gegen die Host-Referenz auf Achsenorientierung, asymmetrische Strukturen und Seitenverhältnisse prüfen. Für einen pixelgenauen MIP-Vergleich braucht die Referenz dieselbe Augenpose und Projektion. |
-| Quest-Baseline | Bei 512 × 512 × 1000 Voxeln die tatsächlich zugewiesenen GPU-Bytes, CPU- und GPU-Zeiten, gemeldete Bildperiode, geschätzte Frame-Lücken und Thermalstatus aus dem Log erfassen. Messfenster, Laufzeit und Bedingungen notieren. 90 Hz sind das Ziel. |
-| M1-Regression | M1-Testszene und deren Passthrough-Fallback auf der aktualisierten APK erneut aufrufen. |
+| Host phantom | Reproducible signed HU values, separate millimeter and XR units, correct voxel order, and an independent reference for all three central slices. |
+| Android artifact | An ARM64 library and four SPIR-V assets. The APK verifier also confirms the immersive manifest and absence of internet permission. |
+| Quest preview | A cold start displays the perspective MIP and the labeled axial, coronal, and sagittal MPR planes. Compare the slices against the host reference for axis orientation, asymmetric structures, and aspect ratios. A pixel-exact MIP comparison requires the reference to use the same eye pose and projection. |
+| Quest baseline | At 512 × 512 × 1000 voxels, use the log to record allocated GPU bytes, CPU and GPU timings, reported frame period, estimated frame gaps, and thermal status. Record the measurement window, run duration, and conditions. The target is 90 Hz. |
+| M1 regression | Run the M1 test scene and its passthrough fallback again with the updated APK. |
 
-Geräteläufe und Vergleiche mit Referenzbildern separat von Host-Tests und
-Android-Cross-Build berichten. GPU- und Thermalwerte erst nach einem
-tatsächlichen Quest-Lauf eintragen.
+Report device runs and reference image comparisons separately from host
+tests and the Android cross-build. Record GPU and thermal measurements
+after an actual Quest run.
 
-### Unabhängige Host-Referenz
+### Independent host reference
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -46,26 +57,25 @@ ctest --test-dir build --output-on-failure
 build/phantom_tests --references build/m2-reference
 ```
 
-Die sechs PGM-Dateien zeigen den jeweils mittleren Schnitt (`*-mpr.pgm`)
-und eine orthographische Maximumprojektion (`*-mip.pgm`) für das
-Vorschauphantom. Die unabhängige Referenz verwendet ein ganzzahliges
-Koordinatengitter. Positive horizontale und vertikale Achsen laufen nach
-rechts und oben. Das lineare Grauwertfenster ist −200 bis +400 HU.
+The six PGM files show the center slice (`*-mpr.pgm`) and an orthographic
+maximum intensity projection (`*-mip.pgm`) for each plane of the preview
+phantom. The independent reference uses an integer coordinate grid. The
+positive horizontal and vertical axes run right and up. The linear
+grayscale window spans −200 to +400 HU.
 
-| Ebene | Rechts / oben | Pixelabstand rechts × oben |
+| Plane | Right / up | Pixel spacing, right × up |
 | --- | --- | --- |
-| Axial | +X / +Y | 3 × 2,5 mm |
-| Koronal | +X / +Z | 3 × 2 mm |
-| Sagittal | +Y / +Z | 2,5 × 2 mm |
+| Axial | +X / +Y | 3 × 2.5 mm |
+| Coronal | +X / +Z | 3 × 2 mm |
+| Sagittal | +Y / +Z | 2.5 × 2 mm |
 
-Zum Vergleich der physischen Seitenverhältnisse die Pixelabstände
-berücksichtigen. Vorschau und 500-MiB-Datensatz bilden beide
-384 × 320 × 500 mm ab.
+Account for pixel spacing when comparing physical aspect ratios. Both the
+preview and the 500 MiB dataset cover 384 × 320 × 500 mm.
 
-## M3 · DICOM-Import, Transferfunktion und Clipping
+## M3 · DICOM import, transfer function, and clipping
 
-Die Referenzserie wird ausschließlich aus synthetischen Geometrien erzeugt.
-Der Generator benötigt Python 3 und keine zusätzlichen Pakete.
+The reference series comes from synthetic geometry. The generator requires
+Python 3 and uses its standard library.
 
 ```bash
 python3 tools/make_dicom_fixture.py build/m3-fixtures/regular
@@ -73,19 +83,18 @@ python3 tools/make_dicom_fixture.py build/m3-fixtures/irregular --irregular
 python3 tools/make_dicom_fixture.py build/m3-fixtures/missing --missing-position
 ```
 
-Die reguläre Serie enthält 64 klassische CT-Einzelbilder mit 96 × 80
-Pixeln, 12 gespeicherten Bits in vorzeichenlosen 16-Bit-Wörtern und
-`HU = 2 × StoredValue − 1024`. Die Informationsobjekte verwenden
-Explicit VR Little Endian. Dateinamen und Instanznummern sind gegenüber
-der räumlichen Reihenfolge invertiert. Der erwartete erste Pixelmittelpunkt
-liegt bei (30, −80, 12,5) mm in DICOM-LPS. Die X-Achse des Voxelrasters
-zeigt nach +P, die Y-Achse nach −L und die Z-Achse nach +S. Das Raster
-misst 96 × 80 × 64 bei 4 × 3 × 5 mm Voxelabstand. In der zweiten
-Serie ist eine Schicht um 1 mm versetzt. In der dritten Serie fehlt die
-Image Position einer Schicht. Der Import muss beide Serien ablehnen.
-[DICOM-Dateiformat](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/chapter_7.html) · [DICOM-CT-Modul](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.2.html)
+The regular series has 64 classic single-frame CT images of 96 × 80
+pixels. Unsigned 16-bit words store 12 bits, and
+`HU = 2 × StoredValue − 1024`. The information objects use Explicit VR
+Little Endian. File names and instance numbers reverse the spatial order.
+The expected first pixel center is (30, −80, 12.5) mm in DICOM LPS. The
+voxel grid's X axis points toward +P, Y toward −L, and Z toward +S. The grid
+is 96 × 80 × 64 with 4 × 3 × 5 mm voxel spacing. The second series has
+one slice offset by 1 mm. A slice in the third series has no Image Position.
+The importer must reject both series.
+[DICOM file format](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/chapter_7.html) · [DICOM CT module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.2.html)
 
-| Voxelindex (X, Y, Z) | Erwartete HU |
+| Voxel index (X, Y, Z) | Expected HU |
 | --- | ---: |
 | (0, 0, 0) | −1000 |
 | (48, 40, 32) | 1200 |
@@ -93,97 +102,96 @@ Image Position einer Schicht. Der Import muss beide Serien ablehnen.
 | (70, 23, 40) | −140 |
 | (45, 35, 24) | 50 |
 
-Auf der Quest nach freigegebener Installation beim Kaltstart den leeren
-Viewer und die Hinweise **NO DICOM LOADED** und **PRESS A TO LOAD DICOM**
-prüfen. **A** am rechten Touch-Controller drücken, den Dialog abbrechen
-und den leeren Viewer nach Rückkehr prüfen. Die unregelmäßige Serie vor
-dem ersten erfolgreichen Import auswählen und die verständliche Ablehnung
-prüfen. Anschließend die reguläre Serie aus einem lokalen Unterordner
-offline laden. Die Ladeanzeige prüfen und den Kopf vor Abschluss in eine
-andere horizontale Richtung als beim Start drehen. Nach dem Upload das
-Fußende vor dem Betrachter, die Liegenoberkante unter Augenhöhe, den
-Maßstab und die sichtbare Orientierung prüfen. Nach einer Kopfdrehung soll
-die Szene am platzierten Ort stehen. Der Forschungsstatus zeigt `DICOM CT LOADED`
-und `PRESS A TO LOAD DICOM`. Die horizontale Verschiebung mit dem rechten
-Daumenstick in alle vier Richtungen prüfen. Nach einer Kopfdrehung erneut
-seitlich verschieben. Mit dem linken Stick nach links und rechts drehen.
-Anschließend nach oben vergrößern und nach unten verkleinern. Prüfen,
-dass die Liegenmitte feststeht, CT und Liege gemeinsam drehen und skalieren
-und die Liege das Volumen in beiden Augen weiterhin korrekt verdeckt.
-Beide Sticks loslassen und den Kopf drehen oder seitlich bewegen. CT und
-Liege behalten Pose und Zoom. Der Richtungspfeil weist bei Bedarf auf
-das Volumen. Mit **A** die Ordnerauswahl öffnen und prüfen, dass Verschiebung,
-Drehung und Zoom pausieren. Beim nächsten erfolgreichen Import den
-Startmaßstab 1:1 prüfen.
-Die unregelmäßige Serie erneut auswählen und die
-Ablehnung mit weiterhin sichtbarer regulärer Serie prüfen. Die Hinweise auch mit
-`--ei render_scale_percent 25` auf Lesbarkeit prüfen. Zusätzlich eine
-Quelle außerhalb der erlaubten lokalen Provider testen, wenn der
-Systemdialog sie anbietet. Transferfunktion und Clipping mit demselben
-Volumen prüfen. Laufzeiten mit dem unveränderten M2-Benchmark vergleichen.
+After installation has been approved, cold-start the app on the Quest
+and check the empty viewer and the **NO DICOM LOADED** and **PRESS A TO
+LOAD DICOM** prompts. Press **A** on the right Touch controller, cancel
+the dialog, and confirm the viewer is still empty on return. Select the
+irregular series before the first successful import and check that the
+rejection message is clear. Then load the regular series from a local
+subfolder while offline. Check the loading indicator and turn your head to
+a different horizontal direction before loading completes. After upload,
+check that the foot end is in front of you, the top of the table is below
+eye level, and the scale and visible orientation are correct. Turn your
+head and confirm that the scene remains at its placed location. The
+research status shows `DICOM CT LOADED` and `PRESS A TO LOAD DICOM`.
+Translate horizontally in all four directions with the right thumbstick.
+Turn your head and translate sideways again. Rotate left and right with
+the left stick, then tilt it up to zoom in and down to zoom out. Check
+that the table center stays fixed, the CT and table rotate and scale
+together, and the table still occludes the volume correctly in both eyes.
+Release both sticks and turn your head or move sideways. The CT and table
+retain their pose and zoom. The direction arrow points to the volume when
+needed. Press **A** to open the folder picker and check that translation,
+rotation, and zoom pause. At the next successful import, verify the
+initial 1:1 scale.
 
-Für den immersiven Liegenversuch die Trial-APK aus der Quest-Bibliothek
-starten und dieselbe freigegebene Serie mit Transferfunktion betrachten.
-Im Startprotokoll `OpenXR render_scale_percent=100`, die empfohlenen
-Pixelmaße pro Auge, `M3 dicom_volume_factor=16` und die bestätigte
-Bildwiederholrate festhalten. Beim separaten Kaltstart mit
-`--ei dicom_volume_factor 8` den gewählten Faktor, das resultierende
-Voxelraster und 100 Prozent Augenauflösung im Protokoll prüfen. Die App
-separat mit `--ei render_scale_percent 35` starten und den gewählten
-Wert im Protokoll bestätigen.
-Den ersten Messzeitraum bei den Trial-Vorgaben nach `M3 unregistered
-DICOM volume ready` auswerten. Unter `M2 frame` stehen CPU- und GPU-Zeiten
-sowie gelieferte Frames, Laufzeitlücken und verworfene Frames. Vom Fußende,
-von der Seite und von leicht oben auf die Serie schauen. Verdeckung und
-Detailverlust bei Faktor 16 je Perspektive festhalten. Für einen MIP-Vergleich
-mit den gleichen Parametern und `--ez volume_mip true` neu starten.
+Select the irregular series again and verify that the viewer rejects it
+while keeping the regular series visible. Check that the prompts remain
+legible with `--ei render_scale_percent 25`. If the system dialog offers a
+source outside the permitted local providers, test that source as well.
+Verify the transfer function and clipping with the same volume. Compare
+timings against the existing M2 benchmark.
 
-Für den Vergleich mit historischen M2-Messungen die CT-Geometrie des
-M2-Referenzphantoms inklusive aller HU-Werte als klassische DICOM-Serie
-erzeugen.
+For the immersive table trial, launch the trial APK from the Quest
+library and view the same approved series with the transfer function.
+Record `OpenXR render_scale_percent=100`, the recommended pixel dimensions
+per eye, `M3 dicom_volume_factor=16`, and the confirmed refresh rate from
+the startup log. Cold-start separately with `--ei dicom_volume_factor 8`
+and check the selected factor, resulting voxel grid, and 100 percent eye
+resolution in the log. Start the app separately with
+`--ei render_scale_percent 35` and confirm the selected value in the log.
+
+Evaluate the first measurement interval at the trial defaults after
+`M3 unregistered DICOM volume ready`. The `M2 frame` entries show CPU and
+GPU timings, delivered frames, runtime gaps, and discarded frames. View
+the series from the foot end, from the side, and from slightly above.
+Record occlusion and loss of detail at factor 16 for each perspective.
+For the MIP comparison, restart with the same parameters and
+`--ez volume_mip true`.
+
+To compare with historical M2 measurements, generate the M2 reference
+phantom's CT geometry and HU values as a classic DICOM series.
 
 ```bash
 python3 tools/make_dicom_fixture.py build/m3-fixtures/baseline-500mib --baseline-500mib
 ```
 
-Die 1000 Schichten mit je 512 × 512 Pixeln enthalten zusammen 500 MiB
-Pixeldaten zuzüglich DICOM-Metadaten. Der Voxelabstand X × Y × Z beträgt
-0,75 × 0,625 × 0,5 mm. Der erste Pixelmittelpunkt und die Orientierung in
-DICOM-LPS entsprechen der regulären M3-Serie. Die Anwendung sortiert die
-Schichten anhand der räumlichen Position.
+The 1000 slices with 512 × 512 pixels each contain 500 MiB of pixel data
+in addition to DICOM metadata. X × Y × Z voxel spacing is
+0.75 × 0.625 × 0.5 mm. The first pixel center and DICOM LPS orientation
+match the regular M3 series. The app sorts slices by spatial position.
 
-Die Host-Tests für Geometrie und HU laufen auch ohne DCMTK. Für die
-zusätzliche Dekodierungsprüfung mit dem gepinnten Decoder:
+The host geometry and HU tests run without DCMTK. Use the pinned decoder
+for the additional decoding check.
 
 ```bash
 cmake -S . -B build/m3-host -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DLIVERNAV_ENABLE_DICOM=ON \
-  -DLIVERNAV_DCMTK_ARCHIVE=/absoluter/pfad/dcmtk-3.7.0.tar.gz
+  -DDICOMNAV_ENABLE_DICOM=ON \
+  -DDICOMNAV_DCMTK_ARCHIVE=/absolute/path/dcmtk-3.7.0.tar.gz
 cmake --build build/m3-host
 ctest --test-dir build/m3-host --output-on-failure
 ```
 
-## CT-Leistung · Unbeaufsichtigter Vulkan-Lauf auf der Quest
+## CT performance · Unattended Vulkan run on Quest
 
-`tools/ct_offscreen` ist ein separater NDK-Benchmark. Er verwendet
-den DICOM-Importer, Volumen-Upload, Renderer und die Shader der App.
-Das Standardprofil platziert zwei feste Ansichten 1,45 m vom
-Volumenmittelpunkt entfernt. Es rendert CT und drei orthogonale
-MPR-Schnitte. `viewer-close` nutzt die Transferfunktion und Geometrie
-des immersiven Viewers samt Liege. Die Kamera sieht aus der Mitte
-der rechten Seite auf das Volumenzentrum. Ihre horizontale Distanz
-zur nächstgelegenen Kante von Liege oder CT beträgt 25 cm. In beiden
-Profilen beträgt der Augenabstand 64 mm und der halbe Bildwinkel
-0,65 rad. Je Modus laufen zwölf Aufwärmbildpaare und danach
-standardmäßig 60 Messpaare. Import und Upload werden separat gemessen.
-`stereo_gpu_sum` summiert die Vulkan-Zeiten beider Renderpasses.
-Die immersive Messung über OpenXR erfasst den Betrieb mit Compositor,
-Laufzeitsichtfeldern und Kopfbewegung.
+`tools/ct_offscreen` is a separate NDK benchmark that uses the app's DICOM
+importer, volume upload, renderer, and shaders. The default profile places
+two fixed views 1.45 m from the volume center and renders the CT and
+three orthogonal MPR slices. `viewer-close` uses the immersive viewer's
+transfer function and geometry, including the table. The camera looks at
+the volume center from the middle of its right side. Its horizontal
+distance to the nearest edge of the table or CT is 25 cm. In both profiles,
+the interpupillary distance is 64 mm and the half field of view is
+0.65 rad. Each mode runs twelve warm-up frame pairs, followed by 60
+measurement pairs by default. Import and upload timings are measured
+separately. `stereo_gpu_sum` sums Vulkan timings for both render passes.
+Immersive OpenXR measurement includes the compositor, runtime fields of
+view, and head movement.
 
-Mit NDK 27.0.12077973 und SDK-CMake 3.22.1 konfigurieren.
-`openxr_headers` zeigt auf `prefab/modules/headers/include` im
-entpackten OpenXR-Loader-AAR 1.1.54. `dcmtk_src` zeigt beim
-lokalen Offline-Build auf den vorbereiteten DCMTK-3.7.0-Quellbaum.
+Configure with NDK 27.0.12077973 and SDK CMake 3.22.1. Set
+`openxr_headers` to `prefab/modules/headers/include` in the unpacked
+OpenXR Loader 1.1.54 AAR. For a local offline build, set `dcmtk_src` to
+the prepared DCMTK 3.7.0 source tree.
 
 ```bash
 ndk="$ANDROID_HOME/ndk/27.0.12077973"
@@ -193,49 +201,48 @@ cmake_bin="$ANDROID_HOME/cmake/3.22.1/bin"
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-32 \
   -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
-  -DLIVERNAV_OPENXR_HEADERS="$openxr_headers" \
+  -DDICOMNAV_OPENXR_HEADERS="$openxr_headers" \
   -DFETCHCONTENT_SOURCE_DIR_DCMTK="$dcmtk_src"
 "$cmake_bin/cmake" --build build/ct-offscreen --target ct_offscreen
-adb shell mkdir -p /data/local/tmp/livernav-ct
+adb shell mkdir -p /data/local/tmp/dicomnav-ct
 adb push build/ct-offscreen/ct_offscreen build/ct-offscreen/shaders \
-  build/m3-fixtures/baseline-500mib /data/local/tmp/livernav-ct/
-adb shell 'cd /data/local/tmp/livernav-ct && chmod 755 ct_offscreen && ./ct_offscreen baseline-500mib shaders 1680 1760 60'
+  build/m3-fixtures/baseline-500mib /data/local/tmp/dicomnav-ct/
+adb shell 'cd /data/local/tmp/dicomnav-ct && chmod 755 ct_offscreen && ./ct_offscreen baseline-500mib shaders 1680 1760 60'
 ```
 
-Der separate Aufruf `./ct_offscreen --verify-viewer-table shaders` erzeugt
-ein asymmetrisches synthetisches Volumen im Arbeitsspeicher. Er prüft pro
-Auge, dass die Transferfunktion Gewebe über der Liege zeigt, dass helle
-Voxel innerhalb der Liege unsichtbar bleiben und dass die Liege das Gewebe
-bei Sicht von unten verdeckt. `viewer_table_tests` prüft die Ausrichtung,
-die Kontaktposition und den Rückfall bei dünn besetzten Rasterdaten auf dem
-Host. Der Test prüft auch horizontale und vertikale Verschiebung, Bewegung
-durch die Betrachterposition, Drehung um die Liegenmitte, Totzonen, lange
-Frameintervalle, Zoomgrenzen, die gemeinsame Skalierung um den festen
-Liegenmittelpunkt und den Erhalt von Pose und Zoom beim Loslassen.
+The separate command `./ct_offscreen --verify-viewer-table shaders`
+generates an asymmetric synthetic volume in memory. It verifies for
+each eye that the transfer function shows tissue above the table, bright
+voxels inside the table remain invisible, and the table occludes the
+tissue when viewed from below. On the host, `viewer_table_tests` checks
+orientation, contact position, and fallback with sparsely populated voxel
+data. The test also checks horizontal and vertical translation, movement
+through the viewer position, rotation around the table center, dead zones,
+long frame intervals, zoom limits, scaling together around the fixed table
+center, and retention of pose and zoom after release.
 
-Breite und Höhe geben die Pixelmaße pro Auge in RGBA8 sRGB an. Nach der
-Zahl der Messpaare kann der Faktor `1`, `2`, `4`, `8` oder `16` folgen.
-Ohne Faktor oder mit `1` wird das volle Voxelraster verwendet. Für den
-Nahvergleich bei 1680 × 1760 Pixeln pro Auge lautet ein Beispiel
-`./ct_offscreen baseline-500mib shaders 1680 1760 60 8 viewer-close`.
-Beim reduzierten Lauf protokolliert der Benchmark Rastermaße,
-Voxelabstand, HU-Nutzbytes und Reduktionsdauer. Die MIP-Modi übernehmen
-je Ausgabezelle das Maximum der überlappenden Quellvoxel. Die Transfermodi
-verwenden überlappungsgewichtete, auf ganze HU gerundete Mittelwerte.
-Beide Raster haben die physische LPS-Ausdehnung der Originalserie.
+Width and height specify the RGBA8 sRGB image size in pixels per eye. After
+the number of measurement pairs, specify an optional reduction factor of
+`1`, `2`, `4`, `8`, or `16`. Factor `1` is the default and uses the
+full voxel grid. An example close-up comparison at 1680 × 1760 pixels
+per eye is `./ct_offscreen baseline-500mib shaders 1680 1760 60 8 viewer-close`.
+With a reduction factor, the benchmark logs grid dimensions, voxel spacing,
+HU payload bytes, and reduction time. The MIP modes take the maximum of
+overlapping source voxels for each output cell. The transfer modes use
+overlap-weighted averages rounded to whole HU. Both grids have the physical
+LPS extent of the original series.
 
-Für den lokalen Vergleich mit einer ausdrücklich freigegebenen,
-deidentifizierten Serie dieselben Parameter verwenden. Nur aggregierte
-Laufzeiten und technische Volumendimensionen ins Projektprotokoll
-übernehmen. Dateien und Bildausgaben verbleiben lokal.
+Use the same parameters for a local comparison with an explicitly approved,
+de-identified series. Record only aggregate timings and technical volume
+dimensions in the project log. Files and image outputs stay local.
 
-### CT-Ausschnitt im nativen Voxelraster
+### CT crop on the native voxel grid
 
-#### ROI auf dem Mac auswählen
+#### Select an ROI on a Mac
 
-`ct_roi_ui` nutzt den DICOM-Importer und Exporter von `ct_roi`. Die
-App lädt die Serie im Hintergrund und zeigt den Fortschritt für Header
-und Pixeldaten. Sie benötigt keine zusätzlichen Bibliotheken oder Dienste.
+`ct_roi_ui` uses the DICOM importer and exporter from `ct_roi`. The app
+loads the series in the background and reports progress for headers and
+pixel data. It requires no additional libraries or services.
 
 ```bash
 cmake --build build/m3-host --target ct_roi_ui
@@ -243,82 +250,81 @@ ctest --test-dir build/m3-host -R '^dicom_fixture_regular$'
 open -n build/m3-host/ct_roi_ui.app --args "$PWD/build/m3-host/dicom-test-fixtures/regular"
 ```
 
-Ohne Pfadangabe lässt sich die Serie über **Open DICOM Folder…** wählen.
-Die Vorschau zeigt axiale, koronare und sagittale Schnitte des
-ursprünglichen Rasters. Schichtregler, Indexfeld und Plus/Minus wählen
-die Ebene. Die Zoomsteuerung vergrößert die Vorschau, die Scrollleisten
-verschieben sie. Fensterbreite und Pegel ändern die Graustufenanzeige.
+If no path is specified, choose the series with **Open DICOM Folder…**.
+The preview shows axial, coronal, and sagittal slices of the original
+grid. Select the slice with the slider, index field, or plus and minus
+buttons. Use the zoom controls to magnify the preview and the scroll
+bars to pan it. Window width and level adjust the grayscale display.
 
-Ein Rechteck per Maus aufziehen, um die zwei sichtbaren Achsen festzulegen.
-Die Tiefenachse lässt sich in einer anderen Ansicht zeichnen oder mit
-**First = Slice** und **Last = Slice** an den gewählten Schichten setzen.
-Die drei Zeilen unter **ROI bounds** zeigen nullbasierte, inklusive
-Start- und Endindizes. Ein gestrichelter Rahmen markiert die Projektion
-des Ausschnitts, wenn die angezeigte Schicht außerhalb liegt.
+Drag a rectangle to set the bounds along the two visible axes. Set the
+bounds along the depth axis by drawing in another view or by choosing
+the relevant slices with **First = Slice** and **Last = Slice**. The three
+rows under **ROI bounds** show inclusive, zero-based start and end indices.
+When the displayed slice is outside the ROI, a dashed outline shows its
+projection.
 
-**Export ROI…** schreibt die ausgewählten Voxel als klassische DICOM-Serie
-in einen neuen lokalen Ordner. Der Dialog beginnt in `Downloads`.
-Der Export übernimmt die ursprünglichen HU und das Voxelraster.
+**Export ROI…** writes the selected voxels as a classic DICOM series in a
+new local folder. The dialog opens in `Downloads`. The export retains the
+original HU values and voxel grid.
 
-#### ROI per Kommandozeile auswählen
+#### Select an ROI on the command line
 
-`ct_roi` wird auf dem Mac mit dem Host-Build für `LIVERNAV_ENABLE_DICOM=ON`
-gebaut. Der Eingabeordner enthält die Dateien genau einer vom Importer
-unterstützten klassischen CT-Serie auf oberster Ebene. Dateiendungen
-spielen beim Export keine Rolle. Der Zielordner muss neu sein und einen
-bereits vorhandenen Elternordner haben.
+Build `ct_roi` on a Mac with `DICOMNAV_ENABLE_DICOM=ON`. The input folder
+must contain the files from exactly one supported classic CT series at
+its top level. The exporter accepts any file extension. The output folder
+must be new and have an existing parent directory.
 
 ```bash
 cmake --build build/m3-host --target ct_roi
 ctest --test-dir build/m3-host -R '^dicom_fixture_regular$'
 build/m3-host/ct_roi build/m3-host/dicom-test-fixtures/regular --describe
-build/m3-host/ct_roi build/m3-host/dicom-test-fixtures/regular /private/tmp/livernav-ct-roi \
+build/m3-host/ct_roi build/m3-host/dicom-test-fixtures/regular /private/tmp/dicomnav-ct-roi \
   --center-mm 96 96 120
-build/m3-host/ct_roi build/m3-host/dicom-test-fixtures/regular /private/tmp/livernav-ct-roi-box \
+build/m3-host/ct_roi build/m3-host/dicom-test-fixtures/regular /private/tmp/dicomnav-ct-roi-box \
   --voxels 20 21 22 40 35 26
 ```
 
-`--voxels` nimmt die nullbasierten Startindizes X, Y, Z und danach die
-Anzahl der zu übernehmenden Voxel pro Achse. X zählt DICOM-Spalten, Y
-DICOM-Zeilen und Z die nach LPS-Position sortierten Schichten.
-`--center-mm` wählt einen Ausschnitt um die Mitte des Bildrasters. Die
-Millimeterangaben beziehen sich auf die drei Rasterachsen. Jede Länge
-wird auf ganze Voxel aufgerundet. Bei einem ungeraden Randunterschied hat
-der Rand vor dem Ausschnitt ein Voxel weniger. Der Ausschnitt muss in
-die Serie passen und mindestens zwei Schichten umfassen. Eine anatomische
-Region lässt sich durch vorher festgelegte Voxelindizes auswählen.
+`--voxels` takes the zero-based start indices X, Y, Z, followed by the
+number of voxels to keep along each axis. X counts DICOM columns, Y counts
+rows, and Z counts slices sorted by LPS position. `--center-mm` selects
+a crop around the center of the image grid. Dimensions in millimeters
+refer to the three grid axes. The tool rounds each length up to whole
+voxels. When the remaining margin has an odd voxel count, the margin
+before the crop has one fewer voxel. The crop must fit within the series
+and include at least two slices. Use predefined voxel indices to select
+an anatomical region.
 
-Der Export schreibt für jede Schicht eine unkomprimierte DICOM-Datei mit
-identischen ganzzahligen HU. Die Voxelmittelpunkte behalten ihre Positionen
-im validierten LPS-Raster bis zur Rundung der DICOM-Dezimalfelder. Der
-Exporter erzeugt Study-, Series-, Frame-of-Reference- und SOP-Instanz-UIDs
-neu. Er übernimmt keine Kennungen, Freitextfelder oder privaten Attribute
-der Quelle. Die abgeleitete Serie wird vor der Ausgabe durch denselben
-Importer eingelesen. `ct_roi_tests` vergleicht bei zwei synthetischen
-Ausschnitten die Geometrie und jeden HU mit der Quelle.
+The exporter writes an uncompressed DICOM file for each slice with the
+same integer HU values. Voxel centers retain their positions in the
+validated LPS grid, subject to rounding in DICOM decimal fields. The
+exporter generates new Study, Series, Frame of Reference, and SOP Instance
+UIDs and omits source identifiers, free-text fields, and private attributes.
+The same importer reads the derived series to verify it before export.
+`ct_roi_tests` compares geometry and every HU value against the source
+for two synthetic crops.
 [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html) · [DICOM Decimal String](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) · [DCMTK 3.7.0 dcmdata](https://support.dcmtk.org/docs/mod_dcmdata.html)
 
-Für einen Nahvergleich die vollständige Serie und den Ausschnitt lokal
-zur Quest übertragen. `ct_offscreen` erwartet bei der vollständigen
-Serie `.dcm`-Dateien. Die beiden Läufe messen dieselbe Transferfunktion
-bei 1680 × 1760 Pixeln pro Auge mit 60 Messpaaren. Die Nahperspektive
-wird für jeden Datensatz aus dessen Volumen- und Liegengeometrie berechnet.
+For a close-up comparison, transfer the full series and crop locally to
+the Quest. `ct_offscreen` expects `.dcm` files for the full series. Both
+runs measure the same transfer function at 1680 × 1760 pixels per eye
+with 60 measurement pairs. The close-up view is calculated from each
+dataset's volume and table geometry.
 
 ```bash
-adb shell 'cd /data/local/tmp/livernav-ct && ./ct_offscreen full-series shaders 1680 1760 60 16 viewer-close'
-adb shell 'cd /data/local/tmp/livernav-ct && ./ct_offscreen crop-series shaders 1680 1760 60 1 viewer-close'
+adb shell 'cd /data/local/tmp/dicomnav-ct && ./ct_offscreen full-series shaders 1680 1760 60 16 viewer-close'
+adb shell 'cd /data/local/tmp/dicomnav-ct && ./ct_offscreen crop-series shaders 1680 1760 60 1 viewer-close'
 ```
 
-Für die immersive Messung der festgelegten ROI den Debug-Start aus dem
-privaten Verzeichnis verwenden. Der Start prüft das Quellraster
-138 × 138 × 300 und verwendet standardmäßig Faktor 2 bei voller
-Augenauflösung. Frame-Zeiten erfassen, sobald die Quest die ROI platziert hat.
-[Vorbereiteten CT-Ausschnitt starten](../android/README.md#vorbereiteten-ct-ausschnitt-starten)
+For immersive measurement of the predefined ROI, use the debug launch
+from the private app directory. At launch the viewer checks the
+138 × 138 × 300 source grid and defaults to factor 2 at full eye
+resolution. Record frame timings once the Quest places the ROI.
+[Launch with a staged CT region](../android/README.md#launch-with-a-staged-ct-region)
 
-## Synthetischer Hybrid-Viewer
+## Synthetic hybrid viewer
 
-Der Generator schreibt je ein Paket mit klassischer DICOM-Serie unter
-`dicom/` und passender LPS-Hülle als `envelope.obj`.
+The generator writes each package with a classic DICOM series under
+`dicom/` and a matching LPS envelope in `envelope.obj`.
 
 ```bash
 python3 tools/make_dicom_fixture.py build/ct-hybrid --hybrid
@@ -326,223 +332,219 @@ python3 tools/make_dicom_fixture.py build/ct-hybrid-2x --hybrid --hybrid-resolut
 python3 tools/make_dicom_fixture.py build/ct-hybrid-4x --hybrid --hybrid-resolution 4
 ```
 
-| Faktor pro Achse | Raster (X × Y × Z) | Voxelabstand (mm) | Pixeldaten (MiB) |
+| Factor per axis | Grid (X × Y × Z) | Voxel spacing (mm) | Pixel data (MiB) |
 | ---: | --- | --- | ---: |
-| 1 | 112 × 88 × 128 | 3 × 3 × 4 | 2,41 |
-| 2 | 224 × 176 × 256 | 1,5 × 1,5 × 2 | 19,25 |
-| 4 | 448 × 352 × 512 | 0,75 × 0,75 × 1 | 154 |
+| 1 | 112 × 88 × 128 | 3 × 3 × 4 | 2.41 |
+| 2 | 224 × 176 × 256 | 1.5 × 1.5 × 2 | 19.25 |
+| 4 | 448 × 352 × 512 | 0.75 × 0.75 × 1 | 154 |
 
-Alle Raster belegen dieselben 336 × 264 × 512 mm in DICOM-LPS. Der
-Generator tastet die analytische Geometrie an den jeweiligen
-Voxelmittelpunkten ab und rückt den ersten Voxelmittelpunkt mit
-abnehmendem Abstand näher an die feste Außenkante. Die LPS-Koordinaten
-der Hülle sind für alle Varianten identisch. Jede Variante erhält ihre
-eigene Serien-ID, die im OBJ und in den DICOM-Dateien übereinstimmt.
+All grids cover the same 336 × 264 × 512 mm in DICOM LPS. The generator
+samples the analytical geometry at each grid's voxel centers. As the
+spacing decreases, the first voxel center moves closer to the fixed
+outer edge. The envelope's LPS coordinates are identical across variants.
+Each variant has its own series UID, which matches in the OBJ and DICOM
+files.
 [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
 
-Die Host-Prüfungen `hybrid_package_tests` und `hybrid_package_2x_tests`
-prüfen den DICOM-Import mit Hülle, die 120 mm Fenstergröße und
-einen HU-Wert im Seitenast. Für den 4×-Import kann derselbe Test direkt
-mit dem Paketpfad und dem Faktor `4` aufgerufen werden. Auf der Quest
-prüfen, ob die Statusanzeige das erwartete Raster meldet und wie sich die
-Ladezeit und GPU-Zeit bei gleicher Perspektive und Renderauflösung ändern.
+The host checks `hybrid_package_tests` and `hybrid_package_2x_tests`
+verify DICOM import with the envelope, the 120 mm window size, and a
+HU value in a side branch. For the 4× import, run the same test directly
+with the package path and factor `4`. On the Quest, verify that the status
+display reports the expected grid. Compare load and GPU timings at the
+same viewpoint and render resolution.
 
-`viewer_voi_tests` prüft die Greiflogik mit synthetischen Controllerposen.
-Die Fälle umfassen verfehltes Zielen, Greifen ohne Sprung, Bewegung in
-drei Achsen, einen gedrehten und gezoomten CT-Raum, Rastergrenzen,
-Loslassen, beide Hände und unterbrochenes Tracking oder inaktive Aktionen.
+`viewer_voi_tests` verifies grab behavior using synthetic controller
+poses. Cases cover missed targets, grabbing without a jump, movement
+along all three axes, a rotated and zoomed CT space, grid boundaries,
+release, both hands, and interrupted tracking or inactive actions.
 
-Für die Sichtprüfung auf der Quest das synthetische Hybridpaket starten.
+Start the synthetic hybrid package for the Quest visual check.
 
-1. Nacheinander mit beiden Controllern auf den VOI-Rahmen zielen. Beim
-   Zielen auf das Fenster erscheint er gelb. Seitlich vorbei zielen und
-   die Grifftaste drücken. Das Fenster darf sich dabei nicht bewegen.
-2. Auf das Fenster zielen und die seitliche Grifftaste halten. Der Rahmen
-   wird grün und das Fenster folgt dem Controller in drei Achsen. Dabei
-   die Hülle und die Liege als festen Bezug verwenden. Loslassen und Hand
-   oder Kopf weiterbewegen. Das Fenster bleibt an seiner Ablageposition.
-3. Die Szene mit den Daumensticks drehen und vergrößern. Erneut greifen,
-   das Fenster an einen CT-Rand ziehen und die Begrenzung kontrollieren.
-4. Beim Ziehen das Systemmenü öffnen oder das Controllertracking
-   unterbrechen. Nach Rückkehr mit gehaltenem Griff bleibt das Fenster
-   an seiner letzten Position. Erst Loslassen, Zielen und erneutes
-   Drücken bewegen es wieder. Die bisherige Bedienung mit rechtem
-   Trigger und Daumensticks ebenfalls prüfen.
+1. Aim at the VOI frame with each controller in turn. The frame turns
+   yellow when aimed at. Aim just to the side and press grip. The window
+   should stay in place.
+2. Aim at the window and hold the side grip button. The frame turns
+   green and the window follows the controller along all three axes.
+   Use the envelope and table as fixed references. Release the grip and
+   keep moving your hand or head. The window remains where you placed it.
+3. Rotate and zoom in with the thumbsticks. Grab again, pull the window
+   to a CT edge, and check that it stops at the boundary.
+4. While dragging, open the system menu or interrupt controller
+   tracking. Return with grip still held and confirm the window remains
+   in its last position. Release, aim, and press again to move it.
+   Also check the existing controls using the right trigger and thumbsticks.
 
-### Strahlen, freie Drehung und HU-Preset
+### Rays, free rotation, and HU presets
 
-`viewer_voi_tests` prüft mit synthetischen Posen auch die Schaltflächentreffer,
-Triggerflanken und das Halten eines Klicks, die Drehung mit zwei Controllern
-bei seitlich ausgerichteter Liege, den festen Drehpunkt sowie das Verhalten
-bei Trackingverlust und beim Loslassen. Die Tests decken auch die
-Oberflächendistanz, Innenlage, den Einfluss der Skalierung auf das Verblassen
-und den Strahltreffer aus dem VOI heraus ab. Synthetische Fälle prüfen
-eine triangulierte Abschlussfläche und die Innenlage in der Körperhülle
-außerhalb eines separat zugeschnittenen CT-Rasters.
+`viewer_voi_tests` also uses synthetic poses to check button hits,
+trigger transitions and click holds, two-controller rotation with the
+table turned sideways, the fixed pivot, and behavior on tracking loss
+and release. The tests cover distance to the surface, points inside the
+envelope, how scaling affects fading, and ray hits from inside the VOI.
+Synthetic cases check a triangulated cap and an interior point within
+the body envelope outside a separately cropped CT grid.
 
-1. Im Headset das synthetische Hybridpaket starten. Mit beiden Controllern
-   einzeln auf **B RESET**, **HAUT AN** und den VOI-Rahmen zielen.
-   Strahlende und Hervorhebung müssen dem jeweils getroffenen Ziel folgen.
-2. Beide Griffe halten. Die Controller um mehrere Achsen drehen.
-   Hülle und VOI sollen gemeinsam um die CT-Mitte drehen und die Liege
-   soll verschwinden. Einen Griff zuerst loslassen. Die CT-Ausrichtung
-   bleibt erhalten und der gehaltene Griff übernimmt das VOI nicht.
-3. Beide Griffe loslassen, die Szene per Stick verschieben, drehen und
-   zoomen. Mit linkem **X** und rechtem Stick auch beide Höhenrichtungen
-   prüfen. Einige Schritte gehen, die Blickrichtung ändern und **B RESET**
-   klicken. Die Startplatzierung muss vor der aktuellen Kopfpose
-   erscheinen. Sichtbare Liege, Zoom 1×, initiales VOI, Startdarstellung
-   und eingeschaltete Haut prüfen.
-   Nach dem Klick den Trigger halten und den Strahl vom Knopf wegbewegen.
-   Dabei darf der Trigger das VOI nicht bewegen.
-   Die Platzierung erneut verschieben und ohne Zielstrahl rechts **B** drücken.
-   Den gleichen Ausgangszustand prüfen. Die linke Menütaste ebenso prüfen,
-   wenn die Laufzeit sie an die App liefert.
-4. Bei sichtbarem CT abwechselnd **HAUT AN/AUS** und linkes **Y** betätigen.
-   Die Hautschaltfläche betrifft nur die Hülle. Fünf Y-Klicks müssen
-   120–500, 180–650, 250–1200 HU, **SOFT 300+ HU** und die Startdarstellung
-   wählen.
-   Langes Halten zählt als ein Klick. In den HU-Fenstern bleibt das
-   synthetische Weichgewebe mit 44 HU transparent. Die in der
-   Startposition sichtbaren hellen Gefäßäste erscheinen im dritten
-   Fenster. Für die ersten beiden Fenster das VOI beispielsweise auf
-   die synthetischen Strukturen mit 186 oder 280 HU bewegen.
-   Die HU-Fenster auch mit einem synthetischen reinen CT-Volumen prüfen.
-5. Bei aktivierter Haut langsam hineingehen oder das CT per Stick über
-   die Kopfposition bewegen. Die Haut muss für beide Augen gemeinsam
-   verblassen und innerhalb unsichtbar sein. Beim Herausbewegen muss
-   sie wieder erscheinen. Das CT im Hybrid-VOI muss aus dem Inneren
-   sichtbar bleiben, sofern der Blick das VOI trifft. Den Übergang
-   bei Zoom 2× und nach einer freien Drehung erneut prüfen.
+1. Start the synthetic hybrid package in the headset. Use each
+   controller separately to aim at **B RESET**, **SKIN ON**, and the VOI
+   frame. The ray endpoint and highlight should follow the target.
+2. Hold both grips and rotate the controllers around multiple axes.
+   The envelope and VOI should rotate together around the CT center, and
+   the table should disappear. Release one grip first. The CT retains its
+   orientation, and the remaining grip leaves the VOI in place.
+3. Release both grips and use the sticks to translate, rotate, and zoom
+   the scene. Hold left **X** and use the right stick to check vertical
+   movement in both directions. Take a few steps, change your viewing
+   direction, and click **B RESET**. The initial placement should appear
+   in front of your current head pose. Check the visible table, 1× zoom,
+   initial VOI, default display, and enabled skin. After clicking, keep
+   holding the trigger and move the ray away from the button. The VOI
+   should stay in place. Move the scene again and press right **B**
+   without aiming a ray. Check the same initial state. Check the left
+   menu button too if the runtime delivers it to the app.
+4. With the CT visible, alternate between **SKIN ON / SKIN OFF** and
+   left **Y**. The skin button affects only the envelope. Five Y clicks
+   should select 120–500 HU, 180–650 HU, 250–1200 HU, **SOFT 300+ HU**,
+   and the default display. A long hold counts as one click.
+   Synthetic soft tissue at 44 HU stays transparent in the HU windows.
+   The bright vessel branches visible from the initial position appear
+   in the third window. For the first two windows, move the VOI to the
+   synthetic structures with 186 or 280 HU, for example. Check the HU
+   windows with a synthetic CT-only volume as well.
+5. With skin enabled, move slowly inside or use the stick to move the
+   CT across your head position. The skin should fade together in both
+   eyes and be invisible from inside. It should reappear as you move
+   outside. The hybrid VOI CT should remain visible from inside when
+   you look at the VOI. Repeat the transition at 2× zoom and after
+   free rotation.
 
-## Hybrid-Viewer mit lokaler Forschungsserie
+## Hybrid viewer with a local research series
 
-Für manuelle Vergleichs- und GPU-Tests dient die bereits freigegebene,
-anonymisierte lokale CT-Serie als Eingabe. Die automatisierten Regressionstests
-verwenden weiterhin synthetische Testdaten.
+Use an already approved, anonymized local CT series for manual comparison
+and GPU tests. Automated regression tests use synthetic data.
 
 ```bash
 cmake --build build/m3-host --target ct_hybrid
 build/m3-host/ct_hybrid "$local_series_dir" "$new_local_package_dir" 4
 ```
 
-`ct_hybrid` liest einen einzelnen Serienordner über den DICOM-Importer.
-Die grobe Hülle folgt der Außengrenze der größten zusammenhängenden
-Region über −200 HU auf dem abgetasteten Raster. Sie liegt in den
-DICOM-LPS-Koordinaten des Volumens. Das Werkzeug reduziert das Volumen
-auf dem Mac per Maximum pro Zelle, im Beispiel mit Faktor 4. Für
-den Vergleich mit feinerem Raster den Export mit Faktor 2 in einem
-neuen Zielordner wiederholen. Lokale Hybridpakete dürfen bis zu 1024
-DICOM-Dateien mit insgesamt bis zu 160 MiB enthalten. Der Export legt neue
-Studien-, Serien-, Referenzrahmen- und Instanz-IDs an und prüft beim
-erneuten Import die HU-Werte des exportierten Rasters sowie die
-Serienzuordnung der Hülle.
+`ct_hybrid` reads one series folder with the DICOM importer. The coarse
+envelope follows the outer boundary of the largest connected region
+above −200 HU on the sampled grid. It uses the volume's DICOM LPS
+coordinates. The tool reduces the volume on the Mac using the maximum
+per cell, with factor 4 in this example. For a comparison with a finer
+grid, repeat the export with factor 2 to a new output directory. Local
+hybrid packages may contain up to 1024 DICOM files totaling 160 MiB.
+The export creates new Study, Series, Frame of Reference, and Instance
+UIDs. On reimport, it checks the exported grid's HU values and the
+envelope's series association.
 
-Das Paket lokal halten und in den privaten Quest-App-Ordner
-`no_backup/ct-hybrid` übertragen. Der CT-Trial startet das Paket
-mit `load_staged_hybrid=true` bei 100 % Renderauflösung. Sobald das
-Headset `HYBRID` anzeigt, Fensterbewegung, Hülle und Bildfluss prüfen.
-Für die Messung GPU-Zeiten und vorhergesagte Frame-Lücken nach der
-Platzierung erfassen.
+Keep the package local and transfer it to the Quest's private app folder
+`no_backup/ct-hybrid`. The CT trial starts the package with
+`load_staged_hybrid=true` at 100% render resolution. Once the headset
+displays `HYBRID`, check window movement, the envelope, and smoothness.
+For performance measurements, record GPU timings and predicted frame
+gaps after placement.
 
-Für den Hybridtest im ursprünglichen Raster einen begrenzten mittigen
-Ausschnitt ohne Volumenreduktion exportieren.
+For the hybrid test on the original grid, export a bounded central crop
+at native voxel resolution.
 
 ```bash
 build/m3-host/ct_hybrid "$local_series_dir" "$new_native_roi_dir" 1 --center-mm 160 160 200
 ```
 
-Diese Box dient dem Leistungsvergleich. Sie wird um die Mitte des
-Quellrasters gelegt. Der Export übernimmt die nativen Voxel mit ihrem
-Abstand, ihrer Ausrichtung und ihren HU-Werten. Die Hülle entspricht dem
-vollständigen Quellraster. Die Paketdatei beschreibt den Ausschnitt über
-den ersten Voxelindex im Quellraster. Der Viewer prüft Hülle und
-Ausschnitt gegen dieses Raster und platziert die virtuelle Liege anhand
-der vollen Hülle. Im Modus `HYBRID ROI` lässt sich das CT-Fenster nur
-innerhalb des verfügbaren nativen Ausschnitts bewegen.
+This box is centered in the source grid for the performance comparison.
+The export retains native voxels with their spacing, orientation, and
+HU values. The envelope represents the full source grid. The package
+describes the crop by its first voxel index in the source grid. The
+viewer checks the envelope and crop against this grid and uses the full
+envelope to place the virtual table. In `HYBRID ROI` mode, the CT window
+can move only within the available native crop.
 
-## M4 · Geräteabnahme der Camera2-Probe
+## M4 · Camera2 probe device acceptance
 
-Zielgerät ist die Meta Quest 3 mit inkrementellem Build
-`53145330026600520`. Erfasst werden das tatsächlich verwendete Gerät,
-der inkrementelle Build, die Horizon-OS-Anzeigeversion, APK-Version,
-System-Passthrough und das Berechtigungsergebnis. Der Ablauf beginnt
-mit dem expliziten Start der [Diagnose-Activity](../android/README.md#m4--kameraprobe-auf-der-quest-3).
-Leere Testumgebung oder Phantom für die gesamte Probe verwenden.
+The target device is the Meta Quest 3 with incremental build
+`53145330026600520`. Record the device actually used, its incremental
+build, displayed Horizon OS version, APK version, system passthrough,
+and permission outcome. Begin with an explicit launch of the
+[diagnostic activity](../android/README.md#m4--camera-probe-on-quest-3).
+Use an empty test area or a phantom throughout the probe.
 
-| Fall | Erwarteter Befund |
+| Case | Expected observation |
 | --- | --- |
-| Diagnose öffnen und Start auslassen | Kein Laufzeitzugriff und keine `start`-Zeile. |
-| Berechtigung verweigern | `permission_denied` und weiterhin kein Burst. |
-| Zustimmung und expliziter Start | Mindestens eine Kamera meldet Meta-Quelle `0` und Position `0` oder `1`. Die Probe wählt einen angekündigten `YUV_420_888`-Stream. |
-| Burst vollständig | Acht Bilder der gewählten Größe und acht Capture-Ergebnisse mit acht exakt übereinstimmenden Sensorzeitstempeln. Abschluss mit `end reason=complete`. |
-| Kamera nicht verfügbar, belegt oder Zeitlimit | Aussagekräftiger Abschlussgrund mit Anzahl empfangener Bilder, Ergebnisse und Treffer. Probe kann danach erneut manuell gestartet werden. |
-| Diagnose im laufenden Burst verlassen | `end reason=paused`. Ein neuer Burst braucht einen neuen Tastendruck. |
-| Standard-Debug-APK | APK-Prüfer bestätigt die Abwesenheit von Kameraberechtigung, Probe-Activity und Marker-Detektor. Der bisherige immersive Start und ein lokaler synthetischer DICOM-Import funktionieren auf der Quest. |
+| Open diagnostics without pressing Start | No runtime camera access or `start` line. |
+| Deny permission | `permission_denied` and no burst. |
+| Grant permission and start explicitly | At least one camera reports Meta source `0` and position `0` or `1`. The probe selects an advertised `YUV_420_888` stream. |
+| Complete burst | Eight images at the selected size and eight capture results, with eight exactly matching sensor timestamps. The log ends with `end reason=complete`. |
+| Unavailable or busy camera, or timeout | The log gives a clear end reason and counts for received images, capture results, and matches. You can manually restart the probe afterward. |
+| Leave diagnostics during a burst | `end reason=paused`. A new burst requires a new button press. |
+| Standard debug APK | The APK verifier confirms the camera permission, probe activity, and marker detector are absent. On Quest, the existing immersive launch and local synthetic DICOM import work. |
 
-Für die positive Probe die gemeldeten Intrinsics, Distortion,
-Sensorflächen, YUV-Ausgabegröße, Quaternion, Translation,
-Pose-Referenz und Zeitbasis aufnehmen. `null` und unbekannte
-Zeitbasis als eigenen Befund erfassen. Bei `REALTIME` sind die Werte
-von `receive_after_exposure_ns` Android-Empfangszeiten. Eine
-photonische Latenzmessung verlangt eine unabhängige Referenz.
+For a successful probe, record the reported intrinsics, distortion,
+sensor areas, YUV output size, quaternion, translation, pose reference,
+and time base. Record `null` values and an unknown time base as distinct
+findings. For `REALTIME`, `receive_after_exposure_ns` reports Android
+receive times. Measuring photon latency requires an independent reference.
 
-### Passiver AprilTag in Bildpixeln
+### Passive AprilTag in image pixels
 
-Die [Druckanleitung](../android/README.md#passiven-marker-vorbereiten)
-führt zur Vorlage für `tag36h11`, ID 0. Die 8 × 8 Module des äußeren
-schwarzen Quadrats ergeben bei 100 % eine Kantenlänge von 80 mm.
-Die Vorlage wurde mit `apriltag_to_image` aus AprilTag v3.4.5 erzeugt.
-[AprilTag-Lizenz](../android/app/src/cameraProbe/assets/licenses/AprilTag-BSD-2-Clause.txt)
+The [printing instructions](../android/README.md#prepare-a-passive-marker)
+link to the `tag36h11` ID 0 template. The outer black square contains
+8 × 8 modules and measures 80 mm per side at 100% print scale. The
+template was generated with `apriltag_to_image` from AprilTag v3.4.5.
+[AprilTag license](../android/app/src/cameraProbe/assets/licenses/AprilTag-BSD-2-Clause.txt)
 
-| Fall | Erwarteter Befund |
+| Case | Expected observation |
 | --- | --- |
-| Flacher, vollständig sichtbarer Marker | `marker_frames` > 0 und mindestens einmal `family=tag36h11 id=0` mit vier endlichen Pixelpaaren innerhalb des Bildes. Die Ecken folgen der kontrastierenden Grenze des äußeren schwarzen Quadrats. |
-| Leere Testumgebung | `marker_frames` > 0 und `marker_detected_frames=0`. |
-| Marker erneut vollständig sichtbar | Ein manuell neu gestarteter Burst erkennt wieder ID 0. |
-| Pause während des Bursts | `end reason=paused`. Keine später nachgereichten Markerzeilen aus diesem Burst. |
+| Flat, fully visible marker | `marker_frames` > 0 and at least one `family=tag36h11 id=0` with four finite pixel coordinate pairs inside the image. The corners follow the contrasting edge of the outer black square. |
+| Empty test area | `marker_frames` > 0 and `marker_detected_frames=0`. |
+| Marker fully visible again | A manually restarted burst detects ID 0 again. |
+| Pause during a burst | `end reason=paused`. No later marker lines from that burst. |
 
-Für Positiv- und Negativlauf jeweils `images`, `matched_timestamps`,
+For positive and negative runs, record `images`, `matched_timestamps`,
 `marker_frames`, `marker_detected_frames`, `marker_skipped_busy`,
-`marker_unsupported` und `marker_errors` festhalten. `marker_frame` und
-`marker` enthalten denselben Bildindex und Sensorzeitstempel wie der
-zugehörige `image`-Eintrag. Bei diesem Geräte-Build gilt die zuvor
-gemessene Zeitbasis `UNKNOWN_sensor_only`. Die Eckwerte bleiben in den
-gelieferten Bildpixeln und haben keinen Bezug zur XR-Uhr, der Kamerapose
-oder zum Referenzraum der Darstellung.
+`marker_unsupported`, and `marker_errors`. The `marker_frame` and
+`marker` entries share the image index and sensor timestamp of the
+corresponding `image` entry. The previously measured time base on this
+device build is `UNKNOWN_sensor_only`. Corner coordinates are in the
+supplied image pixels. They have no mapping to the XR clock, camera pose,
+or display reference space.
 
-## Quest-Sichtprüfung für VOI ONLY und SOFT 300+ HU
+## Quest visual check for VOI ONLY and SOFT 300+ HU
 
-1. Hybridpaket im normalen Modus laden, das VOI aus der Mitte verschieben und
-   ein HU-Preset auswählen. Mit dem Controller auf **VOI ONLY** rechts neben
-   **B RESET** zielen und auslösen.
-2. Prüfen, dass der gewählte Ausschnitt aufrecht, frontal und bei 1,5×
-   auf Augenhöhe steht. Die vorderste Begrenzung der VOI-Box liegt in
-   horizontaler Blickrichtung 30 cm vor der Kopfposition. Körperhülle und
-   Liege sind ausgeblendet. Der VOI-Rahmen bleibt sichtbar, der Ausschnitt
-   bleibt beim Seitwärtsschritt im Raum stehen.
-3. Das Fenster per Griff und anschließend mit rechtem Trigger plus
-   Daumensticks verschieben. Danach Hautschalter, Zoom und Drehung prüfen.
-   **VOI ONLY** erneut auslösen und prüfen, dass der verschobene Ausschnitt
-   wieder bei 1,5× vor der aktuellen Kopfposition steht. Rechts **B**
-   drücken und die Startplatzierung prüfen.
-4. Mit linkem **Y** durch alle HU-Presets schalten. Der synthetische
-   Offscreen-Test `ct_offscreen --verify-shaded-vessels <shader-dir>` prüft
-   in beiden Augen den weichen Deckkraftverlauf oberhalb 300 HU, die
-   Farbänderung und die Überlagerung hintereinanderliegender Strukturen.
-   In der freigegebenen Forschungsserie Gefäßverläufe, Rauschen und den
-   Eindruck der Schattierung lokal beurteilen.
-5. Bei gleicher VOI-Größe und nativer Augenauflösung GPU-Bildzeiten und
-   Bildausfälle für **SOFT 300+ HU** und **250–1200 HU** getrennt erfassen.
-   Das Headset sowohl von außen als auch bei Eintritt in das VOI bewegen.
-## Glatte Hülle, HUD und Quest-Leerlauf
+1. Load a hybrid package in normal mode, move the VOI away from the
+   center, and select a HU preset. Use the controller to aim at
+   **VOI ONLY** to the right of **B RESET** and press the trigger.
+2. Check that the selected crop is upright, front-facing, at eye level,
+   and at 1.5× scale. The frontmost boundary of the VOI box is 30 cm
+   ahead of the head position along the horizontal viewing direction.
+   The body envelope and table are hidden. The VOI frame remains
+   visible, and the crop stays in place as you step sideways.
+3. Move the window with the grip, then with the right trigger and
+   thumbsticks. Check the skin toggle, zoom, and rotation. Activate
+   **VOI ONLY** again and verify that the moved crop returns to 1.5×
+   in front of the current head position. Press right **B** and verify
+   the initial placement.
+4. Cycle through all HU presets with left **Y**. The synthetic offscreen
+   test `ct_offscreen --verify-shaded-vessels <shader-dir>` checks the
+   smooth opacity ramp above 300 HU, the color change, and compositing
+   of structures along the viewing direction in both eyes. Evaluate
+   vessel paths, noise, and the appearance of shading locally with the
+   approved research series.
+5. With the same VOI size and native eye resolution, record GPU frame
+   times and missed frames separately for **SOFT 300+ HU** and
+   **250–1200 HU**. Move the headset outside the VOI and through its
+   boundary into the VOI.
 
-- Mit dem synthetischen Hüllen-Test eine zur Stirnseite offene Lungenkavität
-  und einen separaten Tisch prüfen. Die Hülle soll geschlossen sein und
-  die Kavität überbrücken. Beim Aktualisieren muss DICOM bytegleich bleiben.
-- Auf der Quest den rechten Stick drücken. Das HUD und seine Trefferflächen
-  verschwinden. Durch die ehemalige HUD-Position hindurch das VOI greifen.
-  Den rechten Stick erneut drücken und RESET im eingeblendeten HUD wählen.
-- Die Quest im Betrieb für die eingestellte Auto-Sleep-Dauer abnehmen. Bei
-  gemeldeter Abwesenheit soll der Viewer keine Projektion mehr einreichen.
-  Nach dem Aufsetzen sollen Szene und Platzierung wieder sichtbar sein.
+## Smooth envelope, HUD, and Quest idle
+
+- With the synthetic envelope test, check a lung cavity open to the
+  front of the scan and a separate table. The envelope should close
+  across the cavity. Refreshing the envelope must preserve the DICOM
+  files byte for byte.
+- On the Quest, press the right stick. The HUD and its hit regions
+  disappear. Grab the VOI through the previous HUD location. Press the
+  right stick again and choose **RESET** on the visible HUD.
+- While the Quest is running, take it off for the configured auto-sleep
+  interval. On reported absence, the viewer should stop submitting a
+  projection layer. Put the headset back on and check that the scene
+  and placement return.

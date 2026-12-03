@@ -10,8 +10,8 @@
 namespace {
 
 namespace fs = std::filesystem;
-using liver::Extent3u;
-using liver::roi::VoxelBox;
+using dicomnav::Extent3u;
+using dicomnav::roi::VoxelBox;
 
 template <typename T>
 T number(std::string_view text) {
@@ -24,9 +24,9 @@ T number(std::string_view text) {
     return value;
 }
 
-VoxelBox parse_box(const liver::DicomSeriesGeometry& geometry, char** values, bool centered) {
+VoxelBox parse_box(const dicomnav::DicomSeriesGeometry& geometry, char** values, bool centered) {
     if (centered) {
-        return liver::roi::centered_box(geometry,
+        return dicomnav::roi::centered_box(geometry,
                                        {number<double>(values[0]), number<double>(values[1]), number<double>(values[2])});
     }
 
@@ -37,7 +37,7 @@ VoxelBox parse_box(const liver::DicomSeriesGeometry& geometry, char** values, bo
     return {first, size};
 }
 
-void describe(const liver::DicomSeriesGeometry& geometry) {
+void describe(const dicomnav::DicomSeriesGeometry& geometry) {
     const auto [x, y, z] = geometry.dimensions;
     const auto [sx, sy, sz] = geometry.spacing;
     std::cout << "dimensions=" << x << 'x' << y << 'x' << z << " spacing_mm="
@@ -56,7 +56,7 @@ int run(int argc, char** argv) {
         return 2;
     }
 
-    const auto input = liver::roi::import_directory(argv[1]);
+    const auto input = dicomnav::roi::import_directory(argv[1]);
     if (!input.volume) {
         throw std::runtime_error(input.diagnostic);
     }
@@ -67,7 +67,7 @@ int run(int argc, char** argv) {
     }
 
     const auto box = parse_box(source.geometry, argv + 4, center);
-    const auto geometry = liver::roi::export_crop(argv[2], source, box);
+    const auto geometry = dicomnav::roi::export_crop(argv[2], source, box);
     const auto [x, y, z] = box.first;
     std::cout << "first_voxel=" << x << ',' << y << ',' << z << ' ';
     describe(geometry);

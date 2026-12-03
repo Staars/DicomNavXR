@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a deterministic synthetic classic CT fixture for LiverNavXR tests."""
+"""Write a deterministic synthetic classic CT fixture for DicomNavXR tests."""
 
 import argparse
 from math import ceil, cos, floor, isqrt, pi, sin, sqrt
@@ -25,6 +25,7 @@ EXPLICIT_VR_LITTLE_ENDIAN = "1.2.840.10008.1.2.1"
 
 
 def uid(name):
+    # Keep deterministic fixture UIDs stable for previously staged synthetic data.
     return f"2.25.{uuid.uuid5(uuid.NAMESPACE_URL, 'urn:livernavxr:fixture:' + name).int}"
 
 
@@ -191,7 +192,7 @@ def lps_mm(column_mm, row_mm, slice_mm):
 
 def hybrid_envelope(resolution):
     """Return a closed, outward-wound triangulation in DICOM LPS millimetres."""
-    lines = ["# LiverNavXR synthetic envelope; DICOM LPS mm",
+    lines = ["# DicomNavXR synthetic envelope; DICOM LPS mm",
              f"# SeriesInstanceUID {uid(hybrid_series(resolution))}"]
     dx, dy, dz = HYBRID_SPACING_MM
     latitudes, longitudes = 24, 36
@@ -237,7 +238,7 @@ def dicom_slice(z, series, size, resolution):
         (0x0003, "UI", sop),
         (0x0010, "UI", EXPLICIT_VR_LITTLE_ENDIAN),
         (0x0012, "UI", uid("implementation")),
-        (0x0013, "SH", "LIVERNAVXR_TEST"),
+        (0x0013, "SH", "DICOMNAVXR_TEST"),
     ))
     slice_spacing, pixel_spacing = 5, r"3\4"
     column_offset, row_offset, slice_origin = 0, 0, 0
@@ -267,10 +268,10 @@ def dicom_slice(z, series, size, resolution):
         (0x0008, 0x0030, "TM", "000000"),
         (0x0008, 0x0050, "SH", ""),
         (0x0008, 0x0060, "CS", "CT"),
-        (0x0008, 0x0070, "LO", "LiverNavXR synthetic fixture"),
+        (0x0008, 0x0070, "LO", "DicomNavXR synthetic fixture"),
         (0x0008, 0x0090, "PN", ""),
         (0x0010, 0x0010, "PN", "SYNTHETIC^PHANTOM"),
-        (0x0010, 0x0020, "LO", "LIVERNAVXR-TEST"),
+        (0x0010, 0x0020, "LO", "DICOMNAVXR-TEST"),
         (0x0010, 0x0030, "DA", ""),
         (0x0010, 0x0040, "CS", ""),
         (0x0012, 0x0062, "CS", "YES"),

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LiverNavXR Research</string>
-    <string name="startup_error_title">LiverNavXR could not start</string>
+    <string name="app_name">DicomNavXR Research</string>
+    <string name="startup_error_title">DicomNavXR could not start</string>
     <string name="close_app">Close app</string>
     <string name="dicom_picker_unavailable">The system folder picker is unavailable.</string>
     <string name="dicom_unverified_source">Choose a DICOM folder in internal shared storage.</string>

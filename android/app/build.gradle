@@ -10,13 +10,13 @@ def dcmtkSourceDir = providers.gradleProperty('dcmtkSourceDir').orNull
 def apriltagArchive = providers.gradleProperty('apriltagArchive').orNull
 
 android {
-    namespace = 'org.livernavxr.research'
+    namespace = 'org.dicomnavxr.research'
     compileSdk = 37
     buildToolsVersion = '36.0.0'
     ndkVersion = '27.0.12077973'
 
     defaultConfig {
-        applicationId = 'org.livernavxr.research'
+        applicationId = 'org.dicomnavxr.research'
         minSdk = 32
         targetSdk = 34
         versionCode = 4
@@ -31,8 +31,8 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_shared', "-DLIVERNAV_ENABLE_DICOM=${withDicom ? 'ON' : 'OFF'}",
-                    "-DLIVERNAV_DCMTK_ARCHIVE=${dcmtkArchive ? rootProject.file(dcmtkArchive).absolutePath : ''}",
+                arguments '-DANDROID_STL=c++_shared', "-DDICOMNAV_ENABLE_DICOM=${withDicom ? 'ON' : 'OFF'}",
+                    "-DDICOMNAV_DCMTK_ARCHIVE=${dcmtkArchive ? rootProject.file(dcmtkArchive).absolutePath : ''}",
                     "-DFETCHCONTENT_SOURCE_DIR_DCMTK=${dcmtkSourceDir ? rootProject.file(dcmtkSourceDir).absolutePath : ''}"
             }
         }
@@ -44,9 +44,9 @@ android {
     }
 
     buildTypes.debug {
-        externalNativeBuild.cmake.arguments "-DLIVERNAV_ENABLE_CAMERA_MARKERS=${withCameraProbe ? 'ON' : 'OFF'}",
-            "-DLIVERNAV_APRILTAG_ARCHIVE=${apriltagArchive ? rootProject.file(apriltagArchive).absolutePath : ''}",
-            "-DLIVERNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}"
+        externalNativeBuild.cmake.arguments "-DDICOMNAV_ENABLE_CAMERA_MARKERS=${withCameraProbe ? 'ON' : 'OFF'}",
+            "-DDICOMNAV_APRILTAG_ARCHIVE=${apriltagArchive ? rootProject.file(apriltagArchive).absolutePath : ''}",
+            "-DDICOMNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}"
         if (withCameraProbe) {
             applicationIdSuffix = '.cameraprobe'
             versionNameSuffix = '-camera-probe-apriltag'

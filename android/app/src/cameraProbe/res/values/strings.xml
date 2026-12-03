@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LiverNavXR Camera Probe</string>
-    <string name="camera_probe_title">LiverNavXR · Camera probe</string>
+    <string name="app_name">DicomNavXR Camera Probe</string>
+    <string name="camera_probe_title">DicomNavXR · Camera probe</string>
     <string name="camera_probe_scope">Research only. Aim the headset at an empty test area or a phantom with a printed AprilTag. Enable system Passthrough. The probe reports camera metadata and 2D tag detections.</string>
     <string name="camera_probe_request">Request headset camera access</string>
     <string name="camera_probe_begin">Start camera probe</string>
     <string name="camera_probe_running">Checking camera access and capturing a short burst…</string>
-    <string name="camera_probe_complete">Camera metadata matched and AprilTag analysis completed. See LiverNavXR-Camera in logcat.</string>
-    <string name="camera_probe_marker_unavailable">Camera metadata matched. AprilTag analysis did not process a frame. See LiverNavXR-Camera in logcat.</string>
-    <string name="camera_probe_failed">Probe incomplete. See LiverNavXR-Camera in logcat.</string>
+    <string name="camera_probe_complete">Camera metadata matched and AprilTag analysis completed. See DicomNavXR-Camera in logcat.</string>
+    <string name="camera_probe_marker_unavailable">Camera metadata matched. AprilTag analysis did not process a frame. See DicomNavXR-Camera in logcat.</string>
+    <string name="camera_probe_failed">Probe incomplete. See DicomNavXR-Camera in logcat.</string>
     <string name="camera_probe_canceled">Probe stopped when it left the foreground.</string>
     <string name="camera_probe_permission_unavailable">This OS does not expose the headset camera permission.</string>
     <string name="camera_probe_permission_denied">Headset camera permission denied. You can grant access in app settings.</string>

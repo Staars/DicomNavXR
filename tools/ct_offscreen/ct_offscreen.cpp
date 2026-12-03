@@ -15,7 +15,7 @@
 #include <optional>
 #include <string_view>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 namespace fs = std::filesystem;
@@ -103,7 +103,7 @@ public:
         createTargets();
     }
 
-    void upload(const liver::DicomVolume& volume, const std::optional<TissueBounds>& tissueBounds = std::nullopt) {
+    void upload(const dicomnav::DicomVolume& volume, const std::optional<TissueBounds>& tissueBounds = std::nullopt) {
         const auto uploadStart = Clock::now();
         renderer_.setDicomVolume(volume, [](int) {}, tissueBounds);
         std::cout << "dicom_upload_ms=" << millisecondsSince(uploadStart) << '\n';
@@ -181,10 +181,10 @@ public:
     }
 
     void verifyViewerTable() {
-        constexpr liver::Extent3u dimensions{13, 15, 14};
-        const liver::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {100, -30, 500},
+        constexpr dicomnav::Extent3u dimensions{13, 15, 14};
+        const dicomnav::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {100, -30, 500},
                                                   {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-        liver::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 14, -1000)};
+        dicomnav::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 14, -1000)};
         const auto index = [](int x, int y, int z) { return (z * 15 + y) * 13 + x; };
         for (int z = 3; z <= 9; ++z) {
             for (int y = 1; y <= 5; ++y) {
@@ -238,10 +238,10 @@ public:
     }
 
     void verifyShadedVessels() {
-        constexpr liver::Extent3u dimensions{13, 15, 17};
-        const liver::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {0, 0, 0},
+        constexpr dicomnav::Extent3u dimensions{13, 15, 17};
+        const dicomnav::DicomSeriesGeometry geometry{dimensions, {20, 20, 20}, {0, 0, 0},
                                                   {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-        liver::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 17, -1000)};
+        dicomnav::DicomVolume volume{geometry, std::vector<int16_t>(13 * 15 * 17, -1000)};
         const auto addSlab = [&](int z, int16_t hu) {
             for (int y = 6; y <= 8; ++y) {
                 for (int x = 5; x <= 7; ++x) {
@@ -326,7 +326,7 @@ private:
     void createDevice() {
         constexpr VkApplicationInfo application{
             .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-            .pApplicationName = "LiverNavXR offscreen CT benchmark",
+            .pApplicationName = "DicomNavXR offscreen CT benchmark",
             .apiVersion = VK_API_VERSION_1_0,
         };
         const VkInstanceCreateInfo instanceInfo{
@@ -541,7 +541,7 @@ int benchmarkMain(int argc, char** argv) {
                                         : VkExtent2D{1024, 1024};
     const uint32_t samples = argc >= 6 ? positiveInteger(argv[5]) : 60;
     const uint32_t factor = argc >= 7 ? positiveInteger(argv[6]) : 1;
-    if (!liver::valid_dicom_reduction_factor(factor)) {
+    if (!dicomnav::valid_dicom_reduction_factor(factor)) {
         throw std::runtime_error("DICOM reduction factor must be 1, 2, 4, 8 or 16");
     }
     const bool closeViewer = argc == 8 && std::string_view(argv[7]) == "viewer-close";
@@ -550,7 +550,7 @@ int benchmarkMain(int argc, char** argv) {
     }
     const auto files = dicomFiles(argv[1]);
     const auto start = Clock::now();
-    auto import = liver::import_dicom_series(files);
+    auto import = dicomnav::import_dicom_series(files);
     if (!import.volume) {
         throw std::runtime_error("Synthetic series import failed: " + import.diagnostic);
     }
@@ -568,9 +568,9 @@ int benchmarkMain(int argc, char** argv) {
     benchmark.initialize(closeViewer ? SceneMode::DicomViewer : SceneMode::OffscreenBenchmark,
                          {.transfer = closeViewer});
     const auto tissueBounds = closeViewer ? sampleTissueBounds(*import.volume) : std::nullopt;
-    const auto uploadReduced = [&](liver::DicomReductionFilter filter, const char* name) {
+    const auto uploadReduced = [&](dicomnav::DicomReductionFilter filter, const char* name) {
         const auto reductionStart = Clock::now();
-        const auto reduced = liver::reduce_dicom_volume(*import.volume, factor, filter);
+        const auto reduced = dicomnav::reduce_dicom_volume(*import.volume, factor, filter);
         const auto [x, y, z] = reduced.geometry.dimensions;
         const auto [sx, sy, sz] = reduced.geometry.spacing;
         std::cout << "dicom_reduction_factor=" << factor << " filter=" << name
@@ -584,7 +584,7 @@ int benchmarkMain(int argc, char** argv) {
         if (factor == 1) {
             benchmark.upload(*import.volume, tissueBounds);
         } else {
-            uploadReduced(liver::DicomReductionFilter::Mean, "mean");
+            uploadReduced(dicomnav::DicomReductionFilter::Mean, "mean");
         }
         import.volume.reset();
         benchmark.setCloseViewerPose();
@@ -595,12 +595,12 @@ int benchmarkMain(int argc, char** argv) {
         benchmark.upload(*import.volume);
         import.volume.reset();
     } else {
-        uploadReduced(liver::DicomReductionFilter::Maximum, "maximum");
+        uploadReduced(dicomnav::DicomReductionFilter::Maximum, "maximum");
     }
     benchmark.run("mip", {}, samples);
     benchmark.run("mip_clipped", {.clipOffsetMetres = 0.0f}, samples);
     if (factor != 1) {
-        uploadReduced(liver::DicomReductionFilter::Mean, "mean");
+        uploadReduced(dicomnav::DicomReductionFilter::Mean, "mean");
         import.volume.reset();
     }
     benchmark.run("transfer", {.transfer = true}, samples);
@@ -608,11 +608,11 @@ int benchmarkMain(int argc, char** argv) {
     return 0;
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr
 
 int main(int argc, char** argv) {
     try {
-        return livernav::xr::benchmarkMain(argc, argv);
+        return dicomnav::xr::benchmarkMain(argc, argv);
     } catch (const std::exception& error) {
         std::cerr << "ct_offscreen: " << error.what() << '\n';
         return 1;

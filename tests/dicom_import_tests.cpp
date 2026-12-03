@@ -20,7 +20,7 @@ std::vector<std::filesystem::path> list_fixture(const std::filesystem::path& dir
     return paths;
 }
 
-bool check_fixture(const liver::DicomVolume& volume) {
+bool check_fixture(const dicomnav::DicomVolume& volume) {
     const auto& geometry = volume.geometry;
     const auto [width, height, depth] = geometry.dimensions;
     const auto [x_spacing, y_spacing, z_spacing] = geometry.spacing;
@@ -49,7 +49,7 @@ bool check_fixture(const liver::DicomVolume& volume) {
     return true;
 }
 
-bool check_rejected(const liver::DicomImportResult& result, std::string_view message) {
+bool check_rejected(const dicomnav::DicomImportResult& result, std::string_view message) {
     if (result.volume || result.diagnostic.find(message) == std::string::npos) {
         std::cerr << "Unexpected synthetic import result for " << message << ": " << result.diagnostic << '\n';
         return false;
@@ -57,9 +57,9 @@ bool check_rejected(const liver::DicomImportResult& result, std::string_view mes
     return true;
 }
 
-bool check_crop(const liver::DicomVolume& source, const std::filesystem::path& directory,
-                liver::Extent3u first, liver::Extent3u size) {
-    const auto result = liver::import_dicom_series(list_fixture(directory));
+bool check_crop(const dicomnav::DicomVolume& source, const std::filesystem::path& directory,
+                dicomnav::Extent3u first, dicomnav::Extent3u size) {
+    const auto result = dicomnav::import_dicom_series(list_fixture(directory));
     if (!result.volume) {
         std::cerr << "Synthetic crop import failed. " << result.diagnostic << '\n';
         return false;
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
     const auto missing = list_fixture(base / "missing-position");
     std::size_t completedSteps = 0;
     bool validProgress = true;
-    const auto valid = liver::import_dicom_series(regular, nullptr, [&](std::size_t completed, std::size_t total) {
+    const auto valid = dicomnav::import_dicom_series(regular, nullptr, [&](std::size_t completed, std::size_t total) {
         ++completedSteps;
         validProgress &= completed == completedSteps && total == 2 * regular.size();
     });
@@ -130,15 +130,15 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!check_fixture(*valid.volume) ||
-        !check_rejected(liver::import_dicom_series(irregular), "irregular spacing") ||
-        !check_rejected(liver::import_dicom_series(missing), "Missing or invalid Image Position")) {
+        !check_rejected(dicomnav::import_dicom_series(irregular), "irregular spacing") ||
+        !check_rejected(dicomnav::import_dicom_series(missing), "Missing or invalid Image Position")) {
         return 1;
     }
     regular.push_back(irregular.front());
-    if (!check_rejected(liver::import_dicom_series(regular), "one study, one series")) {
+    if (!check_rejected(dicomnav::import_dicom_series(regular), "one study, one series")) {
         return 1;
     }
     regular.pop_back();
     regular.push_back(regular.front());
-    return check_rejected(liver::import_dicom_series(regular), "duplicate SOP instances") ? 0 : 1;
+    return check_rejected(dicomnav::import_dicom_series(regular), "duplicate SOP instances") ? 0 : 1;
 }

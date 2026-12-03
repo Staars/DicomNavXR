@@ -1,4 +1,4 @@
-package org.livernavxr.research;
+package org.dicomnavxr.research;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
@@ -20,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends NativeActivity {
-    private static final String LOG_TAG = "LiverNavXR";
+    private static final String LOG_TAG = "DicomNavXR";
     private static final int PICK_DICOM_FOLDER = 1;
     // These values match DicomImportStatus in dicom_bridge.hpp.
     private static final int DICOM_IDLE = 0;
@@ -51,7 +51,7 @@ public final class MainActivity extends NativeActivity {
 
     static {
         // Register the library with this class loader for Java-to-native JNI lookup.
-        System.loadLibrary("livernavxr");
+        System.loadLibrary("dicomnavxr");
     }
 
     private AlertDialog startupErrorDialog;

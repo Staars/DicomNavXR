@@ -19,7 +19,7 @@ constexpr int kValuesPerTag = 9;  // ID followed by four pairs of image pixel co
 }  // namespace
 
 extern "C" JNIEXPORT jdoubleArray JNICALL
-Java_org_livernavxr_research_CameraMarkerDetector_detect(
+Java_org_dicomnavxr_research_CameraMarkerDetector_detect(
     JNIEnv* env, jclass, jobject packed_luma, jint width, jint height) {
     if (packed_luma == nullptr || width < kMinDimension || width > kMaxWidth ||
         height < kMinDimension || height > kMaxHeight) {

@@ -11,11 +11,11 @@
 #include <stdexcept>
 #include <vector>
 
-namespace liver::roi {
+namespace dicomnav::roi {
 namespace {
 
 using Cell = std::array<int, 3>;
-using livernav::xr::HybridEnvelope;
+using dicomnav::xr::HybridEnvelope;
 
 enum class Region : std::uint8_t { Air, Tissue, Visited };
 
@@ -54,7 +54,7 @@ std::vector<Cell> visit_component(Grid& grid, Cell seed) {
     return cells;
 }
 
-std::vector<Cell> largest_tissue_component(const liver::DicomVolume& volume, const Cell& samples) {
+std::vector<Cell> largest_tissue_component(const dicomnav::DicomVolume& volume, const Cell& samples) {
     const auto [width, height, depth] = volume.geometry.dimensions;
     Grid grid{samples, std::vector<Region>(std::size_t(samples[0]) * samples[1] * samples[2])};
     const auto sample_index = [](int cell, int count, std::uint32_t dimension) {
@@ -93,8 +93,8 @@ using PlanePoint = std::array<double, 2>;
 constexpr std::size_t sector_count = 96;
 constexpr std::uint32_t max_planes = 128;
 using Ring = std::array<PlanePoint, sector_count>;
-static_assert((max_planes + 2) * sector_count + 2 <= livernav::xr::maxEnvelopeVertices);
-static_assert(2 * (max_planes + 2) * sector_count <= livernav::xr::maxEnvelopeTriangles);
+static_assert((max_planes + 2) * sector_count + 2 <= dicomnav::xr::maxEnvelopeVertices);
+static_assert(2 * (max_planes + 2) * sector_count <= dicomnav::xr::maxEnvelopeTriangles);
 
 PlanePoint subtract(const PlanePoint& a, const PlanePoint& b) {
     return {a[0] - b[0], a[1] - b[1]};
@@ -221,7 +221,7 @@ void smooth_rings(std::vector<Ring>& rings) {
 
 }  // namespace
 
-HybridEnvelope make_envelope(const liver::DicomVolume& volume) {
+HybridEnvelope make_envelope(const dicomnav::DicomVolume& volume) {
     const auto& g = volume.geometry;
     const auto [width, height, depth] = g.dimensions;
     const Cell samples{int(std::min(width, 128u)), int(std::min(height, 128u)), int(std::min(depth, max_planes))};
@@ -283,4 +283,4 @@ HybridEnvelope make_envelope(const liver::DicomVolume& volume) {
     return envelope;
 }
 
-}  // namespace liver::roi
+}  // namespace dicomnav::roi

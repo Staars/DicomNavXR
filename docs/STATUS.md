@@ -1,1181 +1,1131 @@
-# Projektstand am 26. November 2026
+# Project status as of November 26, 2026
 
-Alle Dateien des Starterpakets wurden gesichtet. Der Arbeitsordner ist ein lokales Git-Repository auf `main`. Der lokale Commit `3c155ee` dokumentiert den Stand bis M2. Der Host-C++20-Core enthält bisher nur geprüfte Speicherarithmetik. Die M1-Quellen liegen in `android/`, `native/xr/` und `shaders/`. Ein Netzwerklaufzeitpfad ist nicht vorgesehen. Meilenstein 1 ist funktional abgenommen. Die Geräteinstallation wurde gesondert freigegeben.
+All files in the starter package were reviewed. The working directory is a local Git repository on `main`. Local commit `3c155ee` records work through M2. At this stage the C++20 host core contained only checked memory arithmetic. The M1 sources are in `android/`, `native/xr/`, and `shaders/`. The app is designed to operate offline. Milestone 1 passed functional acceptance testing. Device installation received separate approval.
 
-| Prüfung | Ergebnis |
+| Check | Result |
 | --- | --- |
-| Host | Apple M4, 24 GB, arm64, macOS 27.2.1 laut `sw_vers`, rund 85 GiB frei |
-| Buildwerkzeuge | AppleClang 21.0.0.21000401, Command Line Tools, CMake 4.5.1, Ninja 1.13.2, glslangValidator 16.6.0 |
-| Java | Android Studio vorhanden, gebündeltes OpenJDK 25.0.4.1 startet direkt. System-Java findet keine Runtime. JDK 17 für den vorgeschlagenen Buildpfad noch bereitzustellen. |
-| Android SDK | Standardpfad fehlt, SDK-Umgebungsvariablen leer, `sdkmanager` nicht im PATH. Einen abweichenden Studio-SDK-Pfad in M1 prüfen. |
-| ADB | Homebrew-Binary vorhanden. Versionsabfrage scheitert in dieser Sandbox beim Anlegen von `~/.android`, auch mit temporärem `ANDROID_USER_HOME`. Geräteverbindung ungeprüft. |
-| Shell | `~/.zshenv` verweist auf fehlendes `~/.cargo/env`. Host-Build lief trotz Startmeldung. |
-| Host-Tests | 1/1 bestanden, einschließlich 500 MiB für das Referenzvolumen, Null-Dimension und Überlauf. |
-| Android-Build | Lokaler Build erfolgreich. ARM64-Debug-APK, Signatur und zusammengeführtes Manifest geprüft. |
-| Quest-Hardware | Start, Stereo, Forschungsstatus, Passthrough und Rückkehr nach App-Wechsel vom Nutzer bestätigt. Erzwungener opaker Kaltstart und sichtbarer Fallback vom Nutzer bestätigt. Simulierter Ausfall und opake Frame-Einreichung durch Geräte-Log belegt. Geräte-Build, Runtime und erster Passthrough-Stereoframe im Kaltstartlog belegt. |
+| Host | Apple M4, 24 GB, arm64, macOS 27.2.1 per `sw_vers`, approximately 85 GiB free |
+| Build tools | AppleClang 21.0.0.21000401, Command Line Tools, CMake 4.5.1, Ninja 1.13.2, glslangValidator 16.6.0 |
+| Java | Android Studio is installed and its bundled OpenJDK 25.0.4.1 launches directly. System Java finds no runtime. JDK 17 still needs to be installed for the proposed build. |
+| Android SDK | The default path is absent, SDK environment variables are empty, and `sdkmanager` is missing from PATH. Check for an alternate Studio SDK path in M1. |
+| ADB | The Homebrew binary is installed. The version check fails when the sandbox attempts to create `~/.android`, even with a temporary `ANDROID_USER_HOME`. The device connection is unverified. |
+| Shell | `~/.zshenv` references the missing `~/.cargo/env`. The host build ran despite the startup message. |
+| Host tests | 1/1 passed, including 500 MiB for the reference volume, a zero dimension, and overflow. |
+| Android build | The local build succeeded. The ARM64 debug APK, signature, and merged manifest were verified. |
+| Quest hardware | The user confirmed startup, stereo, the research notice, passthrough, resuming after switching apps, the forced opaque cold start, and the visible fallback. Device logs confirm the simulated failure and opaque frame submission. The cold-start log records the device build, runtime, and first passthrough stereo frame. |
 
-## Reproduktion des Host-Tests
+## Reproduce the host test
 
 ```bash
-build_dir=$(mktemp -d /tmp/livernav-host.XXXXXX)
+build_dir=$(mktemp -d /tmp/dicomnav-host.XXXXXX)
 cmake -S . -B "$build_dir" -G Ninja
 cmake --build "$build_dir"
 ctest --test-dir "$build_dir" --output-on-failure
 ```
 
-## Wiederaufnahme
+## Resume work
 
-Zuerst AGENTS.md, MASTER_PROMPT.md, ROADMAP.md und diesen Stand lesen. Je Arbeitspaket Architekturentscheidungen in ARCHITECTURE.md oder einem verlinkten Entscheidungsprotokoll ergänzen. In STATUS.md Datum, Änderungen, Befehle, Ergebnisse und Restprobleme festhalten. Abhängigkeiten mit Version, Quelle und Lizenz dokumentieren. Gerätestand und Testprotokolle nach VALIDATION.md erfassen. Vor Installation auf der Quest Zustimmung einholen. Den Git-Stand vor der Wiederaufnahme prüfen.
+Read AGENTS.md, MASTER_PROMPT.md, ROADMAP.md, and this status record first. Add each work package's architectural decisions to ARCHITECTURE.md or a linked decision record. Record dates, changes, commands, results, and remaining issues in STATUS.md. Document dependency versions, sources, and licenses. Record device status and test results according to VALIDATION.md. Obtain approval before installing on Quest. Check the Git state before resuming.
 
-## Planreview
+## Plan review
 
-Die Befunde aus dem Astra-high-Review sind eingearbeitet. Die [Roadmap](ROADMAP.md) enthält Abnahmekriterien für den immersiven Kaltstart, den erzwungenen VR-Fallback und Ausfälle von Passthrough, lokale DICOM-Quellen und XR-Referenzraumwechsel. Zum Zeitpunkt des Reviews war DICOM auf synthetische Serien und Phantomaufnahmen beschränkt. Seit dem 1. Dezember 2026 gilt der erweiterte Rahmen für lokale CT-Forschung. Die Überarbeitung betrifft die Planung. Host-, Build- und Gerätestatus stehen oben.
+The findings from the Astra review at high reasoning effort are incorporated. The [roadmap](ROADMAP.md) covers acceptance criteria for immersive cold start, forced VR fallback, passthrough failures, local DICOM sources, and XR reference space changes. At the time of review, DICOM support was limited to synthetic series and phantom scans. The expanded scope for local CT research took effect on December 1, 2026. The review updated the plan. Host, build, and device results appear above.
 
-## M1 · Host-Nachprüfung und Buildumgebung
+## M1 · Host recheck and build environment
 
-- Host erneut in einem frischen temporären Ninja-Build konfiguriert und gebaut. CTest meldete 1/1 bestanden.
-- Die Shell konnte die Download-Hosts `dl.google.com`, `services.gradle.org`, `raw.githubusercontent.com` und `api.adoptium.net` nicht auflösen. Das Android SDK, das NDK und ein lokales JDK 17 wurden in den geprüften Standardpfaden nicht gefunden.
-- Der Gradle-Wrapper aus der installierten Android-Studio-Vorlage wurde gegen die offizielle Gradle-Prüfsummenliste geprüft. Der Wrapper-JAR und die von ihm gestartete Gradle-Distribution sind getrennt versioniert. [Gradle-Prüfsummen](https://gradle.org/release-checksums/)
-- Das [M1-Abnahmeprotokoll](VALIDATION.md) unterscheidet statische Artefaktprüfung, tatsächliche Geräteläufe und simulierten Passthrough-Ausfall.
+- Configured and built the host again with Ninja in a fresh temporary directory. CTest reported 1/1 passed.
+- The shell could not resolve the download hosts `dl.google.com`, `services.gradle.org`, `raw.githubusercontent.com`, and `api.adoptium.net`. The Android SDK, NDK, and a local JDK 17 were absent from the standard paths checked.
+- The Gradle wrapper from the installed Android Studio template was checked against Gradle's official checksum list. The wrapper JAR and the Gradle distribution it launches are versioned separately. [Gradle checksums](https://gradle.org/release-checksums/)
+- The [M1 acceptance procedure](VALIDATION.md) covers static artifact checks, device runs, and the simulated passthrough failure.
 
-## M1 · Implementierung und Verifikation
+## M1 · Implementation and verification
 
-- Die Android-App konfiguriert einen immersiven Quest-3-Einstieg, JNI-Fehleranzeige, Khronos-Loader via Prefab und C++20 für `arm64-v8a`. Die native Szene verwendet eine OpenXR-Sitzung, zwei Vulkan-Swapchains, asymmetrische Stereo-Geometrie und einen sichtbaren Forschungshinweis.
-- Passthrough wird nach Extension- und Systemprüfung als Untergrund eingebunden. Die Launch-Option `force_opaque` erzwingt VR. `simulate_passthrough_failure` schaltet nach 180 eingereichten Stereo-Frames mit Passthrough über den Laufzeitfehlerpfad auf VR um.
-- Beide GLSL-Shader wurden auf dem Host mit `glslangValidator -V --target-env vulkan1.0` kompiliert und mit `spirv-val --target-env vulkan1.0` geprüft. Das bestätigt die Shader-Module mit dem Host-Compiler. NDK-Shader-Kompilierung und Grafikpipeline auf der Quest sind offen.
-- Die Syntax von `android/gradlew` wurde geprüft. Der APK-Prüfer wurde mit einem synthetischen Archiv und Manifest ausgeführt. Er akzeptierte die erwartete Struktur und lehnte eine Internetberechtigung ab. Die Prüfung des tatsächlichen APK folgt nach dem Build.
-- `./android/gradlew --project-dir android --no-daemon :app:assembleDebug` wurde zum Wrapper-Test mit dem Android-Studio-JBR und temporärem Gradle-Cache ausgeführt. Der Wrapper meldete `UnknownHostException: services.gradle.org` vor Projektkonfiguration. Die vorgesehene Build-Toolchain verwendet JDK 17 und benötigt die gepinnten Android-Pakete.
-- Build-Kommandos, Versions- und Lizenzliste sowie ADB- und Log-Befehle stehen in der [Android-Anleitung](../android/README.md). Nächster Schritt ist der Build in einer Umgebung mit den benötigten Paketen und Download-Zugriff oder vorbefülltem Cache. Anschließend APK prüfen und vor der Geräteinstallation die Freigabe einholen.
+- The Android app configures an immersive Quest 3 launcher, JNI error display, the Khronos loader through Prefab, and C++20 for `arm64-v8a`. The native scene uses an OpenXR session, two Vulkan swapchains, asymmetric stereo geometry, and a visible research notice.
+- After checking the extension and the system, the app adds passthrough as an underlay. The `force_opaque` launch option forces VR. `simulate_passthrough_failure` takes the runtime error path to switch to VR after 180 submitted passthrough stereo frames.
+- Both GLSL shaders compiled on the host with `glslangValidator -V --target-env vulkan1.0` and passed `spirv-val --target-env vulkan1.0`. These checks validate the host-compiled modules. NDK shader compilation and the graphics pipeline on Quest remain unverified at this stage.
+- The syntax of `android/gradlew` was checked. The APK verifier accepted a synthetic archive and manifest with the expected structure and rejected a manifest with Internet permission. Checking the actual APK requires the build.
+- The wrapper was tested with `./android/gradlew --project-dir android --no-daemon :app:assembleDebug` using Android Studio's JBR and a temporary Gradle cache. It reported `UnknownHostException: services.gradle.org` before configuring the project. The intended build toolchain uses JDK 17 and requires the pinned Android packages.
+- Build commands, versions, licenses, and ADB and logging commands are in the [Android guide](../android/README.md). The next step is a build with the required packages and download access or a prefilled cache, followed by APK verification and approval before installation.
 
-## M1 · Korrekturen aus dem Code-Review
+## M1 · Code review fixes
 
-- Der Frame-Loop rendert nach `XR_FRAME_DISCARDED` den neu begonnenen Frame, sofern `shouldRender` und die übrigen Bedingungen erfüllt sind. Der Rückgabewert bezieht sich auf den vorigen, noch offenen Frame. [Khronos `xrBeginFrame`](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrBeginFrame.html)
-- Der Stereo-Renderer typisiert Transformationen zwischen lokalem XR-Raum, Auge, Kopf und Clip Space. Die Komposition verlangt einen übereinstimmenden Zwischenraum. Das GLSL-Push-Constant-Layout bleibt bei 64 Byte.
-- Host-CTest meldete 1/1 bestanden. Ein separater C++20-Compilercheck bestätigte gültige Komposition und Inversion sowie die Ablehnung vertauschter oder inkompatibler Transformationen. Android-Build und Quest-Abnahme stehen aus.
+- After `XR_FRAME_DISCARDED`, the frame loop renders the newly begun frame if `shouldRender` and the other conditions are met. The return value refers to the previous frame, which was still open. [Khronos `xrBeginFrame`](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrBeginFrame.html)
+- The stereo renderer uses distinct transform types for local XR, eye, head, and clip spaces. Composition requires a matching intermediate space. The GLSL push constant layout stays at 64 bytes.
+- Host CTest reported 1/1 passed. A separate C++20 compiler check confirmed valid composition and inversion and rejected reversed or incompatible transforms. The Android build and Quest acceptance testing remain pending at this stage.
 
-## M1 · Erneuter Toolchain-Check
+## M1 · Toolchain recheck
 
-- Beim erneuten Build-Anlauf fehlen JDK 17, der SDK-Standardpfad und ein lokaler Gradle-Cache weiterhin. Shell-Anfragen an `services.gradle.org` und `dl.google.com` scheitern erneut bei der DNS-Auflösung. Der Android-Build bleibt bis zur Bereitstellung der Toolchain und der Build-Abhängigkeiten blockiert.
+- JDK 17, the default SDK path, and a local Gradle cache were still missing on the next build attempt. Shell requests to `services.gradle.org` and `dl.google.com` again failed DNS resolution. The Android build remained blocked pending the toolchain and build dependencies.
 
-## M1 · Android Studio hat das SDK-Grundpaket installiert
+## M1 · Android Studio installed the base SDK packages
 
-Am SDK-Standardpfad sind Plattform `android-37.0`, Build Tools 36.0.0 und Platform-Tools vorhanden. Für den gepinnten M1-Build fehlen weiterhin Plattform 34, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1 und ein auffindbares JDK 17. Die Command-Line Tools sind für die dokumentierte APK-Prüfung erforderlich. Der erneute Wrapper-Start mit Android Studios JBR brach vor Projektkonfiguration mit `UnknownHostException: services.gradle.org` ab.
+The default SDK path contains platform `android-37.0`, Build Tools 36.0.0, and Platform-Tools. The pinned M1 build still requires platform 34, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1, and a discoverable JDK 17. The documented APK checks require Command-Line Tools. The wrapper again exited before project configuration with `UnknownHostException: services.gradle.org` when run with Android Studio's JBR.
 
-## M1 · SDK-Pakete nachinstalliert
+## M1 · Additional SDK packages installed
 
-Android API 34 und die SDK Command-line Tools sind vorhanden. Installiert sind außerdem NDK 30.0.16248370 und Build Tools 36.0.0. Für M1 fehlen Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1 und JDK 17. Der Gradle-Download bleibt aus dieser Sitzung durch DNS blockiert.
+Android API 34 and the SDK Command-Line Tools are present, as are NDK 30.0.16248370 and Build Tools 36.0.0. M1 still requires Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1, and JDK 17. DNS still blocks the Gradle download from this session.
 
-## M1 · Gepinnte Android-Pakete vorhanden
+## M1 · Pinned Android packages available
 
-API 34, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1 und die Command-line Tools sind am SDK-Standardpfad vorhanden. JDK 17 wurde in den geprüften Pfaden nicht gefunden. Der Gradle-Downloadhost bleibt in dieser Sitzung nicht auflösbar. Der erste APK-Build benötigt ein lokales JDK 17 und einen Terminal-Lauf mit Downloadzugriff.
+API 34, Build Tools 35.0.0, NDK 27.0.12077973, CMake 3.22.1, and the Command-Line Tools are present in the default SDK path. JDK 17 was absent from the paths checked. The Gradle download host still fails to resolve in this session. The first APK build requires a local JDK 17 and a terminal run with download access.
 
-## M1 · Debug-APK gebaut und geprüft
+## M1 · Debug APK built and verified
 
-Der lokale Terminal-Build erzeugte am 26. November 2026 um 09:17 Uhr die Datei
-`android/app/build/outputs/apk/debug/app-debug.apk` (3.303.376 Byte).
-Das installierte macOS-JDK ist OpenJDK 17.0.21.1 von Homebrew.
-`apksigner verify --verbose` bestätigte APK Signature Scheme v2.
-`android/verify_apk.py` bestätigte ARM64-ELF-Bibliotheken, OpenXR-Loader,
-beide SPIR-V-Assets und den immersiven Launcher-Eintrag samt Runtime-Abfragen.
-Das zusammengeführte Manifest enthält keine Internetberechtigung.
-SHA-256 der geprüften APK ist
+The local terminal build produced
+`android/app/build/outputs/apk/debug/app-debug.apk` (3,303,376 bytes) on
+November 26, 2026 at 09:17. The installed macOS JDK is Homebrew OpenJDK
+17.0.21.1. `apksigner verify --verbose` confirmed APK Signature Scheme v2.
+`android/verify_apk.py` confirmed the ARM64 ELF libraries, OpenXR loader,
+both SPIR-V assets, and the immersive launcher entry with runtime queries.
+The merged manifest has no Internet permission. The verified APK's SHA-256 is
 `b5d87a70669ad3642e5bdbe25e640055c94ffd51f49774ef7d65577555acce6b`.
 
-Die Installation wurde gesondert freigegeben. Die Codex-Sandbox blockierte
-den ADB-Dienst. Der Nutzer führte die Installation lokal aus und bestätigte,
-dass die App auf der Quest startet. Der Nutzer bestätigte Stereo-Parallaxe bei Kopfbewegung, den sichtbaren
-Forschungsstatus, Passthrough und die Rückkehr zur Szene nach App-Wechsel.
-Der Nutzer bestätigte den erzwungenen opaken Kaltstart und den sichtbaren Wechsel von Passthrough zur opaken Stereoszene im simulierten Ausfalltest.
+Installation received separate approval. The Codex sandbox blocked the
+ADB service. The user installed the app locally and confirmed it launched
+on Quest. The user also confirmed stereo parallax during head movement,
+the visible research notice, passthrough, return to the scene after switching
+apps, the forced opaque cold start, and the visible transition from
+passthrough to the opaque stereo scene during the simulated failure test.
 
-### Quest 3 · Simulierter Passthrough-Ausfall
+### Quest 3 · Simulated passthrough failure
 
-Am 26. November 2026 meldete `am start -W` für
-`simulate_passthrough_failure=true` den Kaltstart `Status: ok`.
-Das bereitgestellte Geräte-Log zeigt das künstliche Fehlerereignis nach 180
-Passthrough-Stereoframes um 11:53:30.395 Uhr, die Umschaltung auf opakes VR
-und um 11:53:30.406 Uhr die erste erfolgreiche Einreichung eines opaken
-Stereoframes. Der Ausschnitt zeigt anschließend `STOPPING` und die
-Zerstörung der OpenXR-Instanz. Horizon-OS- und Runtime-Version fehlen im
-Ausschnitt.
+On November 26, 2026, `am start -W` reported a cold-start `Status: ok` for
+`simulate_passthrough_failure=true`. The supplied device log shows the
+simulated failure event after 180 passthrough stereo frames at 11:53:30.395,
+the switch to opaque VR, and the first successful submission of an opaque
+stereo frame at 11:53:30.406. The excerpt then shows `STOPPING` and
+destruction of the OpenXR instance. It omits the Horizon OS and runtime
+versions.
 
-Die Quest meldet für `ro.build.display.id` den Wert `UP1A.231005.007.A1`.
-Der anschließende Logabruf lieferte keine Zeilen zur OpenXR-Runtime oder den
-aktivierten Extensions. Die Horizon-OS-Version und OpenXR-Startdiagnostik
-sind damit noch nicht erfasst.
+The Quest reports `UP1A.231005.007.A1` for `ro.build.display.id`. The
+subsequent log capture returned no lines for the OpenXR runtime or enabled
+extensions. The Horizon OS version and OpenXR startup diagnostics were
+still unrecorded at this stage.
 
-### Quest 3 · Kaltstart und M1-Abnahme
+### Quest 3 · Cold start and M1 acceptance
 
-Der Kaltstart am 26. November 2026 auf der Meta Quest 3 meldete den
-inkrementellen Geräte-Build `53145330026600520`, Display-ID
-`UP1A.231005.007.A1` und OpenXR-Runtime `Oculus 210.137.0`. Die
-separate Horizon-OS-Anzeigeversion wurde nicht erhoben. Aktiviert waren
-`XR_KHR_android_create_instance`, `XR_KHR_vulkan_enable2` und
-`XR_FB_passthrough`. Die App initialisierte Vulkan 1.0 auf Adreno 740
-und legte je Auge eine Swapchain mit 1680 × 1760 Pixeln, drei Bildern
-und Format-ID 43 an. Das Log meldet `READY` um 11:56:01.001 Uhr und
-`First stereo frame submitted (passthrough)` um 11:56:01.095 Uhr.
+The November 26, 2026 cold start on Meta Quest 3 reported incremental
+device build `53145330026600520`, display ID `UP1A.231005.007.A1`,
+and OpenXR runtime `Oculus 210.137.0`. The separate Horizon OS version
+display was not recorded. Enabled extensions were
+`XR_KHR_android_create_instance`, `XR_KHR_vulkan_enable2`, and
+`XR_FB_passthrough`. The app initialized Vulkan 1.0 on Adreno 740
+and created a 1680 × 1760 swapchain with three images and format ID 43
+for each eye. The log shows `READY` at 11:56:01.001 and
+`First stereo frame submitted (passthrough)` at 11:56:01.095.
 
-M1 ist funktional abgenommen. Der Laufzeitfehler von Passthrough wurde
-simuliert. Ein echter Runtime-Ausfall und der Dialog bei fehlgeschlagener
-XR-Initialisierung wurden auf diesem Gerät nicht gezielt ausgelöst.
-Nächster Meilenstein ist M2 mit synthetischem 16-Bit-CT, Vulkan-Ray-Casting,
-orthogonaler MPR und einer GPU-Performance-Baseline.
+M1 passed functional acceptance testing with a simulated passthrough
+runtime failure. A real runtime failure and the XR initialization error
+dialog were not deliberately triggered on this device. M2 covers
+synthetic 16-bit CT, Vulkan ray casting, orthogonal MPR, and a GPU
+performance baseline.
 
-## M2 · Synthetisches CT, Ray Casting und MPR
+## M2 · Synthetic CT, ray casting, and MPR
 
-- Die Android-Quellen für Version 0.2.0 enthalten das deterministische
-  16-Bit-HU-Phantom, stereoskopisches Vulkan-Ray-Casting als perspektivische
-  Maximumintensitätsprojektion und drei orthogonale MPR-Schnitte. Vorschau
-  (128 × 128 × 250) und Benchmark (512 × 512 × 1000) verwenden dieselbe
-  physische Ausdehnung von 384 × 320 × 500 mm.
-- Das Benchmark-Profil protokolliert Bildformat, Texturgrenzen,
-  Speicherzuweisungen, Zeitmessungen und Thermalstatus. Der
-  Runtime-Zähler für verworfene Compositor-Frames ist optional und wird
-  getrennt von geschätzten Lücken der OpenXR-Anzeigezeit erfasst.
-- **Host** · CTest 2/2 bestanden. Der Host-Test vergleicht die 4.096.000
-  Vorschauvoxel mit einer unabhängigen Referenz. Der Referenzexport hat
-  sechs PGM-Dateien erzeugt. Befehle und Achsen stehen im
-  [M2-Abnahmeprotokoll](VALIDATION.md).
-- **Android nativ** · CMake 3.22.1 und NDK 27.0.12077973 kompilierten und
-  linkten die ARM64-Bibliothek mit dem gecachten OpenXR-Loader 1.1.54.
-  Die vier GLSL-Shader wurden mit dem NDK-`glslc` für Vulkan 1.0
-  kompiliert und mit `spirv-val` geprüft.
-- **Android APK** · Gradle 8.11.1 startete aus einem temporären Offline-Cache.
-  Der Gradle-Daemon scheiterte beim Binden des lokalen Sockets mit
-  `Operation not permitted`. Die APK im Debug-Ausgabeverzeichnis ist
-  weiterhin das M1-Artefakt (0.1.0). Der aktualisierte APK-Prüfer erkennt
-  dort die fehlenden Phantom-Shader. Der nächste Lauf erfolgt mit dem
-  [Android-Buildbefehl](../android/README.md) im lokalen Terminal.
-- **Quest** · M2 wurde nicht installiert. Die Prüfung der GPU-Ausgabe
-  gegen die Referenz sowie Laufzeit-, Speicher- und Thermalwerte für die
-  500-MiB-Baseline stehen aus. Vor der Installation der M2-APK Freigabe
-  einholen.
+- The Android sources for version 0.2.0 contain the deterministic
+  16-bit HU phantom, stereoscopic Vulkan ray casting with perspective
+  maximum intensity projection, and three orthogonal MPR slices.
+  Preview (128 × 128 × 250) and benchmark (512 × 512 × 1000) use the
+  same 384 × 320 × 500 mm physical extent.
+- The benchmark profile logs image format, texture limits, memory
+  allocations, timing, and thermal status. The runtime counter for
+  dropped compositor frames is optional and is logged separately
+  from estimated gaps in OpenXR display times.
+- **Host.** CTest passed 2/2 tests. The host test compares all 4,096,000
+  preview voxels with an independent reference. The reference export
+  produced six PGM files. The [M2 acceptance procedure](VALIDATION.md)
+  defines the commands and axes.
+- **Native Android.** CMake 3.22.1 and NDK 27.0.12077973 compiled and
+  linked the ARM64 library with the cached OpenXR loader 1.1.54.
+  All four GLSL shaders compiled with the NDK's `glslc` for Vulkan
+  1.0 and passed `spirv-val`.
+- **Android APK.** Gradle 8.11.1 launched from a temporary offline cache.
+  The Gradle daemon failed to bind the local socket with
+  `Operation not permitted`. The debug output directory still held
+  the M1 artifact (0.1.0). The updated APK verifier detected its missing
+  phantom shaders. The next run uses the [Android build command](../android/README.md)
+  in the local terminal.
+- **Quest.** M2 was not installed at this stage. Comparing GPU output
+  with the reference and measuring runtime, memory, and thermal data
+  for the 500 MiB baseline remain pending. Obtain approval before
+  installing the M2 APK.
 
-### M2 · Review-Korrektur der Maximumintensitätsprojektion
+### M2 · Maximum intensity projection review fix
 
-Der Fragmentshader traversiert Voxelgrenzen vom rasterisierten
-Austrittspunkt in Richtung Auge. Er wertet Voxel mit einem sichtbaren
-Strahlsegment positiver Länge aus. Bei gleichen HU bestimmt das
-augennächste Segment die Tiefe. Die drei MPR-Pfade bleiben unverändert.
+The fragment shader traverses voxel boundaries toward the eye from the
+rasterized exit point. It evaluates voxels with a visible ray segment
+of positive length. For equal HU, the segment closest to the eye sets
+the depth. Each MPR plane continues to use its original sampling path.
 
-Der gezielte schräge Vorschau-Strahl durch Voxel `(60,67,100)` liefert
-1200 HU. Die vorherige Abtastung lieferte 50 HU. Sol high prüfte einen
-CPU-Nachbau gegen unabhängige Voxel-Schnittberechnungen mit Randfällen
-und 10.000 Zufallsstrahlen. Astra high bestätigte die Schnittrechnung
-für den Regressionsfall unabhängig und meldete keinen blockierenden
-Befund. Die Volumenbox muss weiterhin einen rasterisierbaren Austritt
-vor der hinteren Clipping-Ebene liefern.
+The targeted oblique preview ray through voxel `(60,67,100)` returns
+1200 HU. The previous sampling returned 50 HU. Sol at high reasoning
+effort compared a CPU implementation with independent voxel intersection
+calculations using edge cases and 10,000 random rays. Astra at high
+reasoning effort independently confirmed the intersection calculation
+for the regression case and reported no blocking findings. The volume
+box must still provide a rasterizable exit point before the far clipping
+plane.
 
-Host-CTest 2/2 bestanden. Der NDK-Shadercompiler und `spirv-val`
-prüften den korrigierten Shader für Vulkan 1.0. APK-Build,
-Shader-Ausführung und GPU-Laufzeit auf der Quest stehen aus.
+Host CTest passed 2/2 tests. The corrected shader passed the NDK shader
+compiler and `spirv-val` for Vulkan 1.0. The APK build, shader execution,
+and GPU timing on Quest remain pending at this stage.
 
-### M2 · Debug-APK gebaut und geprüft
+### M2 · Debug APK built and verified
 
-Der lokale Build erzeugte am 26. November 2026 um 12:16 Uhr
-`android/app/build/outputs/apk/debug/app-debug.apk`, Version 0.2.0
-(Code 2). Die APK-v2-Signatur ist gültig. `verify_apk.py` bestätigte
-ARM64, OpenXR-Loader, alle vier Shader und das immersive Manifest ohne
-Internetberechtigung. Der eingebettete Phantom-Fragmentshader ist
-bytegleich mit dem direkt aus dem korrigierten Quelltext kompilierten
-Shader und bestand die Vulkan-1.0-SPIR-V-Validierung. APK-SHA-256
+The local build produced `android/app/build/outputs/apk/debug/app-debug.apk`,
+version 0.2.0 (code 2), on November 26, 2026 at 12:16. The APK v2 signature
+is valid. `verify_apk.py` confirmed ARM64, the OpenXR loader, all four
+shaders, and the immersive manifest without Internet permission.
+The embedded phantom fragment shader matched the shader compiled from
+the corrected source byte for byte and passed Vulkan 1.0 SPIR-V
+validation. APK SHA-256
 `ecba86cc26b96755ac2794ea09cf92c68dd55045552ec5b412b97c52952c0d58`.
-Die Quest-Installation wurde lokal mit `Success` abgeschlossen. `dumpsys package` bestätigte Version 0.2.0, Code 2, minSdk 32 und targetSdk 34. Sichtprüfung und Benchmark stehen aus.
+Local installation on Quest reported `Success`. `dumpsys package`
+confirmed version 0.2.0, code 2, minSdk 32 and targetSdk 34.
+Visual inspection and benchmarking were pending at this stage.
 
-Der Nutzer bestätigte auf der Quest 3 die sichtbare CT-Projektion und
-alle drei beschrifteten MPR-Schnitte in der Vorschau. Der Bildvergleich mit den Host-Referenzen steht aus. Die erste 500-MiB-Messung folgt unten.
+The user confirmed the visible CT projection and all three labeled MPR
+slices in the preview on Quest 3. Visual comparison with the host
+references remains pending. The first 500 MiB measurement follows below.
 
-### M2 · Erste 500-MiB-Baseline auf der Quest 3
+### M2 · First 500 MiB baseline on Quest 3
 
-Am 26. November 2026 startete die geprüfte APK 0.2.0 mit
-`baseline_500mib=true` und Passthrough. Das Gerät unterstützte das
-`R16_SINT`-Bild mit 512 × 512 × 1000 Voxeln. 500 MiB Nutzdaten
-belegten 507,8 MiB Vulkan-Bildspeicher. Der Staging-Puffer belegte
-16 MiB. Generierung und Upload dauerten rund 2,78 s. Die Runtime meldete
-90 Hz und ein Framebudget von 11,111 ms.
+On November 26, 2026, verified APK 0.2.0 launched with
+`baseline_500mib=true` and passthrough. The device supported the
+`R16_SINT` image of 512 × 512 × 1000 voxels. The 500 MiB payload used
+507.8 MiB of Vulkan image memory. The staging buffer used 16 MiB.
+Generation and upload took approximately 2.78 s. The runtime reported
+90 Hz and a frame budget of 11.111 ms.
 
-| Messfenster | Eingereichte Frames | GPU Mittel / Maximum | CPU-Thread Mittel | Geschätzte Lücken | Gemeldeter Compositor-Zähler am Fensterende |
+| Measurement window | Submitted frames | GPU mean / maximum | Mean CPU thread time | Estimated gaps | Reported compositor counter at window end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bis 10,1 s | 102 | 94,290 / 214,961 ms | 0,793 ms | 820 | 142 |
-| Bis 20,1 s | 392 | 15,079 / 269,876 ms | 0,608 ms | 513 | 220 |
+| Through 10.1 s | 102 | 94.290 / 214.961 ms | 0.793 ms | 820 | 142 |
+| Through 20.1 s | 392 | 15.079 / 269.876 ms | 0.608 ms | 513 | 220 |
 
-In beiden Fenstern meldete Android Thermalstatus 0 und Headroom 0,501.
-Der Nutzer beobachtete starkes Ruckeln. In beiden Fenstern lag die
-mittlere GPU-Zeit über dem 90-Hz-Budget. Die volle Auflösung ist damit
-als ladbar belegt, das Performanceziel wurde verfehlt.
+Android reported thermal status 0 and headroom 0.501 in both windows.
+The user observed severe stuttering. Mean GPU time exceeded the 90 Hz
+budget in both windows. The device loaded the full-resolution volume,
+and rendering missed the performance target.
 
-### M2 · Beschleunigter Renderpfad 0.2.1
+### M2 · Accelerated rendering path in 0.2.1
 
-Die MIP traversiert jetzt 8 × 8 × 8 große Voxelblöcke in Blickrichtung.
-Eine Zusatztextur enthält die exakten Blockmaxima und ist im großen
-Profil 64 × 64 × 125 Texel groß (1.024.000 Byte Texeldaten). Blöcke,
-die den aktuellen sichtbaren Höchstwert nicht übersteigen können,
-werden übergangen. Die übrigen Blöcke verwenden Voxelgrenzen-
-Traversierung. HU-Textur, Darstellungsfenster und MPR sind unverändert.
+MIP now traverses 8 × 8 × 8 voxel blocks in the viewing direction.
+An additional texture holds exact block maxima. In the large profile
+it measures 64 × 64 × 125 texels (1,024,000 bytes of texel data).
+The shader skips blocks that cannot exceed the current visible
+maximum and traverses voxel boundaries in the remaining blocks.
+The optimization applies to volume traversal.
 
-- CTest 2/2 bestanden, einschließlich vorzeichenbehafteter Blockmaxima
-  und unvollständiger Randblöcke.
-- Ein CPU-Vergleich der beiden Traversierungen fand in 300.000
-  Zufalls- und Randfallstrahlen sowie 25.929 Strahlen des großen
-  Datensatzes keine Abweichung bei sichtbaren HU oder Tiefe. In der
-  Stichprobe des großen Datensatzes sanken Texturzugriffe von rund
-  16,26 auf 2,20 Millionen. Das sind Zählungen im CPU-Vergleich.
-- Android-ARM64-Cross-Build und SPIR-V-Validierung der vier Shader
-  bestanden. Die lokale APK 0.2.1 (Code 3) wurde gebaut. Signatur, ARM64,
-  vier Shader und immersives Manifest wurden geprüft.
-  SHA-256 ist `35dbfd4013083453fe71d22ad0e743aa2daf66f5ee1e06d9256a4092fb3034a8`.
-- Der Nutzer meldete auf der Quest eine deutliche visuelle Verbesserung
-  bei möglicherweise leichtem Rest-Ruckeln. Die erneute Messung steht
-  aus. Das Logmerkmal `M2 mip traversal=brick_dda` identifiziert den
-  optimierten Pfad.
+- CTest passed 2/2 tests, including signed block maxima and partial
+  boundary blocks.
+- A CPU comparison of both traversal methods found matching visible
+  HU and depth for 300,000 random and edge-case rays and 25,929 rays
+  from the large dataset. In the large dataset sample, texture accesses
+  dropped from approximately 16.26 million to 2.20 million. These
+  counts come from the CPU comparison.
+- The Android ARM64 cross-build and the four shaders' SPIR-V
+  validation passed. Local APK 0.2.1 (code 3) was built. Signature,
+  ARM64, four shaders, and the immersive manifest were verified.
+  SHA-256 is `35dbfd4013083453fe71d22ad0e743aa2daf66f5ee1e06d9256a4092fb3034a8`.
+- The user reported a substantial visual improvement on Quest with
+  possible slight residual stuttering. A repeat measurement was
+  pending. The log entry `M2 mip traversal=brick_dda` identifies the
+  optimized path.
 
-### M2 · Weitere Quest-Messung mit Version 0.2.0
+### M2 · Further Quest measurement with version 0.2.0
 
-Der Nutzer meldete deutlich flüssigere Darstellung mit möglichem
-Rest-Ruckeln. Im bereitgestellten Log wechselte die Runtime kurz auf
-90 Hz und nach rund 0,1 s zurück auf 72 Hz. Die folgenden Fenster
-liefen mit 13,889 ms Frameperiode.
+The user reported considerably smoother rendering with possible
+residual stuttering. In the supplied log the runtime switched briefly
+to 90 Hz and returned to 72 Hz after about 0.1 s. The following
+windows used a frame period of 13.889 ms.
 
-| Messfenster | Eingereichte Frames | GPU Mittel / Maximum | CPU-Thread Mittel | Geschätzte Lücken | Compositor-Zähler am Fensterende |
+| Measurement window | Submitted frames | GPU mean / maximum | Mean CPU thread time | Estimated gaps | Compositor counter at window end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bis 10 s | 507 | 17,550 / 25,522 ms | 0,700 ms | 218 | 230 |
-| Bis 20 s | 591 | 12,376 / 22,217 ms | 0,665 ms | 129 | 361 |
-| Bis 30 s | 720 | 0,229 / 0,433 ms | 0,614 ms | 0 | 361 |
+| Through 10 s | 507 | 17.550 / 25.522 ms | 0.700 ms | 218 | 230 |
+| Through 20 s | 591 | 12.376 / 22.217 ms | 0.665 ms | 129 | 361 |
+| Through 30 s | 720 | 0.229 / 0.433 ms | 0.614 ms | 0 | 361 |
 
-Thermalstatus 0 und Headroom 0,488 blieben in diesem Ausschnitt gleich.
-Der Wechsel des Renderingaufwands im dritten Fenster ist nicht
-geklärt. Der Ausschnitt enthält keine Startzeile zum Renderpfad oder
-Datensatz und keine Angaben zur Blickrichtung. Die Prozess-ID 982 entspricht dem
-Lauf vor dem Update. Die anschließende Paketabfrage bestätigte Version 0.2.0 (Code 2). Für den Vergleich
-erneut den 500-MiB-Kaltstart inklusive Pfad- und Auflösungslog erfassen
-und das ganze Volumen im Blick behalten. Das 90-Hz-Ziel bleibt offen.
+Thermal status 0 and headroom 0.488 held throughout this excerpt.
+The reduction in rendering work in the third window is unexplained.
+The excerpt lacks startup lines for the rendering path and dataset
+and gives no viewing direction. Process ID 982 corresponds to the
+run before the update. The subsequent package query confirmed
+version 0.2.0 (code 2). For comparison, capture another 500 MiB
+cold start with the rendering path and resolution in the log and
+keep the full volume in view. The 90 Hz target remains open.
 
-### M2 · Zweiter Quest-Lauf bei 72 Hz
+### M2 · Second Quest run at 72 Hz
 
-Der Nutzer stellte einen weiteren 30-s-Lauf bereit. Die aktive Rate
-war in allen drei Fenstern 72 Hz (13,889 ms). Thermalstatus 0 und
-Headroom 0,463 blieben gleich.
+The user supplied another 30 s run. The active refresh rate was
+72 Hz (13.889 ms) in all three windows. Thermal status 0 and
+headroom 0.463 held.
 
-| Messfenster | Eingereichte Frames | GPU Mittel / Maximum | CPU-Thread Mittel | Geschätzte Lücken | Compositor-Zähler am Fensterende |
+| Measurement window | Submitted frames | GPU mean / maximum | Mean CPU thread time | Estimated gaps | Compositor counter at window end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bis 10 s | 519 | 14,436 / 27,147 ms | 0,676 ms | 191 | 184 |
-| Bis 20 s | 549 | 17,034 / 23,662 ms | 0,688 ms | 172 | 357 |
-| Bis 30 s | 523 | 17,905 / 24,528 ms | 0,691 ms | 198 | 563 |
+| Through 10 s | 519 | 14.436 / 27.147 ms | 0.676 ms | 191 | 184 |
+| Through 20 s | 549 | 17.034 / 23.662 ms | 0.688 ms | 172 | 357 |
+| Through 30 s | 523 | 17.905 / 24.528 ms | 0.691 ms | 198 | 563 |
 
-Im ersten Fenster waren außerdem sechs Stereo-Views ungültig.
-Die durchschnittliche GPU-Zeit überschritt in allen Fenstern das Budget.
-Der Logausschnitt beginnt nach der Initialisierung. Datensatz und
-Renderpfad sind darin nicht erneut ausgewiesen. Die Prozess-ID ist
-erneut 982. Die Paketabfrage bestätigte Version 0.2.0 (Code 2). Beide Nachmessungen
-gehören daher zur Version ohne Blockmaxima. Die Quest-Messung für
-0.2.1 steht aus. Eine zweite Blockebene wurde ausschließlich als
-temporärer CPU-Prototyp untersucht.
+Six stereo views were also invalid in the first window. Mean GPU time
+exceeded the budget in every window. The log excerpt begins after
+initialization and omits the dataset and rendering path. The process
+ID was again 982. The package query confirmed version 0.2.0 (code 2).
+Both follow-up measurements therefore use the version before block
+maxima. Quest measurement for 0.2.1 remained pending at this stage.
+A second block level was investigated only as a temporary CPU prototype.
 
-### M2 · ADB wiederhergestellt und Start von 0.2.1 bestätigt
+### M2 · ADB restored and version 0.2.1 launch confirmed
 
-Der Nutzer schaltete den Quest-Entwicklermodus aus und wieder ein.
-Danach funktionierte die USB-Debugging-Autorisierung wieder. Der Nutzer
-bestätigte, dass Version 0.2.1 auf der Quest lief. Die 500-MiB-Messung
-für diese Version steht aus. Die bisherigen Messreihen bleiben 0.2.0
-zugeordnet.
+The user disabled and re-enabled Quest developer mode, which restored
+USB debugging authorization. The user confirmed that version 0.2.1
+ran on Quest. The 500 MiB measurement for this version was still
+pending. The previous measurements use 0.2.0.
 
-### M2 · Bestätigte 90-Hz-Messung mit Version 0.2.1
+### M2 · Confirmed 90 Hz measurement with version 0.2.1
 
-Am 26. November 2026 bestätigte der Quest-Log den Datensatz
-512 × 512 × 1000 und den Pfad `traversal=brick_dda`. Beide
-Messfenster liefen bei aktiven 90 Hz und 11,111 ms Frameperiode.
-Die Volumentextur belegte 532.480.000 Byte, die Blocktextur belegte
-2.560.000 Byte GPU-Speicher für 1.024.000 Byte Texeldaten.
-Generierung und Upload dauerten 3,10 s.
+On November 26, 2026, the Quest log confirmed the 512 × 512 × 1000
+dataset and `traversal=brick_dda`. Both windows ran at 90 Hz with
+an 11.111 ms frame period. The volume texture used 532,480,000 bytes.
+The block texture used 2,560,000 bytes of GPU memory for 1,024,000 bytes
+of texel data. Generation and upload took 3.10 s.
 
-| Messfenster | Eingereichte Frames | GPU Mittel / Maximum | CPU-Thread Mittel | Geschätzte Lücken | Compositor-Zähler am Fensterende |
+| Measurement window | Submitted frames | GPU mean / maximum | Mean CPU thread time | Estimated gaps | Compositor counter at window end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bis 10 s | 897 | 8,236 / 12,339 ms | 0,645 ms | 6 | 9 |
-| Bis 20 s | 896 | 8,352 / 12,055 ms | 0,630 ms | 5 | 15 |
+| Through 10 s | 897 | 8.236 / 12.339 ms | 0.645 ms | 6 | 9 |
+| Through 20 s | 896 | 8.352 / 12.055 ms | 0.630 ms | 5 | 15 |
 
-Thermalstatus 0 und Headroom 0,512 blieben während des Ausschnitts
-gleich. Die mittlere GPU-Zeit lag in beiden Fenstern innerhalb des
-90-Hz-Budgets. Einzelspitzen und gemeldete Frame-Lücken blieben.
-Die 20-s-Stichprobe belegt keine dauerhaft gehaltene 90-Hz-Bildausgabe.
-Der längere Lauf entfällt auf Wunsch des Nutzers. Der
-MPR-Sichtvergleich mit den Host-Referenzbildern wurde nicht bestätigt.
+Thermal status 0 and headroom 0.512 held throughout the excerpt.
+Mean GPU time was within the 90 Hz budget in both windows. Individual
+spikes and reported frame gaps remained. The 20 s sample leaves
+sustained 90 Hz rendering unverified. The user declined the longer run.
+Visual comparison of MPR with the host reference images was also
+unconfirmed.
 
-Für die sichtbare MPR-Abnahme wurden die Vorschau-Referenzen zusätzlich
-als PNGs in `build/m2-reference/` ausgegeben. Die drei PNGs verwenden
-das physische Seitenverhältnis der jeweiligen Ebene. CTest bestand beim
-erneuten Referenzexport mit 2/2 Tests. Der Nutzer beendete die M2-Geräteprüfung nach der 20-s-Messung. Die
-Langzeitstabilität wurde nicht geprüft.
+The preview references were additionally exported as PNGs in
+`build/m2-reference/` for visual MPR acceptance testing. Each of the
+three PNGs uses its plane's physical aspect ratio. CTest passed 2/2
+when the references were re-exported. The user ended M2 device
+testing after the 20 s measurement. Long-term stability was untested.
 
-## M3 · Implementierung und Verifikation
+## M3 · Implementation and verification
 
-Die Quellen für APK-Version 0.3.0 enthalten eine lokale Ordnerauswahl
-über Androids Storage Access Framework, einen DCMTK-Importer für
-klassische unkomprimierte CT-Serien, eine Transferfunktion und
-volumenlokales Clipping. Der Import validiert die LPS-Geometrie, ordnet
-die Schichten räumlich und erhält exakt darstellbare signed-16-Bit-HU.
-Die Testdaten sind ausschließlich synthetisch. Formate, Bedienung und
-Buildvarianten sind in der [Android-Anleitung](../android/README.md)
-beschrieben.
+The sources for APK 0.3.0 include a local folder picker using Android's
+Storage Access Framework, a DCMTK importer for classic uncompressed CT
+series, a transfer function, and volume-local clipping. The importer
+validates LPS geometry, sorts slices spatially, and preserves HU values
+exactly representable in signed 16-bit integers. All test data are
+synthetic. The [Android guide](../android/README.md) documents formats,
+controls, and build variants.
 
-- Host-CMake ohne DCMTK erfolgreich. CTest 3/3 bestanden, einschließlich
-  DICOM-Geometrie und HU-Validierung. Der unabhängige Python-Generator
-  erzeugte reguläre, verschobene und unvollständige
-  synthetische Testserien.
-- Android-Ressourcen und JNI-Brücke mit API 34 und JDK 17 kompiliert.
-  Die native Android-ARM64-Bibliothek mit deaktiviertem DCMTK-Decoder
-  wurde mit NDK 27.0.12077973 gelinkt. Vier Shader bestanden NDK-
-  Kompilierung und SPIR-V-Prüfung für Vulkan 1.0.
-- Acht pixelgenaue Tests mit Android-SDK-SwiftShader auf dem Mac
-  bestanden. Sie prüfen unter anderem MIP, Transferfunktion,
-  Teilvoxel-Clipping und MPR mit einem direkt erzeugten HU-Testvolumen.
-  Der Softwaretest verwendet keinen Quest- oder DICOM-Dateipfad.
-- Das vollständige DCMTK-Archiv steht in dieser Sitzung nicht zur
-  Verfügung. Shell-Downloads scheitern bei der DNS-Auflösung. Der
-  vollständige Host-Decodertest und die APK mit aktivem Import stehen
-  aus. Picker, Offline-Import und Ablehnung fremder Quellen sind auf
-  der Quest zu prüfen. Es wurde keine M3-APK installiert.
+- The host CMake build without DCMTK succeeded. CTest passed 3/3 tests,
+  including DICOM geometry and HU validation. The independent Python
+  generator produced regular, shifted, and incomplete synthetic series.
+- Android resources and the JNI bridge compiled with API 34 and JDK 17.
+  The native Android ARM64 library with the DCMTK decoder disabled
+  linked with NDK 27.0.12077973. Four shaders passed NDK compilation
+  and SPIR-V validation for Vulkan 1.0.
+- Eight pixel-exact tests passed with Android SDK SwiftShader on the Mac.
+  They check MIP, the transfer function, partial-voxel clipping, and MPR,
+  among other cases, with a directly generated HU test volume. The
+  software tests exercise the rendering path without a Quest or DICOM
+  file import.
+- The full DCMTK archive was unavailable in this session. Shell downloads
+  failed DNS resolution. The full host decoder test and APK with import
+  enabled remained pending. The picker, offline import, and rejection
+  of other sources still needed Quest testing. No M3 APK had been installed.
 
-### M3 · Vollständiger Build mit lokalem DCMTK-Quellbaum
+### M3 · Full build with a local DCMTK source tree
 
-Auf ausdrücklichen Wunsch wurde die vorhandene entpackte
-`dcmtk-3.7.0.tar` als lokaler Quellbaum verwendet. Die offizielle
-Archivprüfung wurde für diesen Lauf übersprungen. Die reguläre
-Download-Konfiguration verwendet weiterhin den veröffentlichten Hash.
-Der lokale TAR-SHA-256 zur Identifikation lautet
+At the user's explicit request, the existing extracted `dcmtk-3.7.0.tar`
+was used as a local source tree. This run skipped verification against
+the official archive. The standard download configuration still uses
+the published hash. The local TAR's identifying SHA-256 is
 `877722c22e791597e019cb3252f0b40508ceac63aeddf4f27863e6cd9202f29f`.
 
-Der erste vollständige Build zeigte eine feste Link-Abhängigkeit von
-`ofstd` auf `oficonv` und eine fehlende Android-Konstante für das
-DCMTK-Standard-Temp-Verzeichnis. Nach diesen Korrekturen wurden auf
-macOS **7/7 CTests** bestanden. Darunter sind das Einlesen der
-synthetischen CT-Serie mit LPS- und HU-Referenzwerten sowie die
-Ablehnung fehlender und versetzter Schichten, gemischter Serien
-und doppelter Instanzen. Der direkte Android-NDK-Build mit aktivem
-DCMTK linkte `liblivernavxr.so` als AArch64-ELF.
-Gradle-APK und Quest-Import stehen aus. Der lokale Gradle-Build kann
-den vorbereiteten Quellbaum mit `-PdcmtkSourceDir` verwenden.
+The first full build exposed a required link dependency from `ofstd`
+to `oficonv` and a missing Android constant for DCMTK's default temporary
+directory. After correcting both issues, **7/7 CTests** passed on macOS.
+These include reading the synthetic CT series with LPS and HU reference
+values and rejecting missing or shifted slices, mixed series, and
+duplicate instances. The direct Android NDK build with DCMTK enabled
+linked the native library as AArch64 ELF. The Gradle APK and Quest import
+tests were pending. The local Gradle build can use the prepared source
+tree with `-PdcmtkSourceDir`.
 
-Der Manifest-Merge mit Android Gradle Plugin 8.9.2
-(Manifest Merger 31.9.2) und dem OpenXR-Loader-AAR 1.1.54 wurde
-direkt geprüft. Das zusammengeführte Manifest enthält die lokale
-Ordnerauswahl, den Dokumentprovider, beide OpenXR-Broker-Authorities
-und beide OpenXR-Dienstabfragen. Es fordert keine Internetberechtigung an.
+The manifest merge was checked directly with Android Gradle Plugin
+8.9.2 (Manifest Merger 31.9.2) and the OpenXR loader AAR 1.1.54.
+The merged manifest contains the local folder picker, the document
+provider, both OpenXR broker authorities, and both OpenXR service
+queries. It requests no Internet permission.
 
-### M3 · APK 0.3.0 gebaut und geprüft
+### M3 · APK 0.3.0 built and verified
 
-Der lokale Gradle-Build mit DCMTK aus dem vorbereiteten Quellbaum war
-erfolgreich. Die SDK-XML- und CTest-Emulationsmeldungen waren Warnungen.
-Die APK-Signatur und die Manifestabfragen für OpenXR und den lokalen
-Ordnerdialog wurden geprüft. Der ARM64-Payload enthält die DCMTK-
-Dateiobjekte und die JNI-Importfunktion. Das Manifest fordert keine
-Internetberechtigung an. APK-SHA-256
+The local Gradle build with DCMTK from the prepared source tree
+succeeded. The SDK XML and CTest emulation messages were warnings.
+APK signature and manifest queries for OpenXR and the local folder
+picker were verified. The ARM64 payload contains the DCMTK file
+objects and JNI import function. The manifest requests no Internet
+permission. APK SHA-256
 `6d21a1d2a7c5a5b6fe83d6d2f02513b09bda8c50a1bd5f5641c25f0ba31a1bd0`.
-Die drei synthetischen Serien wurden unter `build/m3-fixtures` erzeugt.
-Installation und Quest-Import stehen aus.
+The three synthetic series were generated in `build/m3-fixtures`.
+Installation and Quest import were pending at this stage.
 
-### M3 · Manueller Start auf der Quest 3
+### M3 · Manual launch on Quest 3
 
-Der Nutzer bestätigte am 27. November 2026 die manuelle Installation
-und den Betrieb von v0.3.0 auf der Quest 3. Auf die anschließende
-Anleitung zum DICOM-Test meldete er „funktioniert“. Die Rückmeldung
-wird als Bestätigung des regulären DICOM-Imports gewertet. Der Nutzer
-bestätigte anschließend, dass die Quest beide synthetischen
-Negativfälle `irregular` und `missing` wie erwartet ablehnt.
+On November 27, 2026, the user confirmed manual installation and
+operation of v0.3.0 on Quest 3. In response to the DICOM test instructions,
+the user reported that it worked. This response is recorded as
+confirmation of standard DICOM import. The user then confirmed
+Quest rejected both synthetic negative cases, `irregular` and
+`missing`, as expected.
 
-## M4 · Kamera-Machbarkeit
+## M4 · Camera feasibility
 
-Die angeschlossene Quest 3 meldete über ADB Android 14 und den
-Build-Inkrementalwert `53145330026600520`. Die Paketverwaltung führt
-`horizonos.permission.HEADSET_CAMERA`. Der Kamerazugriff der App und
-die tatsächlich verfügbaren Metadaten müssen am Gerät geprüft werden.
+The connected Quest 3 reported Android 14 and incremental build
+`53145330026600520` over ADB. The package manager lists
+`horizonos.permission.HEADSET_CAMERA`. Camera access and available
+metadata require device verification.
 
-Der erste Diagnoseschritt ist ein separates Debug-Paket
-`org.livernavxr.research.cameraprobe` mit Version `0.3.0-camera-probe`.
-Es fordert die Headset-Kamera-Berechtigung an und öffnet beim expliziten
-Start der Messung eine über die Meta-Vendor-Tags identifizierte RGB-Kamera.
-Pro Burst werden bis zu acht YUV-Bildzeitstempel mit Camera2-Ergebnissen
-abgeglichen. Protokolliert werden Metadaten, keine Bildinhalte. Der
-Diagnosepfad koppelt weder Kamera- noch Markerposen an die XR-Anzeige.
+The initial diagnostic is a separate debug package, now named
+`org.dicomnavxr.research.cameraprobe`, with version `0.3.0-camera-probe`.
+It requests headset camera permission and opens an RGB camera identified
+by Meta vendor tags when the user explicitly starts a measurement. It
+matches up to eight YUV frame timestamps per burst to Camera2 capture
+results. It logs metadata only and keeps camera and marker poses separate
+from the XR display.
 
-- **Host** · Mit lokalem DCMTK 7/7 CTests bestanden.
-- **Android** · Beide Offline-Debug-Builds und APK-Prüfungen bestanden.
-  Der reguläre Build enthält keine Kameraberechtigung. Die signierte
-  Diagnose-APK liegt unter `build/m4/camera-probe.apk`.
-- **Quest** · ADB-Geräteabfrage erfolgreich. Die Diagnose-APK wurde
-  nach Freigabe installiert (`Success`). ADB meldete `Status: ok`
-  beim Kaltstart von `CameraProbeActivity`.
+- **Host.** 7/7 CTests passed with local DCMTK.
+- **Android.** Both offline debug builds and APK checks passed. The
+  standard build requests no camera permission. The signed diagnostic APK
+  is at `build/m4/camera-probe.apk`.
+- **Quest.** The ADB device query succeeded. After approval, the diagnostic
+  APK installation reported `Success`. ADB reported `Status: ok` for
+  the cold start of `CameraProbeActivity`.
 
-### M4 · Erster Kamera-Burst auf der Quest 3
+### M4 · First camera burst on Quest 3
 
-Am 27. November 2026 protokollierte die App die Erteilung von
-`HEADSET_CAMERA` und erkannte die beiden Passthrough-RGB-Kameras anhand
-der Meta-Vendor-Tags (ID 50 links und ID 51 rechts auf diesem Gerät).
-Die linke Kamera lieferte acht Bilder in `YUV_420_888` bei 1280 × 960.
-Alle acht Bildzeitstempel stimmten mit den Capture-Ergebnissen überein
-und stiegen streng monoton.
+On November 27, 2026, the app logged that `HEADSET_CAMERA` was granted
+and identified both passthrough RGB cameras via Meta vendor tags (ID 50
+on the left and ID 51 on the right on this device). The left camera
+returned eight `YUV_420_888` frames at 1280 × 960. All eight frame
+timestamps matched their capture results and increased strictly
+monotonically.
 
-- Sensor-Intrinsics `fx, fy, cx, cy, skew` in Pixeln:
+- Sensor intrinsics `fx, fy, cx, cy, skew` in pixels were
   `[1164.7283, 1164.7283, 870.2019, 868.0207, 0.0]`.
-  Sensorfläche 1728 × 1728, gemeldeter Stream-Crop
-  `Rect(0, 216 - 1728, 1512)`, Sensororientierung 0°. Die Kamera
-  lieferte keinen Verzerrungswert. Die Projektion in die Stream-Pixel
-  muss gegen ein Kalibriermuster geprüft werden.
-- Lens-Pose-Referenzwert `1`, Rotation in XYZW
-  `[-0.9953617, 0.0026193936, -0.0036621147, 0.09609781]`,
-  Translation in Metern `[-0.031976625, -0.017738238, -0.06278466]`.
-  Eine Transformation zum OpenXR-View-Raum ist damit noch nicht belegt.
-- Zeitbasis `UNKNOWN_sensor_only`. Der Abgleich belegt die
-  Zuordnung zu den Capture-Ergebnissen derselben Kamera.
-  Aus diesem Lauf lassen sich keine Aufnahme-zu-XR-Latenzen ableiten.
+  Sensor area was 1728 × 1728, reported stream crop was
+  `Rect(0, 216 - 1728, 1512)`, and sensor orientation was 0°.
+  The camera provided no distortion value. Projection to stream pixels
+  needs verification against a calibration pattern.
+- Lens pose reference was `1`. Rotation in XYZW order was
+  `[-0.9953617, 0.0026193936, -0.0036621147, 0.09609781]`.
+  Translation in meters was `[-0.031976625, -0.017738238, -0.06278466]`.
+  A transform to OpenXR view space remains unverified.
+- The time base was `UNKNOWN_sensor_only`. The timestamps match the
+  capture results for that camera. Capture-to-XR latency is undetermined.
 
-Weitere Geräteprüfungen zu verweigerter Berechtigung, Pause und
-Wiederstart sowie Marker- und Referenzmessungen sind offen.
+Device checks for denied permission, pausing and restarting, and marker
+and reference measurements remain pending.
 
-### M4 · Passive 2D-Markerdetektion
+### M4 · Passive 2D marker detection
 
-Die Diagnoseversion `0.3.0-camera-probe-apriltag` verarbeitet YUV-Luma
-mit AprilTag 3.4.5, Familie `tag36h11`. Sie protokolliert ID und vier
-Eckpunkte in den gelieferten Bildpixeln mit dem Sensorzeitstempel.
-Bei belegtem Worker zählt sie ausgelassene Frames separat. Die
-[A4-Vorlage](fixtures/apriltag-tag36h11-id0-a4.pdf) enthält ID 0 mit
-80 mm nominaler schwarzer Außenkante. Pose und Registrierung sind
-Gegenstand späterer Versuche.
+Diagnostic version `0.3.0-camera-probe-apriltag` processes YUV luma using
+AprilTag 3.4.5 and the `tag36h11` family. It logs the ID and four corners
+in source image pixels with the sensor timestamp. It counts skipped frames
+separately when the worker is busy. The [A4 template](fixtures/apriltag-tag36h11-id0-a4.pdf)
+contains ID 0 with a nominal 80 mm outer black side. Pose and registration
+are reserved for later experiments.
 
-- **Host** · 7/7 vorhandene CTests mit lokalem DCMTK bestanden.
-  Ein JNI-Smoke-Test mit gerasterter A4-Vorlage erkannte ID 0
-  und vier Ecken innerhalb von 0,5 mm der Vektorkanten. Eine
-  leere Fläche lieferte null Treffer. Ungültige Puffer wurden
-  abgewiesen.
-- **Android** · Offline-Build und APK-Prüfung für beide Varianten
-  bestanden. Die signierte Diagnose-APK unter
-  `build/m4/camera-probe-apriltag.apk` enthält den ARM64-Detektor
-  und seine BSD-2-Clause-Lizenz. Der Standard-Build enthält weder
-  Detektor noch Kameraberechtigung.
-- **Quest** · Der AprilTag-Positivlauf und der Lauf ohne Marker
-  sind zurückgestellt. Die aktualisierte AprilTag-Diagnose wurde
-  nicht installiert. Vorrang hat der Leistungsnachweis für große
-  importierte CT-Volumen.
+- **Host.** 7/7 existing CTests passed with local DCMTK. A JNI smoke test
+  using the rasterized A4 template detected ID 0 and four corners within
+  0.5 mm of the vector edges. An empty field produced zero detections.
+  Invalid buffers were rejected.
+- **Android.** Offline builds and APK checks passed for both variants.
+  The signed diagnostic APK at `build/m4/camera-probe-apriltag.apk`
+  contains the ARM64 detector and its BSD-2-Clause license. The standard
+  build omits the detector and camera permission.
+- **Quest.** The positive AprilTag run and marker-free run were deferred.
+  The updated AprilTag diagnostic APK was not installed. Performance
+  verification for large imported CT volumes has priority.
 
-### CT-Leistung · Unbeaufsichtigter OpenXR-Start
+### CT performance · Unattended OpenXR launch
 
-Der ADB-Kaltstart von v0.3.0 mit `baseline_500mib=true` initialisierte
-OpenXR und Vulkan auf der Quest 3. Android meldete direkt danach
-`paused/stopped`. Für den neuen Prozess waren kein eingereichtes
-Stereo-Frame und keine GPU-Frame-Messung im Log vorhanden.
+The ADB cold start of v0.3.0 with `baseline_500mib=true` initialized
+OpenXR and Vulkan on Quest 3. Android then immediately reported
+`paused/stopped`. The log contained no submitted stereo frame or GPU
+frame timing for the new process.
 
-### CT-Leistung · Offscreen-Vergleich auf der Quest 3
+### CT performance · Offscreen comparison on Quest 3
 
-Der separat gebaute NDK-Benchmark importierte beide Serien mit
-dem App-Importer. Er verwendete den App-Renderer und byteidentische
-SPIR-V-Shader. Gemessen wurden 60 feste Bildpaare je Modus nach
-zwölf Warmpaaren auf der Adreno 740. Die Werte sind die Summe
-der GPU-Zeiten beider Ansichten einschließlich MPR in ms (p95).
-Offscreen-Zeiten enthalten kein OpenXR, Passthrough oder Compositing.
+The separately built NDK benchmark imported both series with the app
+importer and used the app renderer and byte-identical SPIR-V shaders.
+It measured 60 fixed stereo pairs per mode after twelve warm-up pairs
+on the Adreno 740. The results are the sum of GPU times for both views,
+including MPR, expressed in milliseconds (p95). These offscreen
+measurements cover only rendering, outside OpenXR, passthrough, and
+compositing.
 
-| Datensatz | Auflösung pro Ansicht | MIP | MIP mit Clip | Transfer | Transfer mit Clip |
+| Dataset | Resolution per view | MIP | MIP with clipping | Transfer | Transfer with clipping |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Synthetisch, 512 × 512 × 1000 | 1680 × 1760 | 7,43 | 2,89 | 31,15 | 12,82 |
-| Freigegebene deidentifizierte CT-Serie, 512 × 512 × 1482 | 1680 × 1760 | 71,08 | 32,34 | 162,52 | 83,31 |
-| Dieselbe CT-Serie | 840 × 880 | 23,26 | 10,97 | 44,90 | 22,82 |
-| Dieselbe CT-Serie | 420 × 440 | 10,27 | 3,14 | 12,65 | 6,03 |
-| Dieselbe CT-Serie | 336 × 352 | 6,98 | 2,47 | 8,25 | 3,77 |
+| Synthetic, 512 × 512 × 1000 | 1680 × 1760 | 7.43 | 2.89 | 31.15 | 12.82 |
+| Approved de-identified CT series, 512 × 512 × 1482 | 1680 × 1760 | 71.08 | 32.34 | 162.52 | 83.31 |
+| Same CT series | 840 × 880 | 23.26 | 10.97 | 44.90 | 22.82 |
+| Same CT series | 420 × 440 | 10.27 | 3.14 | 12.65 | 6.03 |
+| Same CT series | 336 × 352 | 6.98 | 2.47 | 8.25 | 3.77 |
 
-Die lokale CT-Serie belegt 741 MiB für HU (Int16) und hat eine
-Voxelgröße von 0,696 × 0,696 × 0,400 mm. Beim ersten Lauf dauerten
-Import 3,76 s und GPU-Upload 0,60 s. Beide Serien erzeugten in
-allen vier Modi Offscreen-Bilder. Der Datensatz blieb auf Mac und
-Quest. Im Protokoll stehen nur technische Volumen- und Zeitwerte.
+The local CT series uses 741 MiB for Int16 HU and has a voxel size of
+0.696 × 0.696 × 0.400 mm. Import took 3.76 s and GPU upload took 0.60 s
+on the first run. Both series generated offscreen images in all four
+modes. The data stayed on the Mac and Quest. The record contains only
+technical volume and timing metrics.
 
-Die reale Serie überschreitet bei voller Auflösung in allen Modi
-das Zeitbudget von 11,11 ms bei 90 Hz. Auch die halbierte Auflösung
-reicht für unbeschnittenes MIP und Transfer nicht. Das ist ein
-GPU-Befund für feste Ansichten. Die immersive Frame-Abnahme und
-Sichtprüfung bleiben offen.
+The real series exceeded the 11.11 ms budget at 90 Hz in all modes
+at full resolution. At half resolution, unclipped MIP and transfer
+rendering still exceeded the budget. These GPU measurements used fixed
+views. Immersive frame acceptance and visual inspection remain pending.
 
-Host-Verifikation: 7/7 CTests, 262.144.000 HU-Werte der synthetischen
-DICOM-Serie exakt mit dem eingebauten M2-Phantom verglichen, acht
-Referenz-Pixelprüfungen auf Software-Vulkan bestanden.
+Host verification passed 7/7 CTests. Comparing 262,144,000 HU values
+in the synthetic DICOM series with the built-in M2 phantom showed an
+exact match. Eight reference pixel checks passed on software Vulkan.
 
-### CT-Leistung · Kombinierte Render- und Volumenreduktion
+### CT performance · Combined render and volume reduction
 
-Dieselbe lokale CT-Serie wurde mit den gleichen Offscreen-Ansichten
-und 60 Bildpaaren je Modus gemessen. Faktor 2 ergibt 256 × 256 × 741
-Voxel (92,625 MiB HU), Faktor 4 ergibt 128 × 128 × 371 Voxel
-(11,594 MiB HU). Die physischen Außenkanten bleiben erhalten.
-MIP verwendet das Maximum der überlappenden Quellvoxel, Transfer
-das überlappungsgewichtete Mittel. Die Reduktion wirkt auch auf MPR
-und verändert die Bilddetails.
+The same local CT series was measured with the same offscreen views and
+60 stereo pairs per mode. Factor 2 produces 256 × 256 × 741 voxels
+(92.625 MiB of HU), and factor 4 produces 128 × 128 × 371 voxels
+(11.594 MiB of HU). Both preserve the physical extent. MIP uses the
+maximum among overlapping source voxels. Transfer rendering uses the
+overlap-weighted mean. Downsampling also applies to MPR and changes
+image detail.
 
-| Faktor | Auflösung pro Ansicht | MIP | MIP mit Clip | Transfer | Transfer mit Clip |
+| Factor | Resolution per view | MIP | MIP with clipping | Transfer | Transfer with clipping |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2 | 840 × 880 | 15,49 | 5,43 | 20,75 | 10,67 |
-| 4 | 840 × 880 | 12,86 | 3,54 | 14,32 | 6,33 |
-| 4 | 672 × 704 | 8,94 | 2,63 | 14,36 | 4,38 |
-| 2 | 504 × 528 | 7,64 | 2,77 | 11,97 | 4,25 |
-| 4 | 504 × 528 | 7,24 | 2,39 | 9,90 | 2,60 |
-| 2 | 420 × 440 | 6,89 | 2,49 | 8,85 | 2,95 |
-
-Für den ersten Headset-Vergleich Faktor 2 bei 25 % wählen. Beide
-GPU-p95-Werte liegen dabei unter 11,11 ms. Transfer erreichte im
-Maximum 10,27 ms GPU und 10,89 ms für das Offscreen-Bildpaar
-einschließlich Wartezeit. Als visuellen Vergleich Faktor 4 bei 30 %
-nutzen. Beide Einstellungen brauchen noch einen immersiven Test.
-
-Host-Tests 3/3 ohne und 7/7 mit DCMTK bestanden. Der Android-Build
-`0.3.0-ct-trial` ist signiert und geprüft und unter
-`build/ct-trial/app-ct-trial.apk` lokal abgelegt. Die CT-Serie liegt
-für den Dateidialog auf der Quest unter `Documents/LiverNavXR/ct-preview`.
-Die Trial-APK wurde nach Freigabe per ADB installiert (`Success`).
-Der Kaltstart für MIP mit `dicom_volume_factor=2` und
-`render_scale_percent=25` meldete `Status: ok`. Der Nutzer meldete
-für den anschließenden Sichttest mit ausgewählter Serie
-`ct-preview` kein Ruckeln. Die verfügbaren
-OpenXR-Logs zeigen 72 Hz und 716–721 eingereichte Bilder je
-10-Sekunden-Fenster. Das letzte Fenster meldete null vorhergesagte
-Lücken. Im verfügbaren Logausschnitt fehlt die Importbestätigung.
-Die Framewerte können daher noch keinem geladenen CT zugeordnet werden.
-Der anschließende Kaltstart mit Transferfunktion und denselben
-Reduktionsparametern meldete `Status: ok`. Der Nutzer meldete danach,
-dass nur die schematischen Bilder sichtbar waren und keine Gefäße.
-Damit ist die anatomische Darstellung in der immersiven App in keinem
-der beiden Läufe bestätigt. ADB zählte 1482 Dateien im Quest-Ordner.
-Der separat getestete Offscreen-Import belegt die Lesbarkeit der
-Serie durch DCMTK. Für den immersiven Lauf fehlen Nachweise vom
-Dateidialog bis zum Austausch der GPU-Textur.
-
-Der Diagnosebuild ergänzt beim Picker, Staging, Dekodieren und Upload
-technische Statusmeldungen. In der Szene bleibt der dargestellte
-Datentyp sichtbar (`SYNTHETIC PHANTOM` oder `DICOM CT LOADED`).
-Auch Fehlerphasen werden angezeigt. Host-Tests 3/3 ohne und 7/7 mit
-DCMTK bestanden. Die geprüfte ARM64-APK liegt unter
-`build/ct-trial/app-ct-diagnostics.apk`. Der erneute Quest-Lauf steht aus.
-
-### CT-Viewer · Start ohne Phantom
-
-Die reguläre XR-Szene startet ohne CT-Volumen und meldet
-`NO DICOM LOADED` sowie `PRESS A TO LOAD DICOM`. Erst nach
-erfolgreichem DICOM-Upload erscheint `DICOM CT LOADED` mit MPR.
-Der eingebaute Phantom-Generator und sein `baseline_500mib`-Startpfad
-sind aus dem Viewer entfernt. Der explizite Stereo-Test und synthetische
-Host-Importfixtures bleiben für Regressionstests verfügbar.
-
-Host 3/3 ohne und 7/7 mit DCMTK bestanden. Offscreen-NDK-Build und
-vollständiger Android-Debug-Build bestanden. Die signierte und geprüfte
-APK `0.3.0-ct-viewer` liegt unter `build/ct-trial/app-ct-viewer.apk`.
-Nach Freigabe wurde die APK auf der Quest installiert (`Success`).
-Der Kaltstart im MIP-Modus mit Volumenfaktor 2 und 25 % Renderauflösung
-meldete `Status: ok`. Die Sichtprüfung und der bestätigte DICOM-Upload
-stehen aus.
-
-Beim ersten Import im Viewer bestätigte der Quest-Log die Auswahl,
-das Staging aller 1482 Dateien, gültige Geometrie und die vollständige
-Dekodierung. Nach rund 41 s ab der Ordnerbestätigung standen
-256 × 256 × 741 Voxel für den Upload bereit. Android hatte die
-XR-Sitzung schon während der Dekodierung pausiert. Im Log steht
-der Auftrag in der Warteschlange. Upload und Bildausgabe bleiben
-nach Fortsetzung derselben Sitzung zu prüfen.
-
-Nach Fortsetzung derselben Sitzung bestätigte der Nutzer, dass das
-importierte CT im Headset sichtbar war. Der Quest-Log zeigt
-Passthrough-Stereoframes bei 72 Hz. In einem 10-Sekunden-Fenster
-wurden 712 Frames eingereicht (GPU-Mittel 6,62 ms, Maximum 11,53 ms,
-zehn vorhergesagte Lücken). Die Bestätigung gilt für den Import und
-die Sichtbarkeit. Die Nutzer-Rückmeldung zu den zusätzlichen
-Schnittpanels hat ihre Entfernung aus der immersiven Ansicht ausgelöst.
-
-### CT-Viewer · Immersive Ansicht ohne Schnittpanels
-
-Die immersive Ansicht zeichnet das importierte 3D-Volumen horizontal
-zentriert und ohne MPR-Panels oder deren Beschriftung. Der separate
-Offscreen-Benchmark behält für Vergleiche sein bisheriges Layout.
-Der Android-Build und die Signatur- und Paketprüfung sind bestanden.
-Die APK liegt unter `build/ct-trial/app-ct-volume-only.apk`.
-Nach Freigabe meldete ADB für die Installation `Success` und
-für den Kaltstart mit Volumenfaktor 2 bei 25 % Auflösung `Status: ok`.
-Der Nutzer bestätigte die Darstellung des importierten CT ohne
-Schnittpanels. Der Quest-Log bestätigt den Upload-Start für
-256 × 256 × 741 Voxel. Im zweiten 10-Sekunden-Fenster danach
-reichte die App bei 72 Hz 717 Bilder ein. GPU-Mittel 8,48 ms,
-Maximum 18,97 ms, vier vorhergesagte Frame-Lücken.
-
-### CT-Viewer · Volumen auf virtueller Liege
-
-Der Viewer verwendet standardmäßig die direkte Transferdarstellung.
-Bei der ersten gültigen Kopfpose richtet er Liege und Volumen einmal
-nach der horizontalen Blickrichtung aus. Die DICOM-Achsen werden
-rechtshändig auf die Liege abgebildet. Die Auflage schätzt der Import
-aus den ursprünglichen HU-Werten. Falls keine zusammenhängende Referenz
-gefunden wird, bleibt die Auflage ausgeblendet. Volumenstrahlen enden
-am ersten Schnitt mit dem opaken Quader.
-
-- Host: 4/4 CTests, einschließlich Liegengeometrie, bestanden.
-- Android: ARM64-Build, SPIR-V-, Signatur- und APK-Prüfung bestanden.
-  APK unter `build/ct-trial/app-ct-table.apk`.
-- Quest: Der synthetische Vulkan-Offscreen-Test für die Verdeckung
-  bestand für beide Augen (`viewer_table_occlusion=passed eyes=2`).
-  Die immersive Prüfung mit der freigegebenen CT-Serie steht aus.
-
-Nach Freigabe Installation per ADB erfolgreich. Kaltstart im
-Transfermodus mit Faktor 2 und 25 % Renderauflösung meldete
-`Status: ok`. Der Host-Lauf mit DCMTK bestand 8/8 Tests.
-
-Der GPU-Upload für die erste immersive Transferdarstellung war nach
-rund 41 s abgeschlossen. Der Nutzer bestätigte, dass die Szene
-sichtbar wurde, beanstandete die Platzierung anhand des App-Starts
-und bat um eine Ladeanzeige.
-
-### CT-Viewer · Ladeanzeige und Orientierung
-
-Nach jedem erfolgreichen Upload richtet der Viewer die Liege an
-der dann gültigen getrackten Kopfpose aus. Die Fußkante liegt
-90 cm vor dem Betrachter, die Oberkante etwa 50 cm unter der
-Augenhöhe. CT und Liege bleiben danach im LOCAL-Raum bei Maßstab 1:1.
-
-Die Sichtfeldanzeige unterscheidet Staging, Dekodierung,
-Volumenreduktion, Upload und Platzierung. Staging und Upload
-melden zusätzlich Fortschritt. Ein Richtungspfeil erscheint,
-wenn Volumen und Liege vollständig außerhalb beider Augenfrusta
-liegen. Er verschwindet, sobald einer der beiden Körper im Blick
-eines Auges liegt.
-
-Android-Build, Paket- und Signaturprüfung bestanden. Host-Prüfung
-ohne DCMTK 5/5 und mit DCMTK 9/9 einschließlich Lage und Pfeil.
-Der NDK-Offscreen-Build bestand ebenfalls. Die APK liegt unter
-`build/ct-trial/app-ct-table-guided.apk`. Die immersive Prüfung der
-neuen Funktionen steht aus.
-
-Am 30. November 2026 wurde die APK auf der Quest installiert
-(`Success`) und im Transfermodus mit Faktor 2 bei 25 % Auflösung
-gestartet (`Status: ok`). Der Nutzer bestätigte anschließend,
-dass der Build funktioniert. Die Liege erschien ihm weiterhin zu weit
-entfernt. Eine manuelle Verschiebung in Richtung Betrachter wurde
-als nächster Schritt beauftragt.
-
-### CT-Viewer · Abstand mit dem Controller ändern
-
-Die initiale Fußkante liegt 60 cm vor dem Betrachter. Nach dem
-Import zieht der rechte Stick nach unten Liege und CT horizontal
-heran. Nach oben schiebt er beide weg. Der Abstand zur nächsten
-Kante ist durch die Bedienung zwischen 25 cm und 2,5 m einstellbar.
-Loslassen lässt die Szene an ihrer Position im LOCAL-Raum stehen.
-Ausrichtung und 1:1-Maßstab bleiben erhalten.
-
-Der Host-Lauf ohne DCMTK bestand 5/5 Tests einschließlich Bewegung
-und Anschlag. NDK-Offscreen-Build sowie Android-Build, Paket- und
-Signaturprüfung bestanden. Die APK liegt unter
-`build/ct-trial/app-ct-table-move.apk`. Die Controller-Eingabe auf
-der Quest steht noch zur Prüfung aus.
-
-Ein Start aus der Quest-Bibliothek meldete 100 % Renderauflösung
-(1680 × 1760 pro Auge). Der Nutzer berichtete starkes Ruckeln.
-Die App wurde per ADB mit 25 % und Faktor 2 neu gestartet.
-Der aktualisierte Trial-Build nutzt diese Einstellungen auch ohne
-Startparameter. Android-Build, APK- und Signaturprüfung bestanden.
-Der aktualisierte Build wurde nach Freigabe installiert (`Success`).
-Der ADB-Kaltstart ohne Extras meldete `Status: ok`. Die Bestätigung
-der aktiven Auflösung im XR-Log und der Sichttest stehen aus.
-
-Nach dem DICOM-Upload im korrigierten Trial meldete der Nutzer
-weniger, weiterhin spürbares Ruckeln. Bei 72 Hz (13,89 ms) reichten
-GPU-Mittelwerte der fünf folgenden Messfenster von 12,60 bis
-38,86 ms, das Maximum lag bei 49,13 ms. In einem 10-s-Fenster
-wurden 249 Bilder eingereicht und 472 Lücken vorhergesagt. Ein
-Vergleich mit Transfer, 20 % Renderauflösung und Faktor 4 wurde
-per ADB kalt gestartet. Die Gerätewerte dieses Laufs sind offen.
-
-### CT-Viewer · Native Bildauflösung und zwei Sticks
-
-Der Nutzer bezeichnete die bei 20 % gerenderte Ansicht als zu
-unscharf und verlangte native Pixelauflösung mit Reduktion nur am
-CT-Volumen. Der Trial verwendet deshalb 100 % und Faktor 16.
-Rechter Stick verschiebt die Liege seitlich und in der Tiefe,
-linker Stick dreht sie um ihre Mitte. Der physische Maßstab bleibt 1:1.
-
-Bei 1680 × 1760 pro Auge und 30 Bildpaaren maß der Quest-Offscreen-
-Benchmark mit Transferfunktion in 25 cm seitlicher Nahperspektive
-18,39 ms GPU p95 mit Faktor 8 (64 × 64 × 186) und 13,98 ms
-mit Faktor 16 (32 × 32 × 93, GPU-Maximum 14,49 ms).
-Beide p95-Werte liegen über dem 72-Hz-Budget von 13,89 ms.
-Die Teststufe Faktor 16 ist stark vereinfacht und dient zur Prüfung
-der Interaktion. Die Gefäßdarstellung und immersive Bildrate
-bleiben offen.
-
-Host 5/5 ohne DCMTK, 9/9 mit DCMTK. NDK-Offscreen sowie
-Android-APK-, Signatur- und Paketprüfung bestanden.
-APK: `build/ct-trial/app-ct-native-controls.apk`.
-
-Nach Freigabe wurde die APK installiert (`Success`) und ohne
-Intent-Extras kalt gestartet (`Status: ok`). Der immersive Sichttest
-bei nativer Auflösung und die Stick-Bedienung stehen aus.
-
-### CT-Viewer · Lokal vorbereiteter Volumenausschnitt
-
-Das macOS-Werkzeug `ct_roi` exportierte aus der freigegebenen
-deidentifizierten Serie einen geometrisch mittigen Ausschnitt mit
-138 × 138 × 300 Voxeln auf ungefähr 96 × 96 × 120 mm. HU-Werte,
-Voxeldimensionen und Lage der ausgeschnittenen Rasterzellen blieben
-beim Export erhalten. Die abgeleiteten DICOM-Dateien wurden lokal
-gehalten. Die anatomische Eignung des Ausschnitts als Aorta-ROI ist
-noch offen.
-
-Bei 1680 × 1760 Pixeln pro Auge und 60 Offscreen-Bildpaaren im
-`viewer-close`-Profil verbrauchte der Transferpass mit Originalvoxeln
-25,25 ms GPU p95. Mit Faktor 2 (69 × 69 × 150 Voxel bei etwa
-1,39 × 1,39 × 0,80 mm) waren es 3,74 ms GPU p95. Die frühere
-Vergleichszahl für das Gesamtvolumen mit Faktor 16 war 13,98 ms.
-Die Blickpunkte werden aus der jeweiligen Geometrie erzeugt und
-die Werte gelten für die so gemessene Last.
-
-Die Quest-Dateiauswahl enthält die 300 Dateien unter
-`Documents/LiverNavXR/ct-roi`. Der installierte Viewer wurde mit
-100 % Pixelauflösung, Faktor 2 und Transferfunktion per ADB
-kalt gestartet. Der immersive Test steht aus.
-
-Der Nutzer meldete das Erscheinungsbild des Gesamtvolumens und
-starkes Ruckeln. Der abrufbare Log zeigt bis zu 327 ms GPU-Zeit,
-enthält aber keine Importzeilen mehr. Die Ursache ist daher offen.
-
-Die geprüfte ARM64-APK `build/ct-trial/app-ct-roi-direct.apk`
-bietet einen expliziten Trial-Start aus einem festen privaten
-App-Ordner. Dort sind 300 Ausschnittdateien bereitgestellt.
-Der Trial prüft 138 × 138 × 300 Quellvoxel vor dem Upload und
-zeigt bei Faktor 2 `ROI 69X69X150` im Headset. Native Pixelauflösung
-bleibt voreingestellt. Installation und Geräteprüfung stehen aus.
-
-Nach Freigabe wurde die ROI-APK per ADB installiert (`Success`).
-Der Kaltstart mit `load_staged_roi=true`, Faktor 2 und 100 %
-Renderauflösung meldete `Status: ok`. Import und Sichttest stehen
-noch zur Bestätigung im aktiven Headset aus.
-
-Der Nutzer bestätigte den automatischen ROI-Sichttest. Die Quest
-meldete 72 Hz. In den sechs 10-s-Fenstern von 20 bis 80 s lagen
-GPU-Mittelwerte bei 6,75–7,15 ms und Spitzen bei höchstens 11,30 ms.
-Fünf dieser Fenster meldeten keine vorhergesagten Lücken. Die
-anatomische Eignung des geometrisch mittigen Ausschnitts bleibt
-offen. Als nächster Vergleich ist ein am Mac gezielt ausgewählter
-Gefäßausschnitt vorgesehen.
-
-### CT-Vorbereitung · Lokale Mac-Ausschnittwahl
-
-Der AppKit-Viewer `ct_roi_ui` lädt eine lokale DICOM-Serie im
-Hintergrund. Er bietet drei Schnittebenen, Fensterbreite und -mitte,
-Zoom, eine editierbare Voxelbox und DICOM-Export mit dem gemeinsamen
-`ct_roi`-Exportpfad. Der Export liest den zugeschnittenen Datensatz
-zur Verifikation erneut ein.
-
-Der arm64-Build und 10/10 Host-Tests mit DCMTK bestanden. Die lokale
-Bundle-Kopie `build/ct-trial/ct_roi_ui.app` wurde ad hoc signiert und
-verifiziert. Die App wurde mit der freigegebenen Serie gestartet und
-der Prozess lief. Der interaktive Auswahl- und Exporttest steht aus.
-
-Der interaktive Export wurde vom Nutzer abgeschlossen und per
-`ct_roi --describe` geprüft. Der gewählte Ausschnitt enthält
-162 × 172 × 944 Voxel in unverändertem Quellabstand. In der
-festen Offscreen-Nahansicht bei 1680 × 1760 pro Auge und jeweils
-60 Bildpaaren lagen GPU-p95-Zeiten bei 32,09 ms mit Faktor 2
-und 4,08 ms mit Faktor 4. Mit Faktor 4 lädt die App
-41 × 43 × 236 Voxel mit rund 2,75 × 2,78 × 1,60 mm Abstand.
-
-Die 944 Dateien wurden lokal auf die Quest nach
-`Documents/LiverNavXR/ct-roi-auswahl` kopiert. Der Viewer wurde
-mit Transferfunktion, 100 % Auflösung und Faktor 4 kalt
-gestartet. Die immersive Detail- und Frameprüfung steht aus.
-
-### CT-Viewer · Stick-Zoom und lokaler Hybridpfad
-
-Der linke Stick zoomt vertikal von 0,5× bis 2× und dreht
-horizontal. Die Skalierung ist eine sichtbare Darstellungseinstellung
-um den gemeinsamen Liegenursprung. Bei neuem CT-Upload startet sie
-bei 1×. DICOM-Geometrie und Exportdaten bleiben erhalten. Rechter
-Stick, Liege, CT und Richtungspfeil verwenden die Zoompose konsistent.
-
-Host: 5/5 CTests bestanden. Android: ARM64-APK, Signatur und
-Paketprüfung bestanden. Lokaler Pfad `build/ct-trial/app-ct-zoom.apk`.
-Zum Prüfzeitpunkt erschien keine Quest in ADB. Installation und
-Controller-Sichttest stehen aus.
-
-Der erste Hybridtest sieht ein synthetisches gemeinsames Paket
-aus Körperoberfläche und HU-Volumen vor. Für die drahtlose
-Entwicklungsübertragung ist WLAN-ADB vorgesehen. Die APK bleibt
-ohne Netzwerkberechtigung.
-
-### Hybrid-Viewer · Erster synthetischer Build
-
-Der CT-Trial lädt das vom Mac vorbereitete Paket mit
-`load_staged_hybrid=true` aus dem festen privaten App-Ordner.
-Es enthält ein synthetisches DICOM-Volumen (112 × 88 × 128 Voxel)
-und eine zugehörige OBJ-Hülle in LPS-Millimetern. Das 120-mm-Fenster
-lässt sich bei gehaltenem rechten Trigger in drei Achsen verschieben.
-Die Hülle ist teiltransparent und im aktiven Fenster ausgespart.
-
-Host mit DCMTK 13/13 bestanden. Android-ARM64-Build, APK-Signatur,
-Berechtigungsprüfung und SPIR-V-Validierung bestanden.
-Die APK liegt unter `build/ct-trial/app-ct-hybrid.apk`, das Paket
-unter `build/ct-hybrid`. ADB erkennt die über USB angeschlossene
-Quest als `unauthorized`. Installation und Gerätetest stehen aus.
-
-Nach erneuter USB-Debugging-Autorisierung und Freigabe wurde die
-Hybrid-APK installiert (`Success`). Das synthetische Paket liegt
-im privaten App-Ordner. Der Kaltstart mit `load_staged_hybrid=true`
-und 100 % Renderauflösung meldete `Status: ok`. Die immersive
-Ausgabe, Bedienung und GPU-Zeit sind noch zu prüfen.
-
-Der Nutzer bestätigte die Funktion des synthetischen Hybridmodus
-auf der Quest 3. Das Log belegt `HYBRID 112X88X128` und 72 Hz.
-In den fünf vollständigen 10-s-Messfenstern nach dem Upload lag
-GPU-Mittel bei 0,74–1,08 ms und die höchste GPU-Zeit bei 10,74 ms.
-Vier Fenster meldeten keine vorhergesagten Lücken, eines zwei.
-
-### Hybrid-Viewer: WLAN-Übertragung des 1×-Pakets
-
-Die Quest 3 wurde nach USB-Autorisierung mit `adb tcpip 5555` und
-`adb connect` über ihre WLAN-Adresse verbunden. ADB zeigte einen eigenen
-WLAN-Transport im Status `device`. Über genau diesen Transport wurde das
-synthetische 1×-Paket (2,7 MiB) in das private App-Verzeichnis `no_backup`
-kopiert. `sha256sum` auf der Quest und `shasum -a 256` auf dem Mac lieferten
-denselben Wert. Dieser Versuch bestätigt die Paketübertragung. Der
-visuelle 1×-Test wurde zuvor mit dem per USB bereitgestellten Paket durchgeführt.
-Die APK benötigt für den ADB-Transfer keine Netzwerkberechtigung.
-
-### Hybrid-Viewer: feinere synthetische Testdaten
-
-Der Mac erzeugt bei gleicher physischer Größe (336 × 264 × 512 mm)
-zusätzlich 224 × 176 × 256 Voxel (2×) und 448 × 352 × 512 Voxel (4×).
-Die Hüllengeometrie und die Größe des verschiebbaren VOI bleiben gleich.
-15/15 Host-Tests und der separate 4×-Importtest bestanden. Android-ARM64-
-Build mit lokalem DCMTK-Quellbaum, APK-Signatur und Paketprüfung ohne
-Netzwerkberechtigung bestanden.
-
-Die neue APK wurde nach Freigabe über WLAN installiert. Das 2×-Paket
-(rund 20 MiB) kam mit identischer SHA-256-Prüfsumme an. Auf der Quest
-wurden 256 DICOM-Dateien entpackt und das Paket aktiviert. Das 1×-Paket
-bleibt als `ct-hybrid-1x` erhalten. Der Kaltstart mit 100 %
-Augenauflösung meldete `Status: ok`. Die Activity pausierte beim Start.
-Der Nutzer bestätigte anschließend, dass die 2×-Darstellung flüssig lief.
-Bei 72 Hz (13,89 ms pro Bild) lagen die GPU-Mittelwerte in vier
-10-s-Messfenstern bei 0,84–2,56 ms. Die höchste GPU-Zeit betrug
-15,37 ms. Die Fenster meldeten zusammen drei vorhergesagte Frame-Lücken.
-
-Das 4×-Paket (155 MiB, 512 DICOM-Dateien) wurde per WLAN übertragen
-und vor dem Entpacken per SHA-256 auf Mac und Quest verglichen.
-Es ist jetzt als `ct-hybrid` aktiv. Die Vergleichspakete liegen
-unter `ct-hybrid-1x` und `ct-hybrid-2x`. Der Kaltstart mit 100 %
-Augenauflösung meldete `Status: ok`. Die Activity pausierte unmittelbar
-nach dem Start. Nach Aufsetzen des Headsets bestätigte der Nutzer den
-positiven visuellen Eindruck. Das Log belegt den vollständigen Import
-von 448 × 352 × 512 Voxeln bei 0,75 × 0,75 × 1,0 mm ohne Reduktion.
-Die Vulkan-Volumentextur belegte 180 MiB. Bei 72 Hz lagen die
-GPU-Mittelwerte in drei 10-s-Fenstern bei 10,45 / 11,90 / 13,29 ms
-(Maximum 24,51 ms). Die Fenster meldeten 58 / 42 / 34 vorhergesagte
-Frame-Lücken. Der 4×-Lauf überschritt wiederholt das Bildbudget von
-13,89 ms. Der zuvor flüssig bestätigte 2×-Lauf bleibt die Referenz.
-
-## 1. Dezember 2026 · Reale CT-Daten im Forschungsviewer
-
-Der lokale Forschungsviewer darf auf macOS und Meta Quest 3 auch reale
-CT-Serien verarbeiten, die für die Forschung freigegeben und bereits
-anonymisiert wurden. Reale CT-Serien und daraus erzeugte Bilddaten bleiben
-lokal. Diese Daten sowie patientenbezogene Angaben dürfen nicht in Codex,
-Git, Logs oder Cloud gelangen. Die Quest-App läuft ohne
-Netzwerkberechtigung. Experimentelles Tracking, registrierte Überlagerungen
-und Eingriffsversuche sind auf Phantome beschränkt. Klinische Nutzung und
-Patientenentscheidungen bleiben ausgeschlossen. [Projektregeln](../AGENTS.md) · [Anforderungen](REQUIREMENTS.md) · [Architektur](ARCHITECTURE.md)
-
-Die freigegebene reale CT-Serie ist die Referenz für die weiteren lokalen
-Viewer-Sicht- und Leistungstests. Automatisierte Regressionstests verwenden
-weiterhin reproduzierbare synthetische Fixtures. Für die erste Messung wurde
-der bereits vorbereitete Ausschnitt auf der Quest in den privaten App-Speicher
-kopiert und mit der vorhandenen APK, Volumenfaktor 2 und 100 % Augenauflösung
-gestartet. Der Import und der Upload wurden abgeschlossen. Bei 72 Hz lagen in
-den ersten drei 10-s-Fenstern die GPU-Mittelwerte bei 2,21 / 5,13 / 5,84 ms,
-mit einer Spitze von 16,88 ms und insgesamt drei vorhergesagten Frame-Lücken.
-Die Messung betrifft den reinen Volumenviewer. Hybridmodus und Originalraster
-sind separat zu messen.
-
-Für den Hybridversuch erzeugte `ct_hybrid` auf dem Mac aus derselben
-Serie eine grobe LPS-Hülle und ein per Maximum mit Faktor 4 reduziertes
-Volumen. Der Export mit neu erzeugter Serien-ID wurde lokal erneut
-importiert. Die Prüfung bestätigte die Zugehörigkeit von Hülle und
-Volumen sowie alle HU-Werte des exportierten Rasters. Das Paket liegt
-im ignorierten lokalen Build-Verzeichnis. Die Quest-App protokolliert
-Import- und Uploadstatus sowie Laufzeiten ohne DICOM-Geometriewerte.
-
-Host mit DCMTK: 15/15 Tests bestanden. Android: ARM64-APK gebaut,
-Signatur und Paketprüfung ohne Netzwerkberechtigung bestanden.
-Quest: APK installiert, Paket in den privaten App-Speicher übertragen
-und als aktives Hybridpaket ausgewählt. Kaltstart mit 100 %
-Augenauflösung meldete `Status: ok`. Die Activity pausierte zunächst.
-Anschließend bestätigte der Nutzer, dass der Hybrid-Viewer auf der Quest
-gut funktionierte. In sieben verfügbaren 10-s-Fenstern bei 72 Hz lagen
-die GPU-Mittelwerte bei 0,58–2,27 ms und die Spitze bei 3,12 ms. Die
-Runtime meldete in diesen Fenstern keine vorhergesagten Frame-Lücken.
-Die Fenster wurden ohne protokollierte VOI-Position ausgewertet.
-[Lokale Hybrid-Validierung](VALIDATION.md#hybrid-viewer-mit-lokaler-forschungsserie)
-
-Das lokal vorbereitete Faktor-2-Paket verwendet dieselbe Hüllengeometrie
-wie der Faktor-4-Lauf. Der erneute Import prüfte die Serienzuordnung und
-die HU-Werte des feineren Rasters. Die Host-Tests bestanden 15/15.
-Die ARM64-APK mit höherer Dateiobergrenze für lokale Hybridpakete
-bestand den Build, die Signatur- und die Paketprüfung.
-
-Die Faktor-2-APK wurde installiert und das verifizierte Paket über WLAN
-in den privaten Quest-App-Speicher übertragen und aktiviert. Das
-Faktor-4-Paket liegt weiterhin separat im privaten Speicher. Der
-Faktor-2-Kaltstart bei 100 % Augenauflösung meldete `Status: ok`.
-Der Nutzer bestätigte den positiven visuellen Eindruck. Bei 72 Hz lagen
-die GPU-Mittelwerte in drei 10-s-Fenstern bei 6,08 / 9,61 / 3,36 ms,
-mit einer Spitze von 12,78 ms. Die Runtime meldete 13 / 3 / 0
-vorhergesagte Frame-Lücken. Die VOI-Position wurde nicht erfasst.
-Die Läufe mit Faktor 2 und 4 wurden ohne standardisierte Blick- und
-VOI-Bewegung gemessen.
-
-Das Hybridpaket im Originalraster wurde nach erfolgreichem Host-Export
-mit der neuen APK per WLAN auf der Quest aktiviert. Faktor 2 und Faktor 4
-bleiben separat im privaten App-Speicher verfügbar. Der Kaltstart mit
-100 % Augenauflösung meldete `Status: ok`. Auf der Quest meldete der
-Nutzer stärkeres Ruckeln und den eingeschränkten VOI-Bewegungsbereich.
-Die ersten vier 10-s-Fenster bei 72 Hz lagen im GPU-Mittel bei
-13,98–20,64 ms gegenüber 13,89 ms Bildbudget. Über fünf Fenster
-meldete die Runtime 1.036 vorhergesagte Frame-Lücken und eine
-GPU-Spitze von 59,76 ms. Faktor 2 wurde wieder aktiviert und mit
-100 % Augenauflösung kalt gestartet. Das Paket im Originalraster bleibt
-für Vergleiche separat verfügbar.
-
-Für den Vergleich im ursprünglichen Raster wurde eine geometrisch
-mittige Box mit Sollmaßen von 160 × 160 × 200 mm exportiert.
-Der erneute Import bestätigte die LPS-Lage und die HU-Werte. Die Hülle
-ist geometrisch identisch mit der Hülle aus dem Faktor-4-Lauf.
-Das CT-Fenster bewegt sich innerhalb des Ausschnitts.
-Host mit DCMTK: 15/15 Tests bestanden. Android: ARM64-Build,
-Signatur und Paketprüfung ohne Netzwerkberechtigung bestanden.
-
-### Hybrid-Viewer · WLAN-Wiederholungstest mit Faktor 2
-
-ADB griff ausschließlich über die autorisierte WLAN-Verbindung auf die
-Quest 3 zu. Eine kleine synthetische Textdatei lag nach dem Rücktransfer
-bytegleich vor. Der Viewer verwendete das bereits auf der Quest
-bereitgestellte Faktor-2-Hybridpaket.
-Der Kaltstart mit 100 % Augenauflösung meldete `Status: ok`. Der Nutzer
-bestätigte den positiven visuellen Eindruck.
-
-Bei 72 Hz lagen die GPU-Mittelwerte in drei 10-s-Fenstern des neu
-gestarteten Prozesses bei 4,554 / 6,947 / 0,662 ms. Die höchste GPU-Zeit betrug
-16,057 ms. Die Runtime meldete 0 / 3 / 0 vorhergesagte Frame-Lücken.
-Blick- und VOI-Bewegung waren für diesen Lauf frei.
-
-Für die Durchsatzmessung streamte der Mac 97 MiB (101.711.872 Byte)
-synthetische, nicht komprimierbare Zufallsdaten per WLAN-ADB direkt an
-die Standardeingabe von `sha256sum` auf der Quest. Der SHA-256-Wert
-stimmte mit dem auf dem Mac überein. Die in ganzen Sekunden erfasste
-Laufzeit von 8 s entspricht rund 12 MiB/s inklusive ADB-Shell-Aufwand
-und Hashbildung auf der Quest.
-
-### Hybrid-Viewer · VOI mit dem Controller greifen
-
-Beide Touch-Controller können das VOI anvisieren, mit der seitlichen
-Grifftaste greifen und an einer neuen Position ablegen. Gelb zeigt den
-Zieltreffer, Grün den gehaltenen Griff. Die Bewegung ist auf das geladene
-CT-Raster begrenzt. Der rechte Trigger mit Daumensticks bleibt als
-alternative Bedienung verfügbar.
-
-Der Host-Lauf bestand 6/6 Tests ohne DCMTK und 15/15 Tests mit lokal
-entpacktem DCMTK 3.7.0 und synthetischen DICOM-Paketen.
-
-Der Android-ARM64-Build per `:app:assembleDebug --offline -PwithCtTrial=true`
-mit lokal gepatchtem DCMTK 3.7.0 war erfolgreich. `android/verify_apk.py`
-bestätigte die Paketprüfung einschließlich der fehlenden
-`android.permission.INTERNET`. Der Sichttest der neuen Greifgeste auf der
-Quest steht aus.
-[Sichtprüfung](VALIDATION.md#synthetischer-hybrid-viewer)
-
-### CT-Viewer · Zielstrahlen, freie Drehung und HU-Preset
-
-Beide Touch-Controller zeigen jetzt einen Zielstrahl. Zwei gehaltene
-Grifftasten drehen das CT frei um seine Mitte. Bei einer Drehung relativ
-zur Auflage entfallen der Liegenquader und seine Verdeckung. **RESET**
-stellt die beim Laden gespeicherte Platzierung, den Zoom 1× und das
-anfängliche Hybridfenster wieder her. **VESSELS HU** blendet Voxel bis
-einschließlich 150 HU und die Hybrid-Körperhülle aus.
-
-Die Host-Suite bestand 6/6 Tests ohne DCMTK und 15/15 Tests mit DCMTK
-3.7.0 und synthetischen DICOM-Paketen.
-
-Der Offline-Build für Android ARM64 war erfolgreich. Paketprüfung und
-APK-Signaturprüfung bestanden. `build/ct-trial/app-ct-hybrid-controls.apk`
-wurde auf der Quest installiert. Der Kaltstart mit vorbereitetem
-Hybridpaket und 100 % Renderauflösung war erfolgreich. Die Sichtprüfung
-von Strahlen, Drehung, Schaltflächen und Preset im getragenen Headset
-steht aus. [Sichtprüfung](VALIDATION.md#strahlen-freie-drehung-und-hu-preset)
-
-### CT-Viewer · Startplatzierung, Haut und Innenansicht
-
-**RESET** platziert das CT erneut vor der aktuellen Kopfpose und setzt
-Zoom, Orientierung, Hybridfenster, Hautanzeige und HU-Modus zurück.
-Linkes **X** mit rechtem Daumenstick hebt oder senkt CT und Liege. Die
-Translation kann durch die Kopfposition führen. **HAUT AN/AUS** schaltet
-die Hybrid-Hülle unabhängig vom CT. Wenn sie aktiviert ist, verblasst sie
-bei Annäherung und verschwindet innerhalb des Körpermodells für beide Augen.
-Linkes **Y** wechselt durch drei HU-Fenster und zurück zur Startdarstellung.
-
-Die Host-Suite bestand 6/6 Tests ohne DCMTK und 15/15 Tests mit DCMTK
-3.7.0 und synthetischen DICOM-Paketen.
-
-Der Offline-Build für Android ARM64, die Paketprüfung ohne Internetberechtigung,
-die APK-Signaturprüfung und der Build des NDK-Offscreen-Werkzeugs waren
-erfolgreich. `build/ct-trial/app-ct-hybrid-inside.apk` wurde auf der Quest
-installiert und mit `load_staged_hybrid=true` bei 100 % Renderauflösung
-gestartet. ADB meldete Erfolg für Installation und Start. Die Bedienung,
-HU-Fenster und Innenansicht im getragenen Headset sind noch zu prüfen.
-[Sichtprüfung](VALIDATION.md#strahlen-freie-drehung-und-hu-preset)
-
-### CT-Viewer · VOI ONLY und SOLID 300+ HU
-
-Der Hybrid-Viewer stellt mit **VOI ONLY** den gewählten Ausschnitt frontal
-und aufrecht bei 1,5× dar. Linkes **Y** bietet zusätzlich **SOLID 300+ HU**
-mit schattierter, deckender Darstellung am ersten Schwellentreffer.
-
-- Host mit DCMTK und synthetischen Testdaten: 15/15 CTests bestanden.
-  Die neuen Prüfungen decken Button-Treffer, unveränderte Auswahl, aufrechte
-  Orientierung, Skalierung und Abstand bei geneigter und gedrehter Kopfpose ab.
-- Android ARM64: Offline-Build, APK-Prüfung und Signaturprüfung bestanden.
-  APK: `build/ct-trial/app-ct-hybrid-voi-only.apk`.
-  SHA-256: `fab5cd2efe375846e2f7a2a33ad7a53503ae9f382f4d715dbd8e944cb3168a46`.
-- Die Shader-Validierung und der Build des ARM64-Offscreen-Tests
-  `ct_offscreen --verify-solid-vessels <shader-dir>` waren erfolgreich.
-  GPU-Schwellenprüfung und Sichtprüfung auf der Quest stehen aus.
-- Quest 3: Installation per USB-ADB erfolgreich. Der Kaltstart mit
-  `load_staged_hybrid=true` und `render_scale_percent=100` meldete `Status: ok`.
-
-### CT-Viewer · Controller-Auswahl und direktes Rücksetzen
-
-Nach der Rückmeldung, dass CT und Bewegung sichtbar waren, die Controller
-aber keine Schaltfläche auswählten, wurde die OpenXR-Bindungsauswahl
-überarbeitet. Eine abgelehnte Bindung konnte im bisherigen Startpfad
-alle Ziel- und Triggerbindungen entfernen. Die Wiederholungsversuche
-übernehmen jetzt jede akzeptierte Bindung einzeln und protokollieren
-Ablehnungen. Rechtes **B** platziert das CT auch ohne Zielstrahl vor der
-aktuellen Kopfpose. Die linke Menütaste löst ebenfalls **B RESET** aus,
-wenn OpenXR sie an die App liefert.
-[Sichtprüfung](VALIDATION.md#strahlen-freie-drehung-und-hu-preset)
-
-- Host ohne DCMTK: 6/6 CTests bestanden. Mit DCMTK 3.7.0 und synthetischen
-  Testdaten: 15/15 CTests bestanden.
-- Android ARM64: Offline-Build, Paketprüfung, Signaturprüfung und Build
-  des Offscreen-Werkzeugs erfolgreich.
-  APK: `build/ct-trial/app-ct-hybrid-controller-fix.apk`.
-  SHA-256: `f17d91ea90499b9c5981f91bcaeaa1a229d02a011562f69d60e9dfe2a2780234`.
-- Quest 3: USB-Installation meldete `Success`. Der Hybrid-Kaltstart
-  meldete `Status: ok` nach 287 ms. Die Bestätigung der Controller-Aktionen
-  und der Sichttest im getragenen Headset stehen aus.
-
-### CT-Viewer · Aufrechte VOI-Platzierung und SOFT 300+ HU
-
-**VOI ONLY** platziert das gewählte Rasterfenster aufrecht bei 1,5× auf
-Augenhöhe. Die vorderste Begrenzung der VOI-Box liegt in horizontaler
-Blickrichtung 30 cm vor der Kopfposition. Die Schaltfläche schaltet die
-Haut aus. Der VOI-Rahmen und die regulären Steuerungen bleiben bedienbar.
-**SOFT 300+ HU** blendet Deckkraft oberhalb 300 HU allmählich ein und
-nutzt einen HU-Farbverlauf mit Schattierung.
-[Sichtprüfung](VALIDATION.md#quest-sichtprüfung-für-voi-only-und-soft-300-hu)
-
-- Host ohne DCMTK: 6/6 CTests bestanden. Mit DCMTK 3.7.0 und
-  synthetischen Testdaten: 15/15 CTests bestanden.
-- Android ARM64: Offline-Build, Paketprüfung, Signaturprüfung,
-  Offscreen-Build und SPIR-V-Validierung bestanden.
-  APK: `build/ct-trial/app-ct-hybrid-voi-shortcut-soft-vessels.apk`.
-  SHA-256: `772780525c5e14470520aef0790369b40fe58a01df174bc28db93472e8d77fc9`.
-- Quest 3: USB-Installation erfolgreich. Der Hybrid-Kaltstart bei voller
-  Renderauflösung meldete `Status: ok` nach 277 ms.
-- GPU-Offscreen-Prüfung und Sichtprüfung im Headset stehen aus.
-
-### Glatte CT-Hülle, HUD und Leerlauf
-
-Der Mac erzeugt eine geschlossene Hülle aus geglätteten konvexen Konturen
-der größten zusammenhängenden Geweberegion über −200 HU. Das überbrückt
-auch Luftkammern, die bis zum Rand des CT-Rasters reichen. Größere äußere
-Einbuchtungen können ebenfalls überbrückt werden. Ein in der Stichprobe
-mit dem Körper verbundener Tisch kann die Silhouette beeinflussen.
-`ct_hybrid --refresh-envelope <Quellserie> <Hybridpaket> <Faktor>` prüft
-Serienzuordnung, Geometrie und HU vor dem Austausch von `envelope.obj`.
-Die DICOM-Dateien bleiben bytegleich.
-
-Rechter Stick-Klick schaltet das 3D-HUD samt Trefferflächen um. Wenn die
-OpenXR-Runtime Abwesenheit meldet, pausiert der Viewer Eingaben und
-Bildausgabe bis zur Rückkehr. Den Geräteschlaf steuert Quest Auto Sleep.
-Der [Handsteuerungsentwurf](HAND_CONTROLS.md) beschreibt eine spätere
-Bedienung ohne Controller.
-
-- Host ohne DCMTK: 6/6 CTests. Mit DCMTK und synthetischen Daten: 16/16 CTests.
-- Android ARM64: Offline-Build, Paket- und Signaturprüfung bestanden.
-  APK: `build/ct-trial/app-ct-hybrid-hud-sleep.apk`.
-- Die glatte Hülle wurde in einer lokalen Kopie des Faktor-2-Pakets
-  erzeugt. Serienzuordnung, Geometrie und HU wurden geprüft. Der
-  Dateivergleich bestätigte bytegleiche DICOM-Dateien.
-- Quest 3: USB-Installation erfolgreich. Die aktive Hülle wurde mit der
-  erwarteten Faktor-2-Hülle abgeglichen und nach Prüfung der Übertragung
-  ausgetauscht. Die vorherige Hülle liegt im privaten App-Speicher.
-  Der Hybrid-Kaltstart bei voller Renderauflösung meldete `Status: ok`.
-- Quest-Sichtprüfung, HUD-Umschaltung und Absetzen/Wiederaufsetzen stehen aus.
-  [Validierung](VALIDATION.md#glatte-hülle-hud-und-quest-leerlauf)
-
-Der [Umstiegsplan](ROADMAP.md#geplanter-umstieg-auf-den-mac-als-steuerungsrechner)
-beschreibt die schrittweise Verlagerung der DICOM-Verarbeitung auf den Mac.
-Der aktuelle Import auf der Quest bleibt verfügbar.
-
-## 2. Dezember 2026 · API-37-Testbuild des CT-Viewers
-
-### Build mit dem regulären Android-SDK auf dem Mac
-
-- **Android-Build:** Nach dem Entfernen von Plattform 34 enthielt das
-  reguläre SDK ausschließlich `platforms/android-37.0`. Der Offline-Build
-  mit OpenJDK 17.0.21.1 (ARM64), Gradle 9.3.1 und AGP 9.1.1 führte
-  alle 39 Aufgaben in 28 Sekunden aus. Build-Cache und SDK-Download
-  waren deaktiviert. DICOM-Import und CT-Trial waren aktiviert. Die
-  Warnung zum SDK-Metadatenformat (XML-Version 4, Parser bis Version 3)
-  erschien erneut.
-- **APK-Prüfung:** `build/ct-trial/app-ct-api37-mac-sdk.apk` hat
-  9.790.175 Byte. SHA-256:
+| 2 | 840 × 880 | 15.49 | 5.43 | 20.75 | 10.67 |
+| 4 | 840 × 880 | 12.86 | 3.54 | 14.32 | 6.33 |
+| 4 | 672 × 704 | 8.94 | 2.63 | 14.36 | 4.38 |
+| 2 | 504 × 528 | 7.64 | 2.77 | 11.97 | 4.25 |
+| 4 | 504 × 528 | 7.24 | 2.39 | 9.90 | 2.60 |
+| 2 | 420 × 440 | 6.89 | 2.49 | 8.85 | 2.95 |
+
+The first headset comparison uses factor 2 at 25% resolution, with both
+GPU p95 measurements below 11.11 ms. Maximums for transfer rendering were
+10.27 ms GPU time and 10.89 ms for the offscreen stereo pair including
+wait time. Use factor 4 at 30% for a visual comparison. Both settings
+still need an immersive test.
+
+Host tests passed 3/3 without DCMTK and 7/7 with it. Android build
+`0.3.0-ct-trial` was signed and verified and is stored locally at
+`build/ct-trial/app-ct-trial.apk`. The CT series was in the local
+`ct-preview` folder for the Quest file picker. After approval, ADB
+installation of the trial APK reported `Success`. The MIP cold start with
+`dicom_volume_factor=2` and `render_scale_percent=25` reported
+`Status: ok`. The user reported no stuttering while visually testing
+with `ct-preview` selected. Available OpenXR logs show 72 Hz and 716–721
+submitted frames per 10 s window. The final window reported zero predicted
+gaps. The available log excerpt lacks import confirmation, so the frame
+measurements cannot be attributed to loaded CT. The next cold start used
+the transfer function with the same reduction settings and reported
+`Status: ok`. The user reported seeing only the schematic images and
+no vessels. Anatomical rendering in the immersive app remained unconfirmed
+in both runs. ADB counted 1482 files in the Quest folder. The separate
+offscreen import verified that DCMTK could read the series. In the
+immersive run the path from the picker to replacement of the GPU texture
+remained unverified.
+
+The diagnostic build adds technical status messages for the picker,
+staging, decoding, and upload. The displayed data type stays visible in
+the scene (`SYNTHETIC PHANTOM` or `DICOM CT LOADED`). The display identifies
+failure phases as well. Host tests passed 3/3 without DCMTK and 7/7 with
+it. The verified ARM64 APK is at `build/ct-trial/app-ct-diagnostics.apk`.
+A repeat Quest run was pending.
+
+### CT viewer · Start without a phantom
+
+The standard XR scene starts without a CT volume and displays
+`NO DICOM LOADED` and `PRESS A TO LOAD DICOM`. After a successful
+DICOM upload, it shows `DICOM CT LOADED` with MPR. The built-in
+phantom generator and its `baseline_500mib` launch path were removed
+from the viewer. The explicit stereo test and synthetic host import
+fixtures support regression testing.
+
+Host tests passed 3/3 without DCMTK and 7/7 with it. The offscreen NDK
+build and full Android debug build passed. The signed and verified
+`0.3.0-ct-viewer` APK is at `build/ct-trial/app-ct-viewer.apk`. After
+approval, installation on Quest reported `Success`. The MIP cold start
+with volume factor 2 and 25% render resolution reported `Status: ok`.
+Visual inspection and a confirmed DICOM upload were pending at this stage.
+
+For the first import in the viewer, the Quest log confirmed folder
+selection, staging of all 1482 files, valid geometry, and complete
+decoding. Approximately 41 s after the folder was confirmed, the
+256 × 256 × 741 voxels were ready to upload. Android had paused the
+XR session during decoding, and the log showed the work queued.
+Upload and rendering still needed verification after resuming the
+same session.
+
+After resuming the same session, the user confirmed the imported CT was
+visible in the headset. The Quest log shows passthrough stereo frames
+at 72 Hz. In one 10 s window, 712 frames were submitted with a mean
+GPU time of 6.62 ms, a maximum of 11.53 ms, and ten predicted gaps.
+The confirmation covers import and visibility. User feedback about
+the extra slice panels prompted their removal from the immersive view.
+
+### CT viewer · Immersive view without slice panels
+
+The immersive view draws the imported 3D volume centered horizontally
+and omits the MPR panels and their labels. The separate offscreen
+benchmark uses the original layout for comparisons. The Android build,
+signature verification, and APK checks passed. The APK is at
+`build/ct-trial/app-ct-volume-only.apk`. After approval, ADB reported
+`Success` for installation and `Status: ok` for the cold start with
+volume factor 2 and 25% resolution. The user confirmed the imported
+CT was visible without slice panels. The Quest log confirmed upload
+began for 256 × 256 × 741 voxels. In the second 10 s window that
+followed, the app submitted 717 frames at 72 Hz. Mean GPU time was
+8.48 ms, the maximum was 18.97 ms, and four frame gaps were predicted.
+
+### CT viewer · Volume on a virtual table
+
+The viewer defaults to direct transfer function rendering. On the first
+valid head pose, it aligns the table and volume once with the viewer's
+horizontal viewing direction. DICOM axes map to the table with a
+right-handed transform. The importer estimates the contact surface from
+the original HU values. The surface is hidden if no connected reference
+is found. Volume rays terminate at the first intersection with the
+opaque box.
+
+- **Host.** 4/4 CTests passed, including table geometry.
+- **Android.** ARM64 build, SPIR-V checks, signature verification, and
+  APK checks passed. The APK is at `build/ct-trial/app-ct-table.apk`.
+- **Quest.** The synthetic Vulkan offscreen occlusion test passed for
+  both eyes (`viewer_table_occlusion=passed eyes=2`). Immersive testing
+  with the approved CT series remained pending.
+
+After approval, ADB installation succeeded. The cold start with transfer
+rendering, factor 2, and 25% render resolution reported `Status: ok`.
+The host run with DCMTK passed 8/8 tests.
+
+GPU upload for the first immersive transfer function rendering completed
+after approximately 41 s. The user confirmed that the scene became
+visible, reported a placement problem when the app used the pose at
+startup, and requested a loading display.
+
+### CT viewer · Loading display and orientation
+
+After each successful upload, the viewer aligns the table to the current
+tracked head pose. The foot edge is 90 cm in front of the viewer, and
+the tabletop is approximately 50 cm below eye level. The CT and table
+are then anchored in LOCAL space at 1:1 scale.
+
+The in-view display identifies staging, decoding, downsampling, upload,
+and placement. Staging and upload also report progress. A directional
+arrow appears when the volume and table are both entirely outside both
+eye frusta. It disappears when either object enters either eye's view.
+
+Android build, APK checks, and signature verification passed. Host tests
+passed 5/5 without DCMTK and 9/9 with it, including placement and the
+arrow. The NDK offscreen build also passed. The APK is at
+`build/ct-trial/app-ct-table-guided.apk`. Immersive testing of the new
+features was pending.
+
+On November 30, 2026, Quest installation reported `Success` and the
+transfer function cold start with factor 2 at 25% resolution reported
+`Status: ok`. The user confirmed the build worked and reported that
+the table still appeared too far away. The next requested change was
+manual movement toward the viewer.
+
+### CT viewer · Adjust distance with the controller
+
+The foot edge starts 60 cm in front of the viewer. After import, moving
+the right thumbstick down moves both the table and CT horizontally
+toward the viewer. Moving it up pushes both away. The distance to the
+nearest edge is adjustable from 25 cm to 2.5 m. Releasing the stick
+anchors the scene at that position in LOCAL space with its orientation
+and 1:1 scale.
+
+The host run without DCMTK passed 5/5 tests, including movement and
+limits. The NDK offscreen build, Android build, APK checks, and signature
+verification passed. The APK is at `build/ct-trial/app-ct-table-move.apk`.
+Quest controller input was pending verification.
+
+A launch from the Quest library reported 100% render resolution
+(1680 × 1760 per eye). The user reported severe stuttering. The app
+was relaunched with ADB at 25% and factor 2. The updated trial build
+uses these settings by default. Android build, APK checks, and
+signature verification passed. After approval, installation of the
+updated build reported `Success`. The ADB cold start without extras
+reported `Status: ok`. Confirmation of the active resolution in the
+XR log and visual testing were pending at this stage.
+
+After DICOM upload in the corrected trial, the user reported reduced
+but still noticeable stuttering. At 72 Hz (13.89 ms), the five following
+measurement windows had mean GPU times ranging from 12.60 to 38.86 ms
+and a maximum of 49.13 ms. One 10 s window recorded 249 submitted frames
+and 472 predicted gaps. A comparison run with transfer rendering, 20%
+render resolution, and factor 4 was cold-started over ADB. Device
+measurements for that run remained pending.
+
+### CT viewer · Native resolution and two thumbsticks
+
+The user found the view at 20% render resolution too blurry and requested
+native pixel resolution with reduction applied only to the CT volume.
+The trial uses 100% render resolution and volume factor 16. The right
+stick moves the table sideways and in depth. The left stick rotates it
+around its center. Physical scale remains 1:1.
+
+With transfer rendering at 1680 × 1760 per eye for 30 stereo pairs, the
+Quest offscreen benchmark measured 18.39 ms GPU p95 at factor 8
+(64 × 64 × 186) and 13.98 ms at factor 16 (32 × 32 × 93, GPU maximum
+14.49 ms) from a side view at 25 cm. Both p95 values exceed the 72 Hz
+budget of 13.89 ms. The heavily reduced factor 16 profile is for testing
+interaction. Vessel rendering and immersive frame rate remain unverified.
+
+Host CTest passed 5/5 without DCMTK and 9/9 with DCMTK. NDK offscreen,
+Android APK, signature and package verification passed.
+APK `build/ct-trial/app-ct-native-controls.apk`.
+
+After approval, the APK installed with `Success` and cold-started without
+intent extras with `Status: ok`. The immersive test at native resolution
+and thumbstick checks are pending.
+
+### CT viewer · Locally prepared volume crop
+
+The macOS tool `ct_roi` exported a geometrically centered crop from the
+approved de-identified series. The crop measured 138 × 138 × 300 voxels
+over approximately 96 × 96 × 120 mm. Export preserved HU, voxel dimensions,
+and the position of the cropped cells. The derived DICOM files stayed local.
+Suitability of the crop as an aortic ROI remains unverified.
+
+At 1680 × 1760 pixels per eye over 60 offscreen stereo pairs in the
+`viewer-close` profile, the transfer pass took 25.25 ms GPU p95 with
+the original voxels and 3.74 ms GPU p95 at factor 2 (69 × 69 × 150 voxels
+at roughly 1.39 × 1.39 × 0.80 mm). The earlier reference for the whole volume
+at factor 16 was 13.98 ms. Viewpoints are generated
+from each volume's geometry and the timings apply to the measured load.
+
+The 300 cropped files were copied to `Documents/DicomNavXR/ct-roi` for the
+Quest file picker. An ADB cold start used 100% pixel resolution, factor 2
+and transfer rendering. The immersive test remained pending at that point.
+
+The user reported that the view looked like the whole volume and stuttered
+severely. The available log showed up to 327 ms of GPU time, with no import
+lines available to establish the cause.
+
+The verified ARM64 APK `build/ct-trial/app-ct-roi-direct.apk` provides an
+explicit trial launch from a fixed private app folder containing the 300
+cropped files. It checks the 138 × 138 × 300 source voxels before upload and
+reports `ROI 69X69X150` in the headset at factor 2. Native pixel resolution remains the default. Installation
+and device verification were pending at this stage.
+
+After approval, the ROI APK installed via ADB with `Success`. Cold start
+with `load_staged_roi=true`, factor 2 and 100% render resolution reported
+`Status: ok`. Import and display still required confirmation in the active
+headset.
+
+The user confirmed the automatic ROI visual test. Quest reported 72 Hz.
+GPU means across six 10 s windows from 20 to 80 s were 6.75–7.15 ms,
+with peaks no higher than 11.30 ms. Five windows reported zero predicted
+gaps. The anatomical suitability of the geometrically centered crop
+remains unverified. A vessel crop selected on the Mac was planned for
+the next comparison.
+
+### CT preparation · Local crop selection on Mac
+
+The AppKit viewer `ct_roi_ui` loads a local DICOM series in the background.
+It offers three slice orientations, window width and level, zoom, an
+editable voxel box and DICOM export through the shared `ct_roi` path.
+The exporter reads the cropped dataset back for verification.
+
+The arm64 build and 10/10 host tests with DCMTK passed. The local bundle
+`build/ct-trial/ct_roi_ui.app` was ad hoc signed and verified. The app
+started with the approved series and the process ran. The interactive
+selection and export test was pending.
+
+The user completed interactive export and verified it with
+`ct_roi --describe`. The selected crop had 162 × 172 × 944 voxels at the
+original spacing. In the fixed offscreen close view at 1680 × 1760 per eye
+over 60 stereo pairs each, GPU p95 was 32.09 ms at factor 2 and 4.08 ms at
+factor 4. At factor 4 the app loads 41 × 43 × 236 voxels spaced approximately
+2.75 × 2.78 × 1.60 mm.
+
+The 944 exported files were copied locally to
+`Documents/DicomNavXR/ct-roi-auswahl` on Quest. The viewer cold-started with
+transfer rendering, 100% resolution and factor 4. Immersive detail and
+frame timing verification are pending.
+
+### CT viewer · Thumbstick zoom and local hybrid path
+
+The left thumbstick zooms vertically from 0.5× to 2× and rotates
+horizontally. The display scales around the shared table origin and starts
+at 1× after a new upload. DICOM geometry and exported data are preserved.
+The right stick, table, CT and direction arrow use the zoomed pose
+consistently.
+
+Host CTest passed 5/5. Android ARM64 APK, signature and package checks
+passed. The local APK is `build/ct-trial/app-ct-zoom.apk`. ADB showed no
+Quest at verification time. Installation and a controller visual test are
+pending.
+
+The first hybrid test calls for a shared synthetic package containing the
+body surface and HU volume. The development transfer uses Wi-Fi ADB. The
+APK has no network permission.
+
+### Hybrid viewer · First synthetic build
+
+With `load_staged_hybrid=true`, the CT trial loads the Mac-prepared
+package from a fixed private app directory. It contains a synthetic DICOM
+volume (112 × 88 × 128 voxels) and a matching OBJ shell in LPS millimeters.
+Holding the right trigger allows the 120 mm window to move along three
+axes. The shell is semitransparent and excluded in the active window.
+
+Host CTest with DCMTK passed 13/13. Android ARM64 build, APK signature
+and permission checks, and SPIR-V validation passed. The APK is
+`build/ct-trial/app-ct-hybrid.apk` and the package is `build/ct-hybrid`.
+ADB detected the USB-connected Quest as `unauthorized`. Installation and
+device testing were pending at that point.
+
+After USB debugging was authorized again and approval received, the hybrid
+APK installed with `Success`. The synthetic package was staged in the
+private app directory. Cold start with `load_staged_hybrid=true` and 100%
+render resolution reported `Status: ok`. Immersive output, interaction
+and GPU time still required verification.
+
+The user confirmed that the synthetic hybrid mode worked on Quest 3.
+Logs show `HYBRID 112X88X128` and 72 Hz. In the five full 10 s windows
+after upload, GPU means were 0.74–1.08 ms, with a peak of 10.74 ms.
+Four windows reported zero predicted gaps and one reported two.
+
+### Hybrid viewer · Wi-Fi transfer of the 1× package
+
+After USB authorization, Quest 3 connected over Wi-Fi using
+`adb tcpip 5555` and `adb connect` with its Wi-Fi address. ADB showed a
+separate Wi-Fi transport in the `device` state. The synthetic 1× package
+(2.7 MiB) was copied over that transport to the app's private
+`no_backup` directory. `sha256sum` on Quest and `shasum -a 256` on the
+Mac produced the same hash. This verified package transfer. The earlier
+1× visual test used the USB-staged package. The APK requires no network
+permission for ADB transfer.
+
+### Hybrid viewer · Higher-resolution synthetic test data
+
+At the same physical size (336 × 264 × 512 mm), the Mac additionally
+generates 224 × 176 × 256 voxels (2×) and 448 × 352 × 512 voxels (4×).
+Shell geometry and movable VOI size remain fixed. The 15/15 host tests
+and separate 4× import test passed. The Android ARM64 build with local
+DCMTK sources, APK signature and verification of no network permission
+passed.
+
+After approval, the new APK was installed over Wi-Fi. The 2× package
+(about 20 MiB) arrived with a matching SHA-256 checksum. Quest extracted
+256 DICOM files and activated the package. The 1× package remains at
+`ct-hybrid-1x`. Cold start at 100% eye resolution reported `Status: ok`.
+The activity paused during startup. The user then confirmed smooth 2×
+rendering. At 72 Hz (13.89 ms per frame), GPU means in four 10 s windows
+were 0.84–2.56 ms. The peak was 15.37 ms, with three predicted frame
+gaps across the windows.
+
+The 4× package (155 MiB, 512 DICOM files) was transferred over Wi-Fi
+and passed SHA-256 comparison on Mac and Quest before extraction. It
+became active as `ct-hybrid`, with comparison packages at `ct-hybrid-1x`
+and `ct-hybrid-2x`. Cold start at 100% eye resolution reported
+`Status: ok`. The activity paused immediately after startup. The user
+reported a positive visual impression after putting on the headset.
+Logs confirm import of 448 × 352 × 512 voxels at 0.75 × 0.75 × 1.0 mm
+without reduction. The Vulkan volume texture used 180 MiB. At 72 Hz, GPU
+means in three 10 s windows were 10.45 / 11.90 / 13.29 ms, with a peak
+of 24.51 ms. The windows reported 58 / 42 / 34 predicted frame gaps.
+The 4× run repeatedly exceeded the 13.89 ms frame budget. The previously
+confirmed smooth 2× run remains the reference.
+
+## December 1, 2026 · Real CT data in the research viewer
+
+The local macOS and Meta Quest 3 research viewer may process real CT
+series anonymized in advance and approved for research. Real CT series
+and images generated from them stay local. Keep these data and patient
+information out of Codex, Git, logs and cloud services. The Quest app
+runs without network permission. Experimental tracking, registered
+overlays and intervention trials are restricted to phantoms. The viewer
+is for research only and must not inform patient decisions. [Project rules](../AGENTS.md) · [Requirements](REQUIREMENTS.md) · [Architecture](ARCHITECTURE.md)
+
+The approved real CT series serves as the reference for further local
+visual and performance checks. Automated regression tests continue using
+reproducible synthetic fixtures. For the first measurement the existing
+crop was copied into private storage on Quest and opened with the existing
+APK at volume factor 2 and 100% eye resolution. Import and upload
+completed. At 72 Hz, GPU means in the first three 10 s windows were
+2.21 / 5.13 / 5.84 ms, with a 16.88 ms peak and three predicted frame
+gaps in total. This measured the standalone volume viewer. Hybrid mode
+and the original grid need separate measurements.
+
+For the hybrid trial, `ct_hybrid` generated a coarse LPS shell and a
+factor 4 maximum-reduced volume from the same series on the Mac. The
+export with a new series ID was imported again locally. Verification
+confirmed that the shell and volume matched and checked every HU value
+in the exported grid. The package is in the ignored local build
+directory. The Quest app logs import and upload status and timings
+without DICOM geometry values.
+
+Host CTest with DCMTK passed 15/15. The ARM64 APK built successfully
+and passed signature and no-network-permission checks. The APK was
+installed on Quest, the package transferred to private app storage and
+selected as the active hybrid package. Cold start at 100% eye resolution
+reported `Status: ok`. The activity initially paused. The user then
+confirmed that the hybrid viewer worked well. In seven available 10 s
+windows at 72 Hz, GPU means were 0.58–2.27 ms, with a 3.12 ms peak.
+The runtime reported zero predicted frame gaps in those windows. The
+VOI position was not logged. [Local hybrid validation](VALIDATION.md#hybrid-viewer-with-a-local-research-series)
+
+The locally prepared factor 2 package uses the same shell geometry as
+the factor 4 run. Reimport checked series correspondence and the HU
+values of the finer grid. Host CTest passed 15/15. The ARM64 APK with a
+higher local hybrid file limit passed build, signature and package
+verification.
+
+The factor 2 APK was installed. The validated package was transferred
+over Wi-Fi to private Quest app storage and activated. The factor 4
+package remains separately in private storage. The factor 2 cold start
+at 100% eye resolution reported `Status: ok`. The user reported a
+positive visual impression. At 72 Hz, GPU means in three 10 s windows
+were 6.08 / 9.61 / 3.36 ms, with a peak of 12.78 ms. The runtime
+reported 13 / 3 / 0 predicted frame gaps. VOI position was not recorded.
+Head and VOI movements were not standardized for the factor 2 and 4
+runs.
+
+After a successful host export, the original-grid hybrid package was
+activated on Quest over Wi-Fi with the new APK. Factor 2 and factor 4
+remain separately available in private app storage. Cold start at
+100% eye resolution reported `Status: ok`. The user reported more
+stutter and limited VOI movement. GPU means in the first four 10 s
+windows at 72 Hz were 13.98–20.64 ms against a budget of 13.89 ms.
+Across five windows, the runtime reported 1,036 predicted frame gaps
+and a 59.76 ms GPU peak. Factor 2 was reactivated and cold-started at
+100% eye resolution. The original-grid package remains available
+separately for comparison.
+
+For comparison on the original grid, a geometrically centered box with
+target dimensions of 160 × 160 × 200 mm was exported. Reimport confirmed LPS placement and HU values. The shell
+geometry matches the factor 4 run. The CT window moves within the crop.
+Host CTest with DCMTK passed 15/15. Android ARM64 build, signature and
+no-network-permission checks passed.
+
+### Hybrid viewer · Wi-Fi repeat test at factor 2
+
+ADB used only the authorized Wi-Fi connection to Quest 3. A small synthetic
+text file was byte-identical after transfer back. The viewer used the factor
+2 hybrid package already staged on Quest. Cold start at 100% eye resolution
+reported `Status: ok`. The user reported a positive visual impression.
+
+At 72 Hz, GPU means in three 10 s windows of the restarted process were
+4.554 / 6.947 / 0.662 ms. Peak GPU time was 16.057 ms. The runtime
+reported 0 / 3 / 0 predicted frame gaps. Head and VOI movement were
+unrestricted for this run.
+
+For a throughput measurement, the Mac streamed 97 MiB (101,711,872 bytes)
+of incompressible synthetic random data over Wi-Fi ADB to the standard
+input of `sha256sum` on Quest. The SHA-256 hash matched the Mac result.
+The measured time of 8 s, recorded in whole seconds, corresponds to about
+12 MiB/s including ADB shell and hashing overhead on Quest.
+
+### Hybrid viewer · Grabbing the VOI with a controller
+
+Both Touch controllers can aim at the VOI, grab it with the side grip
+button and release it at a new position. Yellow marks a ray hit and green
+marks a held grab. Movement is bounded by the loaded CT grid. The right
+trigger with thumbsticks remains available as another control.
+
+Host CTest passed 6/6 without DCMTK and 15/15 with locally extracted
+DCMTK 3.7.0 and synthetic DICOM packages.
+
+The Android ARM64 build with `:app:assembleDebug --offline -PwithCtTrial=true`
+and locally patched DCMTK 3.7.0 succeeded. `android/verify_apk.py`
+confirmed package properties including the absence of
+`android.permission.INTERNET`. The new grab gesture still needs a Quest
+visual test. [Visual check](VALIDATION.md#synthetic-hybrid-viewer)
+
+### CT viewer · Aim rays, free rotation and HU preset
+
+Both Touch controllers show an aim ray. Holding both grip buttons
+rotates the CT freely around its center. When rotated relative to the
+table, the table and its occlusion are skipped. **RESET** restores the
+placement recorded on load, 1× zoom and the initial hybrid window.
+**VESSELS HU** hides voxels at or below 150 HU and the hybrid body shell.
+
+Host CTest passed 6/6 without DCMTK and 15/15 with DCMTK 3.7.0 and
+synthetic DICOM packages.
+
+The offline Android ARM64 build, package verification and APK signature
+check passed. `build/ct-trial/app-ct-hybrid-controls.apk` was installed on
+Quest. Cold start with a staged hybrid package and 100% render resolution
+succeeded. Visual verification of the rays, rotation, buttons and preset
+with the headset worn is pending. [Visual check](VALIDATION.md#rays-free-rotation-and-hu-presets)
+
+### CT viewer · Initial placement, skin and interior view
+
+**RESET** places the CT in front of the current head pose and restores
+zoom, orientation, hybrid window, skin visibility and HU mode. Left
+**X** with the right thumbstick raises or lowers the CT and table.
+Translation can pass through the head position. **SKIN ON / SKIN OFF**
+toggles the hybrid shell independently from the CT. When enabled, the
+shell fades as the head approaches and disappears within the body model
+for both eyes. Left **Y** cycles through three HU windows and returns to
+the initial display mode.
+
+Host CTest passed 6/6 without DCMTK and 15/15 with DCMTK 3.7.0 and
+synthetic DICOM packages.
+
+The offline Android ARM64 build, no-internet-permission check, signature
+verification and NDK offscreen-tool build passed. ADB installed
+`build/ct-trial/app-ct-hybrid-inside.apk` on Quest and launched it with
+`load_staged_hybrid=true` at 100% render resolution. ADB reported
+successful installation and launch. The controls, HU windows and
+interior view still need testing with the headset worn.
+[Visual check](VALIDATION.md#rays-free-rotation-and-hu-presets)
+
+### CT viewer · VOI ONLY and SOLID 300+ HU
+
+The hybrid viewer's **VOI ONLY** button presents the chosen crop upright,
+facing the viewer, at 1.5×. Left **Y** also offers **SOLID 300+ HU**, a
+shaded, opaque display at the first threshold hit.
+
+- Host CTest with DCMTK and synthetic data passed 15/15. The new tests cover
+  button hits, unchanged selection, upright orientation, scaling and
+  distance with a tilted and turned head pose.
+- Android ARM64 offline build, APK verification and signature check passed.
+  APK `build/ct-trial/app-ct-hybrid-voi-only.apk`.
+  SHA-256 `fab5cd2efe375846e2f7a2a33ad7a53503ae9f382f4d715dbd8e944cb3168a46`.
+- Shader validation and the ARM64 offscreen-test build
+  `ct_offscreen --verify-solid-vessels <shader-dir>` succeeded. GPU
+  threshold verification and the Quest visual check are pending.
+- Quest 3 USB ADB installation succeeded. Cold start with
+  `load_staged_hybrid=true` and `render_scale_percent=100` reported `Status: ok`.
+
+### CT viewer · Controller selection and direct reset
+
+The user reported that the CT was visible and movable but controllers
+could not select buttons. The revised OpenXR binding setup addresses
+that case. Previously one rejected binding could remove all aim and
+trigger bindings during startup. The viewer now retries each binding
+individually, retains accepted bindings and logs rejections. Right **B**
+places the CT in front of the current head pose without an aim ray.
+The left menu button also invokes **B RESET** when OpenXR passes it to
+the app. [Visual check](VALIDATION.md#rays-free-rotation-and-hu-presets)
+
+- Host CTest passed 6/6 without DCMTK and 15/15 with DCMTK 3.7.0 and
+  synthetic test data.
+- Android ARM64 offline build, package and signature checks, and
+  offscreen-tool build succeeded.
+  APK `build/ct-trial/app-ct-hybrid-controller-fix.apk`.
+  SHA-256 `f17d91ea90499b9c5981f91bcaeaa1a229d02a011562f69d60e9dfe2a2780234`.
+- Quest 3 USB installation reported `Success`. Hybrid cold start
+  reported `Status: ok` after 287 ms. Controller actions and the visual
+  behavior with the headset worn still need confirmation.
+
+### CT viewer · Upright VOI placement and SOFT 300+ HU
+
+**VOI ONLY** places the selected upright grid window at eye level and 1.5×
+scale. The frontmost boundary of the VOI box is 30 cm from the head along
+the horizontal viewing direction. The button hides the skin. The VOI
+outline and normal controls remain usable. **SOFT 300+ HU** gradually
+increases opacity above 300 HU and uses an HU color gradient with shading.
+[Visual check](VALIDATION.md#quest-visual-check-for-voi-only-and-soft-300-hu)
+
+- Host CTest passed 6/6 without DCMTK and 15/15 with DCMTK 3.7.0 and
+  synthetic test data.
+- Android ARM64 offline build, package and signature checks, offscreen build
+  and SPIR-V validation passed.
+  APK `build/ct-trial/app-ct-hybrid-voi-shortcut-soft-vessels.apk`.
+  SHA-256 `772780525c5e14470520aef0790369b40fe58a01df174bc28db93472e8d77fc9`.
+- Quest 3 USB installation succeeded. Hybrid cold start at full render
+  resolution reported `Status: ok` after 277 ms.
+- The GPU offscreen check and in-headset visual test are pending.
+
+### Smooth CT shell, HUD and idle state
+
+The Mac builds a closed shell from smoothed convex contours of the largest
+connected tissue region above −200 HU. This bridges air spaces that reach
+the CT grid boundary and may bridge large exterior indentations. A table
+connected to the body in the sampled data can affect the silhouette.
+`ct_hybrid --refresh-envelope <source-series> <hybrid-package> <factor>`
+checks series correspondence, geometry and HU before replacing
+`envelope.obj`. The DICOM files remain byte-identical.
+
+Clicking the right stick toggles the 3D HUD and its hit targets. When the
+OpenXR runtime reports user absence, the viewer pauses input and frame
+submission until the user returns. Quest Auto Sleep controls device sleep.
+The [hand controls design](HAND_CONTROLS.md) describes later operation
+without controllers.
+
+- Host CTest passed 6/6 without DCMTK and 16/16 with DCMTK and synthetic
+  data.
+- Android ARM64 offline build, package and signature checks passed.
+  APK `build/ct-trial/app-ct-hybrid-hud-sleep.apk`.
+- The smooth shell was generated in a local copy of the factor 2 package.
+  Series correspondence, geometry and HU were checked. File comparison
+  confirmed byte-identical DICOM files.
+- Quest 3 USB installation succeeded. The active shell was checked against
+  the expected factor 2 shell and replaced after transfer verification.
+  The previous shell remains in private app storage. Hybrid cold start
+  at full render resolution reported `Status: ok`.
+- The Quest visual check, HUD toggle and headset removal and rewear tests
+  are pending. [Validation](VALIDATION.md#smooth-envelope-hud-and-quest-idle)
+
+The [migration plan](ROADMAP.md#mac-preparation-and-local-quest-package-loading)
+describes the gradual shift of DICOM processing to the Mac. The existing
+Quest import remains available.
+
+## December 2, 2026 · API 37 CT viewer test build
+
+### Build with the standard Android SDK on the Mac
+
+- **Android build.** After platform 34 was removed, the standard SDK
+  contained only `platforms/android-37.0`. The offline build with OpenJDK
+  17.0.21.1 (ARM64), Gradle 9.3.1 and AGP 9.1.1 completed all 39 tasks in
+  28 seconds. Build cache and SDK download were disabled. DICOM import
+  and the CT trial were enabled. The SDK metadata format warning recurred
+  because the XML was version 4 and the parser supported up to version 3.
+- **APK verification.** `build/ct-trial/app-ct-api37-mac-sdk.apk` is
+  9,790,175 bytes. SHA-256
   `b3d39b663876751bde8830ee68b8a527dfb4eb9857ba11aef92d1ea3b134663d`.
-  Paket- und Signaturprüfung (APK Signature Scheme v2) waren erfolgreich.
-  Bestätigt wurden `0.3.0-ct-viewer`, ARM64, OpenXR-Loader, Shader,
-  immersiver Launcher, lokale Ordnerauswahl, fehlende Internetberechtigung
-  sowie `compileSdk 37`, `minSdk 32` und `targetSdk 34`.
-- **Quest 3 (Geräte-API 34):** Die USB-Installation meldete `Success`.
-  Der Kaltstart mit vorbereitetem Hybridpaket bei 100 Prozent der
-  empfohlenen Renderauflösung meldete `Status: ok` nach 296 ms.
-  Die stereoskopische Sichtprüfung im Headset steht aus.
+  Package and signature verification (APK Signature Scheme v2) passed.
+  Verification covered `0.3.0-ct-viewer`, ARM64, the OpenXR loader,
+  shaders, immersive launcher, local folder selection, no internet
+  permission and `compileSdk 37`, `minSdk 32` and `targetSdk 34`.
+- **Quest 3 (device API 34).** USB installation reported `Success`.
+  Cold start with a staged hybrid package at 100% recommended render
+  resolution reported `Status: ok` after 296 ms. Stereo viewing in the
+  headset still needs verification.
 
-### Vorheriger isolierter Build
+### Earlier isolated build
 
-- **Android-Build:** Ein frischer Build mit OpenJDK 17.0.21.1 (ARM64),
-  Gradle 9.3.1, AGP 9.1.1, Build Tools 36.0.0, NDK 27.0.12077973 und
-  CMake 3.22.1 führte 39 Aufgaben in 1:01 Minuten aus. Der Build-Cache
-  war deaktiviert. Gradle verwendete
-  `platforms/android-37.0/android.jar` und `glslc` aus dem gepinnten NDK.
-  Das Test-SDK enthielt nach dem Build ausschließlich Plattform 37.0.
-  AGP meldete eine Warnung zum SDK-Metadatenformat (XML-Version 4,
-  Parser unterstützt bis Version 3).
-- **APK-Prüfung:** `build/ct-trial/app-ct-api37.apk` hat 9.790.175 Byte.
-  SHA-256: `dce4481b37f7542672114d3a88cec1e05995148f6d88ad5ed53a1fd8ad28415a`.
-  Die Signaturprüfung bestätigte APK Signature Scheme v2. Der APK-Prüfer
-  bestätigte ARM64-ELF, OpenXR-Loader, sechs SPIR-V-Assets, immersiven
-  Launcher, Broker- und Dateidialog-Abfragen sowie das Fehlen der
-  Internetberechtigung. Das APK meldete `0.3.0-ct-viewer`,
-  `compileSdk 37`, `minSdk 32` und `targetSdk 34`. Die native
-  Konfiguration bestätigte CT-Trial und DICOM-Import.
+- **Android build.** A fresh build with OpenJDK 17.0.21.1 (ARM64),
+  Gradle 9.3.1, AGP 9.1.1, Build Tools 36.0.0, NDK 27.0.12077973 and
+  CMake 3.22.1 completed 39 tasks in 1:01. Build caching was disabled.
+  Gradle used `platforms/android-37.0/android.jar` and `glslc` from the
+  pinned NDK. The test SDK contained only platform 37.0 after the build.
+  AGP warned that the SDK metadata was XML version 4 and the parser
+  supported up to version 3.
+- **APK verification.** `build/ct-trial/app-ct-api37.apk` is 9,790,175
+  bytes. SHA-256
+  `dce4481b37f7542672114d3a88cec1e05995148f6d88ad5ed53a1fd8ad28415a`.
+  Signature verification confirmed APK Signature Scheme v2. The APK
+  checker verified ARM64 ELF, the OpenXR loader, six SPIR-V assets,
+  immersive launcher, broker and file picker queries and the absence of
+  internet permission. The APK reported `0.3.0-ct-viewer`, `compileSdk 37`,
+  `minSdk 32` and `targetSdk 34`. The native configuration confirmed
+  the CT trial and DICOM import.
 
-### Isolierten Android-Build reproduzieren
+### Reproduce the isolated Android build
 
-Vom Projektstamm aus ausführen. Die [Android-Anleitung](../android/README.md)
-nennt die benötigten SDK-Pakete und die Java-Konfiguration. Der Test
-verwendet DCMTK 3.7.0 aus einem bereits entpackten lokalen Quellbaum.
-Beim isolierten Test war Plattform 34 im regulären SDK noch installiert.
+Run from the repository root. The [Android guide](../android/README.md)
+lists required SDK packages and Java configuration. This test uses
+DCMTK 3.7.0 from an already extracted local source tree. Platform 34 was
+still installed in the standard SDK during the isolated test.
 
 ```bash
 export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 installed_sdk="$HOME/Library/Android/sdk"
 dcmtk_source="$PWD/build/voi-grab-deps/dcmtk-3.7.0"
-test_root=$(mktemp -d /tmp/livernavxr-api37.XXXXXX)
+test_root=$(mktemp -d /tmp/dicomnavxr-api37.XXXXXX)
 test_sdk="$test_root/sdk"
 test_project="$test_root/source/android"
 mkdir -p "$test_root/source" "$test_sdk/platforms" "$test_sdk/build-tools" \
@@ -1205,93 +1155,92 @@ python3 android/verify_apk.py "$apk" --apkanalyzer "$apkanalyzer"
 "$apkanalyzer" manifest target-sdk "$apk"
 ```
 
-## M3 · Handsteuerung für Quest 3 am 2. Dezember 2026
+## M3 · Quest 3 hand controls on December 2, 2026
 
-Der Viewer unterstützt Strahl und Pinch mit beiden Händen für den DICOM-Import
-und die HUD-Bedienung. VOI-Zug, Zweihanddrehung, Einhand-Drehschritte,
-Szenenversatz, Zoom und das erneute Öffnen des HUD sind in der
-[Bedienungsanleitung](HAND_CONTROLS.md) beschrieben.
+The viewer supports aim rays and pinches from both hands for DICOM import
+and HUD input. The [controls guide](HAND_CONTROLS.md) covers VOI dragging,
+two-handed rotation, one-handed rotation steps, scene translation, zoom
+and reopening the HUD.
 
-- **Host:** `cmake --build build/voi-grab-host -j 8` und
-  `ctest --test-dir build/voi-grab-host --output-on-failure -j 8` liefen
-  erfolgreich. 17/17 Tests bestanden, einschließlich Hand-HUD-Treffern,
-  einmaliger Pinch-Auslösung, VOI-Rastergrenze, Poseverlust im Griff,
-  Zweihanddrehung, Szenenversatz und HUD-Wiedereinblendung mit synthetischen Posen.
-- **Android:** Der abschließende SDK-37-Build und die APK-Prüfung waren
-  erfolgreich. `build/ct-trial/app-ct-hands.apk` enthält den nativen
-  ARM64-Build, eine v2-Signatur und die Handtracking-Deklarationen. Das
-  APK hat keine Internetberechtigung. SHA-256
+- **Host.** `cmake --build build/voi-grab-host -j 8` and
+  `ctest --test-dir build/voi-grab-host --output-on-failure -j 8` succeeded.
+  All 17 tests passed, including synthetic-pose tests of hand HUD hits,
+  single pinch activation, VOI grid bounds, pose loss during a grab,
+  two-handed rotation, scene translation and restoring HUD visibility.
+- **Android.** The final SDK 37 build and APK verification succeeded.
+  `build/ct-trial/app-ct-hands.apk` includes the native ARM64 build,
+  a v2 signature and hand-tracking declarations. The APK has no internet
+  permission. SHA-256
   `b7439b5613593037cc7ac1ad9abd55f796dec192a990d0afc19943c12048d911`.
-- **Quest 3:** Die USB-Installation des APK meldete `Success`. Android
-  bestätigte den Kaltstart mit vorbereitetem Hybridpaket bei 100 Prozent
-  Renderauflösung (`Status: ok`, 282 ms). Die Bedienabnahme mit getragenem
-  Headset steht aus. Die vorgesehenen Prüffälle stehen in der
-  [Bedienungsanleitung](HAND_CONTROLS.md).
+- **Quest 3.** USB installation reported `Success`. Android confirmed cold
+  start with a staged hybrid package at 100% render resolution
+  (`Status: ok`, 282 ms). Interaction acceptance with the headset worn is
+  pending. The [controls guide](HAND_CONTROLS.md) lists the planned tests.
 
-### Erweiterte Handgesten
+### Extended hand gestures
 
-Die offene linke Hand zeigt nach 350 ms das Handgelenk-Menü. Der rechte
-Zeigefinger-Pinch wählt Einträge. Weitere Finger wählen HU-Presets direkt.
-Der Zweihandgriff dreht, verschiebt und zoomt anhand der Handposen. Die
-[Bedienungsanleitung](HAND_CONTROLS.md) beschreibt alle Belegungen.
+The open left hand reveals the wrist menu after 350 ms. The right
+index-finger pinch selects an entry. Other fingers select HU presets
+directly. A two-handed grab rotates, translates and zooms from the hand
+poses. The [controls guide](HAND_CONTROLS.md) lists all gestures.
 
-- **Host:** 17/17 CTests bestanden, einschließlich der erweiterten Tests
-  für Handgelenk-Menü, Preset-Pinches und Zweihandbewegung.
-- **Android:** Offline-Build mit SDK 37 erfolgreich. ARM64, APK-Signatur
-  v2 und fehlende Internetberechtigung geprüft. Testpaket
+- **Host.** All 17 CTests passed, including extended tests of the wrist
+  menu, preset pinches and two-handed movement.
+- **Android.** The offline SDK 37 build succeeded. ARM64, APK signature
+  v2 and the absence of internet permission were verified. Test APK
   `build/ct-trial/app-ct-advanced-hands.apk`, SHA-256
   `1ee4c6b94eb42726f366cce5670e55b191581071839358d3522847c380894965`.
-- **Quest 3:** USB-Installation erfolgreich. Android bestätigte den Kaltstart
-  mit dem lokalen Hybridpaket bei 100 Prozent Renderauflösung (`Status: ok`,
-  271 ms). Der Nutzer bewertete die Handsteuerung im Headset insgesamt positiv.
-  Ergebnisse zu einzelnen Gesten wurden bei diesem Test nicht erfasst.
+- **Quest 3.** USB installation succeeded. Android confirmed cold start
+  with the local hybrid package at 100% render resolution
+  (`Status: ok`, 271 ms). The user reported a positive overall experience
+  with hand controls in the headset. Individual gesture results were not
+  recorded in this test.
 
-## M3 · Lokales CT-Paket vom Mac
+## M3 · Local CT package from the Mac
 
-Der Mac-Export `ct_package` erzeugt `.lvrct`-Pakete aus einer strikt
-validierten lokalen CT-Serie. Der Paketpfad unterstützt einen halb offenen
-Voxel-ROI, die native Auflösung oder Maximum-Reduktion und die optionale
-Körperhülle der vollständigen Serie. Der [Formataufbau](ARCHITECTURE.md#lokales-ct-paket-vom-mac)
-beschreibt die Felder und die CRC-32-Prüfung.
+The Mac exporter `ct_package` creates `.lvrct` packages from a strictly
+validated local CT series. The package path supports a half-open voxel ROI,
+native resolution or maximum reduction, and an optional body shell from
+the full series. The [package format](ARCHITECTURE.md#local-ct-package-from-the-mac)
+describes the fields and CRC-32 check.
 
-- **Host.** Mit DCMTK bestanden 19/19 CTests. Der Exporttest prüft an einer
-  synthetischen Serie das Float32-Vorschauraster, die unveränderten HU des
-  nativen Ausschnitts, Maximum-Bins, die Hüllenlage, Ablehnung ungültiger
-  DICOM-Geometrie und beschädigter Pakete. Der eigenständige Paketleser
-  bestand den Rundlauf einschließlich signierter HU und Hüllenkoordinaten.
-  Mit `LIVERNAV_ENABLE_DICOM=OFF` bestanden 8/8 CTests.
-- **Android.** Die ARM64-Builds mit Android-SDK 37 bestanden mit und ohne
-  DCMTK. Die APK mit DICOM-Import liegt unter
-  `build/ct-trial/app-ct-companion.apk`. APK-Signatur v2 und das Manifest
-  ohne Internetberechtigung sind geprüft.
-- **MLX_DCM.** Der Produktionsbuild und der Import mit Metal im lokalen
-  Forschungsprofil waren erfolgreich. Der Test der Übergabe verwendete
-  den tatsächlichen Mac-Exporter und simuliertes ADB.
-- **Quest 3.** Geräteprüfungen für USB, WLAN, Offline-Kaltstart,
-  Wiederherstellung, stereoskopische Darstellung und Leistung stehen aus.
+- **Host.** All 19 CTests with DCMTK passed. The export test uses a
+  synthetic series to check the Float32 preview grid, unchanged HU in the
+  native crop, maximum bins, shell placement, and rejection of invalid DICOM
+  geometry and corrupted packages. The standalone package reader passed
+  round-trip testing with signed HU and shell coordinates. All eight CTests
+  with `DICOMNAV_ENABLE_DICOM=OFF` passed.
+- **Android.** ARM64 builds with Android SDK 37 passed with and without
+  DCMTK. The APK with DICOM import is `build/ct-trial/app-ct-companion.apk`.
+  APK Signature Scheme v2 and the absence of internet permission in the
+  manifest were verified.
+- **MLX_DCM.** The production build and Metal import in the local research
+  profile succeeded. The handoff test used the actual Mac exporter and
+  simulated ADB.
+- **Quest 3.** Device testing was pending for USB, Wi-Fi, offline cold
+  start, recovery, stereo display and performance.
 
-MLX_DCM im Nachbarrepository mit `./start.sh` starten und die übliche
-Oberfläche unter `http://127.0.0.1:5173` öffnen. **An Quest senden**
-befindet sich in der vorhandenen 3D-Ansicht. Der separate Forschungsstarter
-und die Abfrage zur Datenkategorie wurden entfernt. Der Standardstart ist
-lokal gebunden. Im expliziten LAN-Betrieb ist der Quest-Export deaktiviert.
+Start MLX_DCM in the neighboring repository with `./start.sh` and open
+its usual interface at `http://127.0.0.1:5173`. **Send to Quest** is in the
+existing 3D view. The separate research launcher and data category prompt
+were removed. The default launch binds to the local machine. Quest export
+is disabled in explicit LAN mode.
 
-Der Produktionsbuild und der synthetische Test über den normalen
-MLX_DCM-Upload bestanden. Zwei Anfragen mit 100 und 20 Schichten lieferten
-vollständige 120 Schichten im Viewer und in der Quest-Paketvorschau.
-Der Test bestätigte auch, dass die Quest-Route einen fremden Origin ablehnt.
+The production build and synthetic test through the regular MLX_DCM upload
+passed. Two requests with 100 and 20 slices supplied all 120 slices to the
+viewer and Quest package preview. The test also confirmed that the Quest
+route rejects a foreign origin.
 
-Der paketbasierte Companion-Build ohne DICOM-Dateiauswahl
-(`build/ct-trial/app-ct-companion-package-only.apk`) wurde per USB auf der
-Quest 3 installiert. Android bestätigte den Kaltstart mit `Status: ok`
-(326 ms). Die normale MLX_DCM-API übertrug eine synthetische Serie mit
-120 Schichten und Faktor 2 per USB und bestätigte die Prüfsumme auf dem
-Gerät. Das synthetische Paket wurde nach der Übertragungsprüfung vor der
-Aktivierung entfernt. Die Bedienoberfläche des Quest-Dialogs ist englisch.
-**Send** lässt sich direkt auslösen und wählt bei genau einer autorisierten
-Quest dieses Gerät voraus. Die Paketvorschau ist optional. Ein zweiter Test
-übertrug einen synthetischen Ausschnitt ohne vorherige Vorschau und
-bestätigte die SHA-256-Prüfsumme auf der Quest.
+The package-based companion build without DICOM file selection
+(`build/ct-trial/app-ct-companion-package-only.apk`) was installed on
+Quest 3 by USB. Android confirmed cold start with `Status: ok` (326 ms).
+The normal MLX_DCM API transferred a synthetic, 120-slice factor 2 series
+over USB and verified the checksum on the device. The synthetic package
+was removed after transfer verification and before activation. The Quest
+dialog is in English. **Send** can be used immediately and preselects
+the device when exactly one Quest is authorized. Package preview is
+optional. A second test transferred a synthetic crop without preview
+and verified the SHA-256 checksum on Quest.
 
 ### Fractional HU in Quest packages
 

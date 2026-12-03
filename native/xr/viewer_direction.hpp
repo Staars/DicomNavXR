@@ -9,7 +9,7 @@
 #include <limits>
 #include <optional>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct DirectionArrowSpace {};
 
@@ -185,4 +185,4 @@ inline std::optional<Transform<HeadSpace, DirectionArrowSpace>> viewerDirectionA
     }};
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

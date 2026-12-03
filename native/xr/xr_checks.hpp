@@ -15,9 +15,9 @@
 #include <stdexcept>
 #include <string>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
-inline constexpr char logTag[] = "LiverNavXR";
+inline constexpr char logTag[] = "DicomNavXR";
 
 inline std::string xrError(XrInstance instance, XrResult result) {
     char name[XR_MAX_RESULT_STRING_SIZE]{};
@@ -50,4 +50,4 @@ inline void checkVk(VkResult result, const char* operation) {
     }
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

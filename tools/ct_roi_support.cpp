@@ -19,7 +19,7 @@
 #include <utility>
 #include <uuid/uuid.h>
 
-namespace liver::roi {
+namespace dicomnav::roi {
 namespace {
 
 namespace fs = std::filesystem;
@@ -166,7 +166,7 @@ bool matches_exported_crop(const DicomVolume& source, VoxelBox box, const DicomV
     return true;
 }
 
-std::string write_crop(const fs::path& directory, const liver::DicomVolume& source, VoxelBox box,
+std::string write_crop(const fs::path& directory, const dicomnav::DicomVolume& source, VoxelBox box,
                        const char* derivation_description) {
     const auto& [first, size] = box;
     const auto& geometry = source.geometry;
@@ -192,7 +192,7 @@ std::string write_crop(const fs::path& directory, const liver::DicomVolume& sour
         const std::pair<DcmTagKey, const char*> text_attributes[]{
             {DCM_SOPClassUID, UID_CTImageStorage}, {DCM_SOPInstanceUID, instance_uid.c_str()},
             {DCM_ImageType, "DERIVED\\SECONDARY\\AXIAL"}, {DCM_Modality, "CT"},
-            {DCM_Manufacturer, "LiverNavXR"}, {DCM_DerivationDescription, derivation_description},
+            {DCM_Manufacturer, "DicomNavXR"}, {DCM_DerivationDescription, derivation_description},
             {DCM_StudyInstanceUID, study.c_str()}, {DCM_SeriesInstanceUID, series.c_str()},
             {DCM_FrameOfReferenceUID, frame.c_str()}, {DCM_SeriesNumber, "1"},
             {DCM_InstanceNumber, instance_number.c_str()}, {DCM_StudyID, ""},
@@ -230,9 +230,9 @@ std::string write_crop(const fs::path& directory, const liver::DicomVolume& sour
     return series;
 }
 
-void write_verified_envelope(const fs::path& path, const livernav::xr::HybridEnvelope& surface,
-                             const livernav::xr::HybridEnvelope& descriptor, const DicomSeriesGeometry& geometry) {
-    using namespace livernav::xr;
+void write_verified_envelope(const fs::path& path, const dicomnav::xr::HybridEnvelope& surface,
+                             const dicomnav::xr::HybridEnvelope& descriptor, const DicomSeriesGeometry& geometry) {
+    using namespace dicomnav::xr;
     {
         std::ofstream out(path);
         out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -304,8 +304,8 @@ DicomSeriesGeometry export_crop(const fs::path& directory, const DicomVolume& so
 }
 
 void export_hybrid(const fs::path& directory, const DicomVolume& source,
-                   const livernav::xr::HybridEnvelope& envelope, bool reduced, std::optional<VoxelBox> crop) {
-    using namespace livernav::xr;
+                   const dicomnav::xr::HybridEnvelope& envelope, bool reduced, std::optional<VoxelBox> crop) {
+    using namespace dicomnav::xr;
     constexpr std::size_t maxSlices = 1024;
     constexpr std::uintmax_t maxDicomBytes = 160 * 1024 * 1024;
     const auto sourceSize = source.geometry.dimensions;
@@ -343,9 +343,9 @@ void export_hybrid(const fs::path& directory, const DicomVolume& source,
 }
 
 void refresh_hybrid_envelope(const fs::path& directory, const DicomVolume& source,
-                             const livernav::xr::HybridEnvelope& envelope, bool reduced) {
+                             const dicomnav::xr::HybridEnvelope& envelope, bool reduced) {
     const auto current = directory / "envelope.obj";
-    const auto descriptor = livernav::xr::readHybridEnvelope(current);
+    const auto descriptor = dicomnav::xr::readHybridEnvelope(current);
     if (descriptor.synthetic) {
         throw std::runtime_error("Envelope refresh requires a package prepared by ct_hybrid.");
     }
@@ -374,4 +374,4 @@ void refresh_hybrid_envelope(const fs::path& directory, const DicomVolume& sourc
     fs::rename(replacement, current);
 }
 
-}  // namespace liver::roi
+}  // namespace dicomnav::roi

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-namespace liver {
+namespace dicomnav {
 
 struct PhantomMillimeters {
     float x;
@@ -103,4 +103,4 @@ inline bool fill_phantom_slice(const PhantomGeometry& geometry, std::uint32_t z,
     return true;
 }
 
-}  // namespace liver
+}  // namespace dicomnav

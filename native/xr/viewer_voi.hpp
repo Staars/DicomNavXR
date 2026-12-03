@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct VoiBounds {
     std::array<float, 4> minimum{};
@@ -204,7 +204,7 @@ private:
     std::optional<HeldVoi> held_;
 };
 
-inline ViewerVoi makeViewerVoi(liver::Extent3u dimensions, const std::array<float, 4>& extentMetres) {
+inline ViewerVoi makeViewerVoi(dicomnav::Extent3u dimensions, const std::array<float, 4>& extentMetres) {
     constexpr float sizeMetres = 0.12f;
     // This initial view covers the middle branch of the synthetic hybrid fixture.
     constexpr std::array initialCenter{0.36f, 0.55f, 0.60f};
@@ -220,8 +220,8 @@ inline ViewerVoi makeViewerVoi(liver::Extent3u dimensions, const std::array<floa
     return window;
 }
 
-inline std::array<float, 3> envelopePointInVolume(liver::DicomLpsMillimeters point,
-                                                 const liver::DicomSeriesGeometry& geometry,
+inline std::array<float, 3> envelopePointInVolume(dicomnav::DicomLpsMillimeters point,
+                                                 const dicomnav::DicomSeriesGeometry& geometry,
                                                  const std::optional<HybridSourceCrop>& crop = {}) {
     const auto& first = geometry.first_voxel_center;
     const auto last = geometry.voxel_center_mm(geometry.dimensions.x - 1, geometry.dimensions.y - 1,
@@ -235,7 +235,7 @@ inline std::array<float, 3> envelopePointInVolume(liver::DicomLpsMillimeters poi
     const auto [width, height, depth] = geometry.dimensions;
     const std::array dimensions{width, height, depth};
     const auto [nx, ny, nz] = crop ? crop->sourceDimensions : geometry.dimensions;
-    const auto [x, y, z] = crop ? crop->firstVoxel : liver::Extent3u{};
+    const auto [x, y, z] = crop ? crop->firstVoxel : dicomnav::Extent3u{};
     const auto [rx, ry, rz] = crop && crop->retainedDimensions ? *crop->retainedDimensions : geometry.dimensions;
     const std::array sourceDimensions{nx, ny, nz};
     const std::array firstIndex{x, y, z};
@@ -261,4 +261,4 @@ inline std::array<float, 3> envelopePointInVolume(liver::DicomLpsMillimeters poi
     return metres;
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

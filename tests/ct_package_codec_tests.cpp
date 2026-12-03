@@ -6,11 +6,11 @@
 
 namespace {
 
-bool check_package(const std::filesystem::path& path, liver::DicomHuTransform transform) {
-    const liver::DicomSeriesGeometry source{
+bool check_package(const std::filesystem::path& path, dicomnav::DicomHuTransform transform) {
+    const dicomnav::DicomSeriesGeometry source{
         {9, 11, 6}, {0.5, 0.75, 2.0}, {30.0, -80.0, 12.5},
         {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
-    const liver::CtVoxelBox crop{{1, 2, 1}, {6, 9, 6}};
+    const dicomnav::CtVoxelBox crop{{1, 2, 1}, {6, 9, 6}};
     std::vector<std::int16_t> hu(3 * 4 * 3);
     for (std::size_t i = 0; i < hu.size(); ++i) {
         hu[i] = static_cast<std::int16_t>(i) - 17;
@@ -18,13 +18,13 @@ bool check_package(const std::filesystem::path& path, liver::DicomHuTransform tr
     hu.front() = INT16_MIN;
     hu.back() = INT16_MAX;
 
-    const livernav::xr::HybridEnvelope envelope{
+    const dicomnav::xr::HybridEnvelope envelope{
         .vertices = {source.voxel_center_mm(0, 0, 0), source.voxel_center_mm(8, 0, 0),
                      source.voxel_center_mm(0, 10, 0), source.voxel_center_mm(0, 0, 5)},
         .triangles = {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}}};
-    liver::write_ct_package(path, source, crop, 2, hu, envelope, transform);
+    dicomnav::write_ct_package(path, source, crop, 2, hu, envelope, transform);
     std::size_t read_bytes{};
-    const auto packet = liver::read_ct_package(path, [&](auto read, auto total) {
+    const auto packet = dicomnav::read_ct_package(path, [&](auto read, auto total) {
         if (read > read_bytes && read <= total && total == hu.size() * sizeof(std::int16_t)) {
             read_bytes = read;
         }
@@ -44,7 +44,7 @@ bool check_package(const std::filesystem::path& path, liver::DicomHuTransform tr
     }
 
     // The full skin still uses the center of the original voxel crop after reduction.
-    const auto point = livernav::xr::envelopePointInVolume(received.vertices.front(), g, received.crop);
+    const auto point = dicomnav::xr::envelopePointInVolume(received.vertices.front(), g, received.crop);
     return std::abs(point[0] + 0.0015f) < 1e-8f && std::abs(point[1] + 0.00375f) < 1e-8f &&
            std::abs(point[2] + 0.006f) < 1e-8f;
 }

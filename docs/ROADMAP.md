@@ -1,157 +1,190 @@
-# Implementierungsplan
+# Implementation roadmap
 
-Der [geprüfte Ausgangsstand](STATUS.md) ist dokumentiert. Meilenstein 1 ist zur Implementierung freigegeben. Danach Zwischenbericht und Abnahme, bevor Volumenrendering beginnt.
+The [verified starting point](STATUS.md) is documented. Milestone 1 is approved for implementation. Report interim results and complete its acceptance checks before starting volume rendering.
 
-## M1 · Native Quest-App mit Stereo-Testszene
+## M1 · Native Quest app with a stereo test scene
 
-| Arbeitspaket | Umsetzung und Abnahme |
+| Work package | Implementation and acceptance |
 | --- | --- |
-| 1. Toolchain und APK | SDK-Pfad klären und kompatible Toolchain pinnen. Der Build pinnt AGP 8.9.2, Gradle 8.11.1, NDK 27.0.12077973 und die Android-SDK-Werte 32/34/34 für minSdk, targetSdk und compileSdk. Als Build-JDK ist Version 17 vorgesehen. NDK, SDK und die gewählte CMake-Version lokal und im dokumentierten Build verifizieren. Gradle-Wrapper mit Prüfsumme und CMake-NDK-Projekt für `arm64-v8a` erstellen. Debug-APK reproduzierbar bauen und ABI und OpenXR-Loader in der APK prüfen. Im zusammengeführten Manifest den Launcher-Einstieg mit `com.oculus.intent.category.VR`, die Zuordnung zwischen NativeActivity und enthaltener Bibliothek, die Runtime- und Broker-Abfragen des gewählten Loaders sowie das Fehlen von `android.permission.INTERNET` prüfen. |
-| 2. OpenXR und Vulkan | Android-Lifecycle mit NativeActivity untersuchen und bei Bedarf eine kleine Android-Brücke ergänzen. Android-Loader vor der Instanzerstellung initialisieren und die erforderliche Android-Instanzkonfiguration anhand des gepinnten Loaders prüfen. Extensions und Vulkan-Anforderungen abfragen und die Grafikbindung über `XR_KHR_vulkan_enable2` herstellen. Referenzraum, Stereo-View-Konfiguration und Swapchains aus Runtime-Angaben erzeugen. Bei fehlenden Pflichtfunktionen oder einem Startfehler eine verständliche Diagnose für den Nutzer anzeigen und technische Details protokollieren. |
-| 3. Stereo-Testgeometrie | Asymmetrische 3D-Geometrie pro Auge mit dessen Pose und Projektionsdaten zeichnen. Frame-Loop mit `xrWaitFrame`, `xrBeginFrame`, `xrEndFrame` und synchronisierter Swapchain-Nutzung. `shouldRender`, ungültige Views, Session-Wechsel und Ressourcenabbau behandeln. Als Einstieg je Auge rendern und Multiview später anhand gemessener Kosten bewerten. |
-| 4. Optionales Passthrough | `XR_FB_passthrough` und Systemunterstützung abfragen. Auf Quest `XR_ENVIRONMENT_BLEND_MODE_OPAQUE` nach Runtime-Abfrage verwenden. Die Transparenz für den Passthrough-Untergrund über das Quellalpha der Projektionsschicht steuern. Bei fehlender Unterstützung, Initialisierungsfehler oder einem gemeldeten Laufzeitfehler mit nicht verfügbarem Passthrough zur opaken Stereoszene wechseln und die Ursache protokollieren. Einen expliziten Testschalter für den opaken Pfad vorsehen. |
-| 5. Verifikation | Host-CTest und Android-Build separat protokollieren. Build- und ADB-Befehle mit tatsächlichen Paket- und Activity-Namen dokumentieren. Nach gesonderter Installationsfreigabe auf Quest 3 den immersiven Kaltstart über den Launcher bis zum ersten sichtbaren Stereoframe, den sichtbaren Forschungsstatus, Stereo-Parallaxe und Blickbewegung, Hintergrund/Vordergrund, Beenden und Neustart sowie Passthrough und den per Testschalter erzwungenen VR-Fallback prüfen. Einen Passthrough-Ausfall nach erfolgreichem Start durch ein reproduzierbares Laufzeitereignis oder gezielte Fehlersimulation prüfen und die Testart protokollieren. Horizon-OS-Version, Runtime, Extensions und bereinigte Logs erfassen. M1-Geräteabnahme setzt tatsächlich durchgeführte Quest-Tests voraus. |
+| 1. Toolchain and APK | Find the SDK path and pin a compatible toolchain. The build pins AGP 8.9.2, Gradle 8.11.1, NDK 27.0.12077973 and Android SDK values 32/34/34 for minSdk, targetSdk and compileSdk. Build with JDK 17. Verify the NDK, SDK and selected CMake version locally and in the documented build. Create a checksummed Gradle wrapper and a CMake NDK project for `arm64-v8a`. Build the debug APK reproducibly and verify the ABI and OpenXR loader in the APK. In the merged manifest, verify the launcher entry with `com.oculus.intent.category.VR`, the NativeActivity mapping to the included library, the selected loader's runtime and broker queries, and the absence of `android.permission.INTERNET`. |
+| 2. OpenXR and Vulkan | Investigate Android lifecycle handling with NativeActivity and add a small Android bridge if needed. Initialize the Android loader before creating the instance and verify Android instance configuration against the pinned loader. Query extensions and Vulkan requirements and establish the graphics binding through `XR_KHR_vulkan_enable2`. Create reference space, stereo view configuration and swapchains using runtime data. Show a clear diagnostic when required features are missing or startup fails and log technical details. |
+| 3. Stereo test geometry | Draw asymmetric 3D geometry for each eye using its pose and projection data. Use `xrWaitFrame`, `xrBeginFrame` and `xrEndFrame` with synchronized swapchain access. Handle `shouldRender`, invalid views, session transitions and teardown. Start with per-eye rendering and evaluate multiview later against measured costs. |
+| 4. Optional passthrough | Query `XR_FB_passthrough` and system support. Use `XR_ENVIRONMENT_BLEND_MODE_OPAQUE` on Quest after querying the runtime. Control passthrough background transparency with the projection layer's source alpha. Switch to the opaque stereo scene and log the cause if support is absent, initialization fails or a runtime error reports passthrough unavailable. Provide a test switch for the opaque path. |
+| 5. Verification | Record host CTest and the Android build separately. Document build and ADB commands with the actual package and activity names. After separate approval to install on Quest 3, test immersive cold start from the launcher to the first visible stereo frame, visible research status, stereo parallax and head motion, background and foreground transitions, exit and restart, passthrough, and the VR fallback forced by a test switch. Test passthrough failure after successful startup through a reproducible runtime event or targeted simulation and record which method was used. Record Horizon OS version, runtime, extensions and sanitized logs. M1 device acceptance requires running the Quest tests. |
 
-### Quellen und Entscheidungen für M1
+### M1 sources and decisions
 
-- Gradle/AGP und NDK anhand der offiziellen Kompatibilitätstabelle auswählen. Vor dem ersten Build sämtliche Pins einschließlich OpenXR-Loader und Shader-Compiler mit Quellen und Lizenzen festhalten. [Android Gradle Plugin 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes)
-- Khronos `hello_xr` als Referenz für Android-Lader, Grafikbindung und Frame-Lifecycle verwenden. Meta `XrPassthrough` für Layer und Runtime-Verhalten heranziehen. Manifest und Runtime-Erkennung anhand der Meta-Vorgaben und der Khronos-Loaderdokumentation prüfen. Installierte Horizon-OS-Version und Extensions bleiben bis zur Geräteprüfung offen. [Khronos OpenXR SDK Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) · [Meta OpenXR Support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/) · [Meta OpenXR Samples](https://developers.meta.com/vr/documentation/native/native-openxr-sdk-sample/) · [Meta-Manifestvorgaben](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) · [Khronos-Loaderdokumentation](https://github.com/KhronosGroup/OpenXR-SDK-Source/blob/main/specification/loader/runtime.adoc) · [OpenXR-Spezifikation](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html)
+- Use the official compatibility table to select Gradle, AGP and the NDK. Before the first build, record all pins, including the OpenXR loader and shader compiler, with sources and licenses. [Android Gradle Plugin 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes)
+- Use Khronos `hello_xr` as a reference for the Android loader, graphics binding and frame lifecycle. Use Meta's `XrPassthrough` for layer and runtime behavior. Check the manifest and runtime discovery against Meta's requirements and the Khronos loader documentation. Verify the installed Horizon OS version and extensions on the headset. [Khronos OpenXR SDK Source](https://github.com/KhronosGroup/OpenXR-SDK-Source) · [Meta OpenXR support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/) · [Meta OpenXR samples](https://developers.meta.com/vr/documentation/native/native-openxr-sdk-sample/) · [Meta manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) · [Khronos loader documentation](https://github.com/KhronosGroup/OpenXR-SDK-Source/blob/main/specification/loader/runtime.adoc) · [OpenXR specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html)
 
-### Geplanter Toolchain-Test · Android 17 (API 37.0)
+### Planned toolchain test · Android 17 (API 37.0)
 
-Ziel ist ein reproduzierbarer Quest-Build mit der bereits installierten SDK-Plattform 37.0. Damit ließen sich auf diesem Mac rund 126 MiB durch Entfernen der Plattform 34 freigeben. Der Versuch beginnt mit `compileSdk 37`, `minSdk 32` und `targetSdk 34`. Die beiden letzten Werte steuern Gerätekompatibilität und Laufzeitverhalten und erfordern beim Bauen mit API 37 keine separat installierte Plattform 34. Eine spätere Anhebung auf `targetSdk 37` bekommt einen eigenen Verhaltenstest. [Android-17-SDK einrichten](https://developer.android.com/about/versions/17/setup-sdk)
+The goal is a reproducible Quest build with the installed SDK platform 37.0. Removing platform 34 could then free about 126 MiB on this Mac. The trial starts with `compileSdk 37`, `minSdk 32` and `targetSdk 34`. The latter two control device compatibility and runtime behavior and work without a separate platform 34 installation when building with API 37. Test any later move to `targetSdk 37` separately. [Set up the Android 17 SDK](https://developer.android.com/about/versions/17/setup-sdk)
 
-1. Für den Versuch AGP 9.1.1, Gradle-Wrapper 9.3.1 mit Prüfsumme, Build Tools 36.0.0 und JDK 17 verwenden. Lokal sind Build Tools 35.0.0 und 36.0.0 vorhanden. NDK 27.0.12077973 und CMake 3.22.1 weiter pinnen. Für die Vulkan-Shader den Pfad zum Shader-Compiler mit `glslc.dir` in den lokalen Build-Einstellungen angeben. [API-/AGP-Kompatibilität](https://developer.android.com/build/releases/about-agp) · [AGP 9.1.1](https://developer.android.com/build/releases/agp-9-1-0-release-notes) · [Shader-Konfiguration ab AGP 9](https://developer.android.com/build/releases/agp-9-0-0-release-notes)
-2. In einem separaten SDK-Verzeichnis als einzige Plattform das installierte Paket `platforms;android-37.0` bereitstellen. Den Viewer mit `:app:assembleDebug -PwithCtTrial=true` aus einem frischen Build-Verzeichnis ohne Build-Cache bauen. Prüfen, dass Gradle für `compileSdk 37` tatsächlich `platforms/android-37.0/android.jar` verwendet und auch nach dem Build kein `platforms/android-34` im Test-SDK liegt.
-3. In der APK Signatur, `arm64-v8a`-Bibliotheken mit OpenXR-Loader, kompilierte Shader sowie im Manifest minSdk 32, targetSdk 34, VR-Launcher und fehlende Internetberechtigung prüfen. Auf der Quest 3 den immersiven Kaltstart bis zum ersten Stereobild und die Darstellung eines synthetischen Phantoms testen. Horizon-OS-Version und Ergebnis festhalten. Host-CTest, Android-Build und Quest-Test getrennt ausweisen.
-4. Nach erfolgreicher Abnahme Build-Anleitung und Toolchain-Pins aktualisieren. Prüfen, ob andere lokale Projekte die Plattform 34 benötigen. Nur bei entfallenem Bedarf das Paket `platforms;android-34` über den SDK-Manager entfernen und den tatsächlich freigegebenen Speicher erfassen.
+1. Use AGP 9.1.1, a checksummed Gradle 9.3.1 wrapper, Build Tools 36.0.0 and JDK 17 for the trial. Build Tools 35.0.0 and 36.0.0 are installed locally. Keep NDK 27.0.12077973 and CMake 3.22.1 pinned. Set `glslc.dir` in the local build settings to locate the Vulkan shader compiler. [API and AGP compatibility](https://developer.android.com/build/releases/about-agp) · [AGP 9.1.1](https://developer.android.com/build/releases/agp-9-1-0-release-notes) · [Shader configuration in AGP 9](https://developer.android.com/build/releases/agp-9-0-0-release-notes)
+2. In a separate SDK directory, provide the installed `platforms;android-37.0` package as the only platform. Build the viewer with `:app:assembleDebug -PwithCtTrial=true` from a fresh build directory with no build cache. Verify that Gradle uses `platforms/android-37.0/android.jar` for `compileSdk 37` and that the test SDK still has no `platforms/android-34` after the build.
+3. Check the APK signature, `arm64-v8a` libraries with the OpenXR loader, compiled shaders, and manifest minSdk 32, targetSdk 34, VR launcher and absence of internet permission. On Quest 3, test immersive cold start through the first stereo frame and display a synthetic phantom. Record the Horizon OS version and outcome. Report host CTest, the Android build and Quest tests separately.
+4. After acceptance, update the build guide and toolchain pins. Check whether other local projects still require platform 34. If none do, remove `platforms;android-34` with the SDK manager and record the space freed.
 
-## M2 · Synthetisches CT und GPU-Baseline
+## M2 · Synthetic CT and GPU baseline
 
-Deterministisches 16-Bit-Phantom als 3D-Textur, GPU-Ray-Casting und orthogonale MPR umsetzen. Voxelauswahl, Maßstab und Projektionen gegen unabhängige Referenzbilder prüfen. Formatunterstützung, Texturdimensionen und GPU-Speicher auf der Quest ermitteln. CPU-/GPU-Zeiten, ausgelassene Frames und thermischen Verlauf für 512 × 512 × 1000 Voxel messen. 500 MiB sind reine Voxeldaten. 90 Hz entsprechen rund 11,1 ms pro Frame als Messziel.
+Implement a deterministic 16-bit phantom as a 3D texture, GPU ray casting and orthogonal MPR. Check voxel selection, scale and projections against independent reference images. Determine supported formats, texture dimensions and GPU memory on Quest. Measure CPU and GPU timings, dropped frames and thermal behavior for 512 × 512 × 1000 voxels. Raw voxel data occupies 500 MiB. The measurement target of 90 Hz corresponds to about 11.1 ms per frame.
 
-## M3 · DICOM, Transferfunktion und Clipping
+## M3 · DICOM, transfer function and clipping
 
-DCMTK für Android evaluieren, pinnen und lizenzieren. Dateiauswahl über das Storage Access Framework auf lokale Quellen begrenzen. Cloudbasierte und nicht als lokal verifizierbare Quellen vor dem Öffnen ablehnen. Abnahme mit erfolgreichem Offline-Import und einem abgelehnten Cloud-Provider. Synthetische DICOM-Serien für Rescale Slope/Intercept, Reihenfolge, Orientierung, Schichtabstand und fehlende oder inkonsistente Geometrie verwenden. DICOM-LPS in Millimetern und XR in Metern typisieren. Irreguläre Geometrie mit Diagnose ablehnen, bis ein expliziter Resampling-Pfad validiert ist. HU-Treue, 1:1-Skalierung, Transferfunktion und Clipping gegen Referenzdaten abnehmen. Performance-Varianten wie Early Termination, Min/Max-Bricks und Multiview gegen dieselbe Baseline messen. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
+Evaluate and pin DCMTK for Android and document its license. Limit file selection through the Storage Access Framework to local sources. Reject cloud providers and sources that cannot be verified as local before opening them. Verify a successful offline import and rejection of a cloud provider. Use synthetic DICOM series to test Rescale Slope and Intercept, ordering, orientation, slice spacing and missing or inconsistent geometry. Give DICOM LPS millimeters and XR meters distinct types. Reject irregular geometry with a diagnostic until an explicit resampling path is validated. Verify HU fidelity, 1:1 scale, transfer function and clipping against reference data. Measure optimizations such as early termination, min/max bricks and multiview against the same baseline. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
 
-## Vorrang vor M4 · Renderleistung importierter CT-Volumen
+## Before M4 · Rendering performance for imported CT volumes
 
-Ein reproduzierbares synthetisches 512 × 512 × 1000-DICOM-Volumen
-mit M2 vergleichbarer Geometrie erzeugen. Import, GPU-Upload und
-Renderkosten getrennt erfassen. MIP, Transferfunktion und Clipping
-bei identischer Ansichtsgeometrie vergleichen. Ohne getragenes Headset
-kann ein Offscreen-Vulkan-Lauf auf der Quest die GPU-Kosten messen.
-Für Stereo, Passthrough, Compositor und Bildausfälle ist ein späterer
-OpenXR-Lauf erforderlich. Schon vor dem Marker-Gerätetest die
-Renderleistung mit dem großen importierten Datensatz belegen.
+Generate a reproducible synthetic 512 × 512 × 1000 DICOM volume with
+geometry comparable to M2. Measure import, GPU upload and rendering costs
+separately. Compare MIP, transfer rendering and clipping using identical
+view geometry. An offscreen Vulkan run on Quest can measure GPU cost
+with the headset unworn. Stereo, passthrough, compositor behavior and
+dropped frames require a later OpenXR run. Verify rendering performance
+with the large imported dataset before testing markers on the headset.
 
-### Nächster Viewer-Test · CT auf einer Liege
+### Next viewer test · CT on a table
 
-1. Die freigegebene CT-Serie mit direktem Volumenrendering darstellen.
-   Für den ersten Lauf Volumenfaktor 2, 25 % Renderauflösung und 72 Hz
-   als Ausgangspunkt verwenden. Die bisherige immersive Bestätigung
-   gilt für MIP. Die Transferfunktion muss am Gerät separat bewertet
-   werden. Beim Laden nur das importierte Volumen und den Status zeigen.
-2. Liege und Volumen bei der ersten gültigen Kopfpose gemeinsam im
-   OpenXR-LOCAL-Raum platzieren. Für die Ausrichtung nur die horizontale
-   Blickrichtung verwenden. Danach bleibt die Liege im Raum stehen.
-   In der Liegeperspektive zeigt DICOM-L nach rechts, A nach oben und
-   S nach vorn vom Betrachter weg. Das ist die rechtshändige Abbildung
-   `(L, -P, -S)`. Slice-Richtungen und mm-zu-m-Konvertierung bleiben
-   explizit. Ortswechsel und Blickwechsel verändern die Perspektive.
-3. Die Liege als einzelnen opaken Quader ergänzen. Ihre Oberkante
-   über einen expliziten Abstand zum posterioren Körperbereich
-   platzieren. Die luftgefüllte CT-Box eignet sich dafür nicht als
-   Kontaktfläche. Liege zuerst zeichnen und Volumenstrahlen am
-   ersten Liegenkontakt begrenzen. Die Tiefenprüfung der
-   rasterisierten Volumenaustrittsfläche allein kann sichtbare
-   Anatomie verdecken. Lage und gegenseitige Verdeckung mit einer
-   asymmetrischen synthetischen Referenz prüfen.
-4. Im Headset vom Fußende, von der Seite und leicht von oben auf
-   dieselbe CT-Serie schauen. Prüfen, ob die Anatomie plausibel liegt,
-   ob Körper und Liege sich korrekt verdecken und welche Gefäßverläufe
-   bzw. Abzweigungen tatsächlich erkennbar sind. Die Messung erst
-   nach bestätigtem GPU-Upload beginnen. Frametime-Spitzen und Lücken
-   während dieser Sichtprüfung protokollieren. Falls Strukturdetails
-   fehlen, zuerst Transferkurve und Auflösung am selben Ausschnitt
-   vergleichen. Den Mesh-Pfad erst danach für dieselbe Sichtaufgabe
-   bewerten.
+1. Display the approved CT series with direct volume rendering. Start
+   at volume factor 2, 25% render resolution and 72 Hz. Prior immersive
+   confirmation covers MIP. Evaluate the transfer function separately on
+   the device. While loading, show only the imported volume and status.
+2. Place the table and volume together in OpenXR LOCAL space at the first
+   valid head pose. Use the horizontal viewing direction for orientation.
+   The table stays fixed in space from then on. In the table view, DICOM L
+   points right, A points up and S points forward away from the viewer.
+   This yields the right-handed mapping `(L, -P, -S)`. Keep slice
+   directions and conversion from millimeters to meters explicit. Moving
+   and looking around changes the perspective.
+3. Add the table as one opaque cuboid. Set its top using an explicit
+   offset from the posterior body region. Use the body region to find the
+   contact surface, since the CT box includes air. Draw the table first and
+   limit volume rays at the first table intersection. The rasterized
+   volume exit face alone can hide visible anatomy during the depth test.
+   Check placement and occlusion with an asymmetric synthetic reference.
+4. Inspect the same CT series in the headset from the foot end, from the
+   side and slightly from above. Check anatomical placement, mutual
+   occlusion of the body and table, and which vessel paths and branches
+   can be identified. Start measuring after the GPU upload is confirmed.
+   Record frame-time spikes and gaps during visual inspection. If details
+   are missing, compare the transfer curve and resolution on the same
+   crop first. Then evaluate the mesh path for the same viewing task.
 
-### Hybrid-Viewer · Mac-Aufbereitung und verschiebliches CT-Fenster
+### Hybrid viewer · Mac preparation and movable CT window
 
-1. Der Mac erzeugt aus der freigegebenen lokalen Serie ein geprüftes,
-   vereinfachtes Hautmesh und ein Paket mit unveränderten HU-Blöcken,
-   optional gröberen Auflösungsstufen und einer Belegungsstruktur.
-   Mesh und Voxel tragen dieselbe LPS-Geometrie in Millimetern und
-   einen gemeinsamen Bezug zum geprüften Quellraster. Die derzeit
-   separat exportierten DICOM-Ausschnitte erhalten jeweils neue
-   Referenz-UIDs. Für den Hybridpfad führt ein gemeinsames Paket die
-   Transformation und Blockpositionen explizit mit.
-2. Die Quest zeichnet eine dezente, teiltransparente Körperkontur und
-   rendert nur das begrenzte, vom Nutzer verschiebbare Volumenfenster
-   aus beiden aktuellen Augenposen. Beim Verschieben bleiben Mesh,
-   Liege und CT im selben Koordinatensystem. Die Quest verwendet
-   weiterhin die von OpenXR empfohlenen Auflösungen pro Auge.
-   Für die Überblendung die vordere Hautfläche im aktiven Fenster
-   ausnehmen oder Tiefenreihenfolge und Transparenz separat prüfen.
-3. Als erster drahtloser Durchlauf ein lokales Paket über gekoppeltes
-   Wireless ADB übertragen und zusammenhängende benachbarte Blöcke
-   vorladen. Die Ansicht bleibt mit bereits geladenen Daten bedienbar,
-   auch wenn die Verbindung unterbrochen wird. Noch fehlende Blöcke
-   bleiben erkennbar ungefüllt, bis die korrekten Daten vorliegen.
-   Voraussetzung für den ersten Pakettest ist ein synthetischer
-   Datensatz. Die APK behält ihre bisherigen Berechtigungen.
-   [Android-WLAN-Debugging](https://developer.android.com/tools/adb#wireless)
-   · [Android-LAN-Berechtigungen](https://developer.android.com/privacy-and-security/local-network-permission)
-   · [macOS-LAN-Datenschutz](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
-4. Als Vergleich denselben ausgewählten Gefäßabschnitt verwenden:
-   klarer Verlauf und erkennbare Abzweigungen, korrekte Lage relativ
-   zur Körperoberfläche beim Verschieben, flüssige Stereoansicht und
-   keine sichtbaren Blockgrenzen. GPU-Zeit pro Bildpaar und Dauer bis
-   zum sichtbaren neuen Fenster bei Cache-Treffer, Cache-Fehler und
-   unterbrochener Verbindung separat messen.
+1. The Mac generates a validated, simplified skin mesh and a package of
+   unchanged HU blocks, optional lower resolutions and occupancy data
+   from the approved local series. The mesh and voxels share the same LPS
+   geometry in millimeters and refer to the validated source grid. The
+   separately exported DICOM crops currently receive new reference UIDs.
+   For the hybrid path a shared package explicitly carries the transform
+   and block positions.
+2. Quest draws a subtle, semitransparent body outline and renders only the
+   bounded, movable volume window from both current eye poses. The mesh,
+   table and CT share a coordinate system as the window moves. Quest
+   continues to use the OpenXR-recommended resolution per eye. For
+   compositing, exclude the front skin surface within the active window
+   or test depth order and transparency separately.
+3. For the first wireless run, transfer a local package using Wi-Fi ADB
+   on the local Mac–Quest network and prefetch contiguous neighboring
+   blocks. The view stays interactive with data already loaded if the
+   connection drops. Missing blocks remain visibly empty until the
+   correct data arrive. Use a synthetic dataset for the first package
+   test. The APK retains its existing permissions.
+   [Android wireless debugging](https://developer.android.com/tools/adb#wireless)
+   · [Android local network permissions](https://developer.android.com/privacy-and-security/local-network-permission)
+   · [macOS local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+4. Compare the same selected vessel segment for a clear path, identifiable
+   branches, correct placement relative to the body surface as the window
+   moves, smooth stereo and absence of visible block seams. Measure GPU
+   time per stereo pair and time until the new window is visible for cache
+   hits, cache misses and connection loss.
 
-### Controllerfreie Bedienung
+### Controller-free input
 
-Der [Handsteuerungsentwurf](HAND_CONTROLS.md) beschreibt die Gesten für VOI,
-CT-Ausrichtung, Menü und Reset sowie die Erprobung am synthetischen Phantom.
+The [hand controls design](HAND_CONTROLS.md) describes gestures for moving
+the VOI, orienting the CT, accessing the menu and resetting, along with
+testing on the synthetic phantom.
 
-### Mac-Aufbereitung und lokaler Quest-Paketpfad
+### Mac preparation and local Quest package loading
 
-1. Der Mac übernimmt den strikten DCMTK-Import, die MPR zur Auswahl des
-   Ausschnitts, die Auflösungsstufe und die Erzeugung der Körperhülle.
-   `ct_package` bündelt die vorbereiteten HU und die optionale Hülle in
-   einer versionierten `.lvrct`-Datei. Die Quest lädt das Paket über den
-   gemeinsamen Vulkan-Upload. Der DICOM-Pfad bleibt parallel verfügbar.
-   [Paketarchitektur](ARCHITECTURE.md#lokales-ct-paket-vom-mac)
-2. Der Debug-Pfad übergibt vollständige Pakete per USB-ADB oder gekoppeltem
-   WLAN-ADB. Die App speichert die aktive und vorige Generation lokal.
-   Offline-Kaltstart, Wiederherstellung, beschädigte Pakete und abgebrochene
-   Transfers gehören zur Geräteabnahme. [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
-3. Die Abnahme vergleicht HU, LPS-Orientierung, physischen Maßstab, VOI und
-   Lage der Hülle mit synthetischen Referenzen. Danach folgt der lokale
-   Vergleich einer freigegebenen Forschungsserie bei gleicher VOI-Größe,
-   gleichem Preset und nativer Augenauflösung. Zu erfassen sind Ladezeit bis
-   zum sichtbaren VOI, GPU-Zeit pro Stereobild, Frame-Ausfälle und
-   Speicherbedarf. Die Standardumschaltung und ein späterer Release-Transfer
-   folgen auf die dokumentierte Geräteabnahme.
+1. The Mac handles strict DCMTK import, MPR crop selection, resolution
+   level and body shell generation. `ct_package` bundles the prepared HU
+   and optional shell into a versioned `.lvrct` file. Quest loads the
+   package through the shared Vulkan upload path. The direct DICOM path
+   remains available. [Package architecture](ARCHITECTURE.md#local-ct-package-from-the-mac)
+2. The debug path transfers complete packages through USB ADB or Wi-Fi ADB
+   on the local Mac–Quest network. Classic Wi-Fi ADB is supported. Paired
+   Wi-Fi ADB with TLS is an option when available. Additional transfer
+   authentication and encryption are optional. Standard ADB device
+   authorization still applies. The app stores the active and previous
+   generations locally. Device acceptance includes offline cold start,
+   recovery, damaged packages and interrupted transfers.
+   [Android Debug Bridge](https://developer.android.com/tools/adb#wireless)
+3. Check HU, LPS orientation, physical scale, VOI and shell placement
+   against synthetic references. Then compare a local approved research
+   series at the same VOI size, preset and native eye resolution. Record
+   time to a visible VOI, GPU time per stereo frame, dropped frames and
+   memory use. Switching the default and adding a later release transfer
+   follow documented device acceptance.
 
-## M4 · Machbarkeit mit Quest-Sensorik
+## M4 · Feasibility of Quest sensors
 
-Die vorhandene Kameraprobe bleibt dokumentiert. Die AprilTag-Installation
-und die Markerprüfung am Gerät sind bis zur CT-Leistungsprüfung zurückgestellt.
+The existing camera probe is documented. AprilTag installation and device
+marker testing are deferred until CT performance has been verified.
 
-Kamera-API separat anhand der installierten Horizon-OS-Version prüfen. Zugriff, Intrinsics, Extrinsics, Zeitbasis, Latenz und Verdeckungen mit passiven Phantommarkern untersuchen. Unabhängige Phantomreferenz für die Evaluation vorsehen. Einbau in den Navigationspfad hängt von reproduzierbaren Messungen und dokumentierten Unsicherheiten ab. [Meta Camera2-Funktionen auf Horizon OS](https://developers.meta.com/vr/documentation/android-apps/features-overview/)
+Check the camera API separately against the installed Horizon OS version.
+Investigate access, intrinsics, extrinsics, time base, latency and occlusion
+using passive phantom markers. Use an independent phantom reference for
+evaluation. Adding camera tracking to the navigation path depends on
+reproducible measurements and documented uncertainty.
+[Meta Camera2 features on Horizon OS](https://developers.meta.com/vr/documentation/android-apps/features-overview/)
 
-1. Den Kamerazugriff separat und explizit starten. Am Gerät die Berechtigungsanfrage, eine per Meta-Metadaten identifizierte Passthrough-RGB-Kamera und einen kurzen Bildstrom mit Format und Zeitstempeln nachweisen. Ablehnung der Berechtigung, Unterbrechung und Wiederstart prüfen. Bilder im Arbeitsspeicher verarbeiten und nur Diagnosewerte protokollieren. [Meta Passthrough Camera API](https://developers.meta.com/vr/documentation/native/android/pca-native-overview/)
-2. Intrinsics, Verzerrung, Sensorbereich und tatsächlichen Bildausschnitt erfassen. Die Zuordnung zu den Pixelkoordinaten des Streams mit einem vermessenen passiven Kalibriermuster prüfen. Kamera-Extrinsics samt Referenzrahmen protokollieren. Eine Kamera- oder Gyroskopreferenz allein bestimmt keine Transformation zum OpenXR-View-Raum. [Android CameraCharacteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics)
-3. Die 2D-Erkennung mit AprilTag 3.4.5 (`tag36h11`, BSD-2-Clause) in der separaten Kameraprobe mit [gedrucktem Marker](fixtures/apriltag-tag36h11-id0-a4.pdf) und leerer Szene prüfen. Die physische Kante des schwarzen Markerquadrats nachmessen. Für spätere Poseversuche die Phantomhalterung unabhängig vermessen. Erst nach geprüfter Kalibrierung die Pose relativ zur Kamera bestimmen und Mehrdeutigkeiten bei nahezu frontaler Sicht erfassen. Statische Wiederholungen, Bewegungssequenzen und Szenen ohne Marker getrennt auswerten. Format, Auflösung, Distanz, Winkel, Beleuchtung und Unsicherheit der Referenz festhalten. Ausfallrate, falsche Detektionen, Wiedererfassungsdauer sowie Distanz- und Winkelfehler über mehrere unabhängige Starts berichten. [AprilTag-Release](https://github.com/AprilRobotics/apriltag/releases/tag/v3.4.5) · [Lizenz](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/LICENSE.md)
-4. Aufnahme- und Callback-Zeiten getrennt erfassen. Bei `REALTIME` die Kamera-Zeitbasis mit `elapsedRealtimeNanos` vergleichen. Für OpenXR eine separat geprüfte Abbildung auf `CLOCK_MONOTONIC` mit Unsicherheit und erneuter Prüfung nach Suspend verwenden. Bei unbekannter Zeitbasis bleiben Auswertungen auf Zeitdifferenzen derselben Kamera beschränkt. Markerdetektion und Messung bleiben in M4 vom registrierten Rendering getrennt. [Android CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult#SENSOR_TIMESTAMP) · [OpenXR-Zeitkonvertierung](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrConvertTimespecTimeToTimeKHR.html)
+1. Start camera access separately and explicitly. On the device, verify
+   the permission prompt, a passthrough RGB camera identified by Meta
+   metadata and a short stream with format and timestamps. Test permission
+   denial, interruption and restart. Process images in memory and log
+   diagnostic values only. [Meta Passthrough Camera API](https://developers.meta.com/vr/documentation/native/android/pca-native-overview/)
+2. Record intrinsics, distortion, sensor regions and the actual image crop.
+   Verify the mapping to stream pixel coordinates with a measured passive
+   calibration pattern. Log camera extrinsics and their reference frame.
+   A camera or gyroscope reference alone cannot determine a transform to
+   the OpenXR view space. [Android CameraCharacteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics)
+3. Test 2D detection with AprilTag 3.4.5 (`tag36h11`, BSD-2-Clause) in the
+   separate probe using the [printed marker](fixtures/apriltag-tag36h11-id0-a4.pdf)
+   and a scene without a marker. Measure the physical edge of the black
+   marker square. Measure the phantom mount independently for later pose
+   trials. Estimate camera-relative pose only after verifying calibration,
+   and record ambiguities for near-frontal views. Evaluate static repeats,
+   movement sequences and scenes without a marker separately. Record
+   format, resolution, distance, angle, lighting and reference uncertainty.
+   Report failure and false detection rates, reacquisition time, distance
+   and angle errors across several independent starts. [AprilTag release](https://github.com/AprilRobotics/apriltag/releases/tag/v3.4.5) · [License](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/LICENSE.md)
+4. Measure capture and callback times separately. When the source is
+   `REALTIME`, compare the camera time base with `elapsedRealtimeNanos`.
+   For OpenXR use a separately verified mapping to `CLOCK_MONOTONIC`,
+   record uncertainty and recheck after suspend. For an unknown time base,
+   limit analysis to time differences from the same camera. M4 marker
+   detection and measurement stay separate from registered rendering.
+   [Android CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult#SENSOR_TIMESTAMP) · [OpenXR time conversion](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrConvertTimespecTimeToTimeKHR.html)
 
-## M5 · Experimentelle Phantomregistrierung
+## M5 · Experimental phantom registration
 
-Tracking und Renderer über einen typisierten Registrierungszustand mit Zeitstempel koppeln. Registrierte Anzeige bei unbekanntem oder ungültigem Zustand unterdrücken. Referenzmessungen und Fehlerfälle wie Verdeckung, Wiedererfassung, Drift und alte Posen protokollieren. Registrierung an Datensatz und Generation des XR-Referenzraums binden. Beim Wechsel des verwendeten Raums ab `changeTime` anhand der vorhergesagten Anzeigezeit ausblenden. Der Abnahmetest umfasst Neuzentrierung bei aktuellem Markerzeitstempel und prüft, dass die Anzeige erst nach gültiger Registrierung im neuen Raum und erneuter expliziter Freigabe erscheint. Nadelvisualisierung ausschließlich im Phantomexperiment, mit expliziter Freigabe unabhängig vom Markerstatus. [OpenXR-Referenzraumwechsel](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
+Connect tracking and rendering through a typed, timestamped registration
+state. Suppress registered overlays when the state is unknown or invalid.
+Record reference measurements and failure cases including occlusion,
+reacquisition, drift and stale poses. Bind registration to the dataset
+and the XR reference-space generation. When the active space changes,
+hide the overlay for predicted display times at or after `changeTime`.
+Acceptance testing includes recentering with a current marker timestamp.
+Verify that the overlay returns only after valid registration in the new
+space and renewed explicit authorization. Needle visualization is
+restricted to phantom experiments and requires explicit authorization
+independent of marker state. [OpenXR reference-space changes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
 
-## M6 · Dynamisches Phantom
+## M6 · Dynamic phantom
 
-Bewegung, Latenz und Unsicherheit gegen eine unabhängige Referenz charakterisieren. Fehlerverteilungen und Ausfälle dokumentieren. Eine klinische Weiterentwicklung wäre eine separate Entscheidung.
+Characterize motion, latency and uncertainty against an independent
+reference. Document error distributions and failures. Any clinical
+development would require a separate decision.

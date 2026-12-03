@@ -1,11 +1,11 @@
 include(FetchContent)
 
-set(LIVERNAV_APRILTAG_ARCHIVE "" CACHE FILEPATH "Offline path to the official AprilTag v3.4.5 tar.gz")
+set(DICOMNAV_APRILTAG_ARCHIVE "" CACHE FILEPATH "Offline path to the official AprilTag v3.4.5 tar.gz")
 set(archive "https://codeload.github.com/AprilRobotics/apriltag/tar.gz/refs/tags/v3.4.5")
-if(LIVERNAV_APRILTAG_ARCHIVE)
-    get_filename_component(archive "${LIVERNAV_APRILTAG_ARCHIVE}" ABSOLUTE)
+if(DICOMNAV_APRILTAG_ARCHIVE)
+    get_filename_component(archive "${DICOMNAV_APRILTAG_ARCHIVE}" ABSOLUTE)
     if(NOT EXISTS "${archive}")
-        message(FATAL_ERROR "LIVERNAV_APRILTAG_ARCHIVE must point to the official AprilTag v3.4.5 tar.gz")
+        message(FATAL_ERROR "DICOMNAV_APRILTAG_ARCHIVE must point to the official AprilTag v3.4.5 tar.gz")
     endif()
 endif()
 if(POLICY CMP0135)
@@ -24,19 +24,19 @@ FetchContent_MakeAvailable(apriltag)
 
 find_package(Threads REQUIRED)
 file(GLOB apriltag_common "${apriltag_SOURCE_DIR}/common/*.c")
-add_library(livernav_apriltag STATIC
+add_library(dicomnav_apriltag STATIC
     "${apriltag_SOURCE_DIR}/apriltag.c"
     "${apriltag_SOURCE_DIR}/apriltag_quad_thresh.c"
     "${apriltag_SOURCE_DIR}/tag36h11.c"
     ${apriltag_common}
 )
-set_target_properties(livernav_apriltag PROPERTIES
+set_target_properties(dicomnav_apriltag PROPERTIES
     C_STANDARD 99 C_STANDARD_REQUIRED ON C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
-target_include_directories(livernav_apriltag SYSTEM PUBLIC "${apriltag_SOURCE_DIR}")
-target_compile_options(livernav_apriltag PRIVATE "$<$<CONFIG:Debug>:-O2>")
-target_link_libraries(livernav_apriltag PUBLIC Threads::Threads m)
+target_include_directories(dicomnav_apriltag SYSTEM PUBLIC "${apriltag_SOURCE_DIR}")
+target_compile_options(dicomnav_apriltag PRIVATE "$<$<CONFIG:Debug>:-O2>")
+target_link_libraries(dicomnav_apriltag PUBLIC Threads::Threads m)
 
-add_library(livernav_camera_markers SHARED camera_markers_jni.cpp)
-set_target_properties(livernav_camera_markers PROPERTIES CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden)
-target_compile_features(livernav_camera_markers PRIVATE cxx_std_20)
-target_link_libraries(livernav_camera_markers PRIVATE livernav_apriltag)
+add_library(dicomnav_camera_markers SHARED camera_markers_jni.cpp)
+set_target_properties(dicomnav_camera_markers PROPERTIES CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden)
+target_compile_features(dicomnav_camera_markers PRIVATE cxx_std_20)
+target_link_libraries(dicomnav_camera_markers PRIVATE dicomnav_apriltag)

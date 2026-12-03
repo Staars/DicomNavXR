@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 inline constexpr std::size_t eyeCount = 2;
 
@@ -47,7 +47,7 @@ public:
     bool supportsColorFormat(VkFormat format, bool requireBlend) const;
     void createScene(VkFormat colorFormat, AAssetManager* assets, SceneMode mode,
                      VolumeRenderOptions options);
-    void setDicomVolume(const liver::DicomVolume& volume, const std::function<void(int)>& reportProgress,
+    void setDicomVolume(const dicomnav::DicomVolume& volume, const std::function<void(int)>& reportProgress,
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt,
                         const std::function<void()>& commit = {});
@@ -186,14 +186,14 @@ private:
                                       PipelineKind kind);
     std::unique_ptr<Geometry> createGeometry(const Volume* volume, DicomImportStatus status,
                                              int progressPercent = -1);
-    void createVolumeTextures(Volume& volume, liver::Extent3u dimensions);
+    void createVolumeTextures(Volume& volume, dicomnav::Extent3u dimensions);
     void createVolumeTexture(Volume& volume, VkExtent3D extent, VkDeviceSize maxResourceSize,
                              bool bricks);
-    void uploadVolume(Volume& volume, liver::Extent3u dimensions,
+    void uploadVolume(Volume& volume, dicomnav::Extent3u dimensions,
                       std::span<const int16_t> voxels,
                       const std::function<void(int)>& reportProgress);
     void createVolumeDescriptors();
-    void createVolumeUniform(Volume& volume, liver::DicomHuTransform huTransform);
+    void createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform);
     void writeVolumeDescriptors(const Volume& volume);
     void updateViewerVolumePose(Volume& volume) const;
     void resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head);
@@ -257,4 +257,4 @@ private:
     std::array<Eye, eyeCount> eyes_;
 };
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

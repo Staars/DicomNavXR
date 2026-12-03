@@ -1,2 +1,10 @@
-# Anforderungen
-R1: Standalone ARM64 APK auf Quest 3, ohne PC zur Laufzeit. R2: Stereo und MR bei unterstützten Extensions. Nach R3 muss der lokale Import synthetische CT-Serien, Phantomaufnahmen und für die Forschung freigegebene, vorab anonymisierte reale CT-Serien unterstützen. Für alle Serien sind die Geometrie zu prüfen und die HU-Werte zu erhalten. R4: MPR, Transferfunktion, Clipping und 1:1-Skalierung. R5: Benchmark 512×512×1000 bei 16 Bit (500 MiB reine Voxeldaten), 90 Hz als Ziel, 120 Hz optional. Keine Garantie; Speicherbudget und thermische Stabilität messen. R6 beschränkt experimentelles Tracking, registrierte Überlagerungen und Eingriffsversuche auf Phantome. Registrierte Überlagerungen sind standardmäßig deaktiviert und erfordern einen gültigen experimentellen Status. R7: keine klinische Verwendung, keine Cloud. R8: Fehler verständlich anzeigen; keine stillen Datenverluste oder Qualitätsänderungen.
+# Requirements
+
+- R1 requires a standalone ARM64 APK on Quest 3 that runs without a PC.
+- R2 requires stereo and mixed reality when the necessary extensions are supported.
+- R3 requires local import of synthetic CT series, phantom scans, and real CT series anonymized in advance and approved for research. Verify geometry and preserve HU values for every series.
+- R4 requires MPR, transfer functions, clipping and 1:1 scale.
+- R5 benchmarks 512 × 512 × 1000 voxels at 16 bits, or 500 MiB of raw voxel data. The target is 90 Hz, with 120 Hz optional. Measure memory budget and thermal stability. Neither rate is guaranteed.
+- R6 restricts experimental tracking, registered overlays and intervention trials to phantoms. Registered overlays default to off and require a valid experimental state.
+- R7 restricts use to research and keeps data local.
+- R8 requires clear diagnostics and explicit reporting of data loss or changes in quality.

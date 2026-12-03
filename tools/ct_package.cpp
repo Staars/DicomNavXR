@@ -22,10 +22,10 @@
 namespace {
 
 namespace fs = std::filesystem;
-using liver::CtVoxelBox;
-using liver::DicomSeriesGeometry;
-using liver::DicomVolume;
-using liver::Extent3u;
+using dicomnav::CtVoxelBox;
+using dicomnav::DicomSeriesGeometry;
+using dicomnav::DicomVolume;
+using dicomnav::Extent3u;
 using Arguments = std::span<char* const>;
 
 class StagingFile {
@@ -90,7 +90,7 @@ Extent3u index_triplet(Arguments values) {
 
 Options options(const DicomSeriesGeometry& geometry, Arguments args) {
     Options result{args.empty() ? 1u : number<std::uint32_t>(args.front()), {{}, geometry.dimensions}};
-    if (!liver::valid_dicom_reduction_factor(result.factor)) {
+    if (!dicomnav::valid_dicom_reduction_factor(result.factor)) {
         throw std::runtime_error("The volume factor must be 1, 2, 4, 8 or 16.");
     }
     if (!args.empty()) {
@@ -107,7 +107,7 @@ Options options(const DicomSeriesGeometry& geometry, Arguments args) {
     if (flag == "--crop-voxels" && args.size() == 7) {
         result.crop = {index_triplet(args.subspan(1, 3)), index_triplet(args.subspan(4, 3))};
     } else if (flag == "--center-mm" && args.size() == 4) {
-        const auto [first, size] = liver::roi::centered_box(
+        const auto [first, size] = dicomnav::roi::centered_box(
             geometry, {number<double>(args[1]), number<double>(args[2]), number<double>(args[3])});
         result.crop = {first, {first.x + size.x, first.y + size.y, first.z + size.z}};
     } else {
@@ -117,7 +117,7 @@ Options options(const DicomSeriesGeometry& geometry, Arguments args) {
 }
 
 DicomVolume load(const fs::path& directory) {
-    auto input = liver::roi::import_directory(directory, {}, liver::DicomHuStorage::AllowAffine);
+    auto input = dicomnav::roi::import_directory(directory, {}, dicomnav::DicomHuStorage::AllowAffine);
     if (!input.volume) {
         throw std::runtime_error(input.diagnostic);
     }
@@ -148,15 +148,15 @@ void export_package(const fs::path& output, DicomVolume& volume, const Options& 
     }
     StagingFile staged(output);
     const auto source_geometry = volume.geometry;
-    const auto cropped = liver::cropped_ct_geometry(source_geometry, request.crop);
-    const auto envelope = request.envelope ? liver::roi::make_envelope(volume) : livernav::xr::HybridEnvelope{};
+    const auto cropped = dicomnav::cropped_ct_geometry(source_geometry, request.crop);
+    const auto envelope = request.envelope ? dicomnav::roi::make_envelope(volume) : dicomnav::xr::HybridEnvelope{};
     crop_in_place(volume, cropped, request.crop.first);
     if (request.factor != 1) {
-        volume = liver::reduce_dicom_volume(volume, request.factor, liver::DicomReductionFilter::Maximum);
+        volume = dicomnav::reduce_dicom_volume(volume, request.factor, dicomnav::DicomReductionFilter::Maximum);
     }
-    liver::write_ct_package(staged.path(), source_geometry, request.crop, request.factor,
+    dicomnav::write_ct_package(staged.path(), source_geometry, request.crop, request.factor,
                             volume.hu, envelope, volume.hu_transform);
-    liver::verify_ct_package(staged.path());
+    dicomnav::verify_ct_package(staged.path());
     staged.publish(output);
     std::cout << "Local CT package verified.\n";
 }
@@ -200,8 +200,8 @@ void write_geometry(const DicomSeriesGeometry& geometry) {
 }
 
 void write_inspection(const DicomSeriesGeometry& source, const Options& request) {
-    const auto cropped = liver::cropped_ct_geometry(source, request.crop);
-    const auto prepared = liver::reduced_dicom_geometry(cropped, request.factor);
+    const auto cropped = dicomnav::cropped_ct_geometry(source, request.crop);
+    const auto prepared = dicomnav::reduced_dicom_geometry(cropped, request.factor);
     std::cout.imbue(std::locale::classic());
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10) << "{\"source\":";
     write_geometry(source);
@@ -220,7 +220,7 @@ int run(Arguments args) {
         preview(args[2], volume);
         write_inspection(volume.geometry, options(volume.geometry, {}));
     } else if (command == "--verify" && args.size() == 2) {
-        liver::verify_ct_package(args[1]);
+        dicomnav::verify_ct_package(args[1]);
         std::cout << "Local CT package verified.\n";
     } else if (!command.starts_with('-') && args.size() >= 3) {
         auto volume = load(args[0]);

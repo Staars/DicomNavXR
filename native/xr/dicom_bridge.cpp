@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 std::mutex inboxMutex;
@@ -92,7 +92,7 @@ std::string packageArgument(JNIEnv* env, jstring value) {
 }  // namespace
 
 DicomInbox::DicomInbox(jobject activity, uint32_t reductionFactor,
-                       liver::DicomReductionFilter reductionFilter)
+                       dicomnav::DicomReductionFilter reductionFilter)
     : activity_(activity), reductionFactor_(reductionFactor), reductionFilter_(reductionFilter) {
     // NativeActivity's global reference remains live for the lifetime of android_main.
     std::lock_guard lock(inboxMutex);
@@ -168,7 +168,7 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
     constexpr char unreadable[] = "The staged DICOM series could not be read.";
     uint64_t generation = 0;
     uint32_t reductionFactor = 1;
-    liver::DicomReductionFilter reductionFilter = liver::DicomReductionFilter::Maximum;
+    dicomnav::DicomReductionFilter reductionFilter = dicomnav::DicomReductionFilter::Maximum;
     {
         std::lock_guard lock(inboxMutex);
         if (!activeInbox || !env->IsSameObject(activity, activeInbox->activity_)) {
@@ -198,7 +198,7 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
     };
     try {
         __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM decode started");
-        if (count <= 0 || ((trialRoi || envelopePath) && !LIVERNAV_CT_TRIAL_ENABLED) ||
+        if (count <= 0 || ((trialRoi || envelopePath) && !DICOMNAV_CT_TRIAL_ENABLED) ||
             (envelopePath && (trialRoi || reductionFactor != 1))) {
             return fail(unreadable);
         }
@@ -242,11 +242,11 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
             env->DeleteLocalRef(value);
         }
 
-        auto result = liver::import_dicom_series(files, [](const liver::DicomSeriesGeometry&) {
+        auto result = dicomnav::import_dicom_series(files, [](const dicomnav::DicomSeriesGeometry&) {
             __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM geometry validated");
         }, [&](std::size_t completed, std::size_t total) {
             report(DicomImportStatus::Decoding, static_cast<int>(100.0 * completed / total));
-        }, envelope ? envelope->seriesMatch() : liver::DicomSeriesMatch{});
+        }, envelope ? envelope->seriesMatch() : dicomnav::DicomSeriesMatch{});
         if (!result.volume) {
             return fail(result.diagnostic.c_str());
         }
@@ -261,7 +261,7 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
         phase = "reduction";
         if (reductionFactor != 1) {
             report(DicomImportStatus::Reducing);
-            *result.volume = liver::reduce_dicom_volume(*result.volume, reductionFactor, reductionFilter);
+            *result.volume = dicomnav::reduce_dicom_volume(*result.volume, reductionFactor, reductionFilter);
         }
         std::lock_guard lock(inboxMutex);
         if (!activeInbox || activeInbox->generation_ != generation) {
@@ -298,7 +298,7 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
             throw std::runtime_error("Invalid CT package origin");
         }
         auto packageId = packageArgument(env, id);
-        auto package = liver::read_ct_package(packageArgument(env, path),
+        auto package = dicomnav::read_ct_package(packageArgument(env, path),
             [generation](std::size_t completed, std::size_t total) {
                 std::lock_guard lock(inboxMutex);
                 if (!activeInbox || activeInbox->generation_ != generation) {
@@ -359,7 +359,7 @@ bool openDicomPicker(JNIEnv* env, jobject activity) {
     return callActivity(env, activity, "startDicomPicker");
 }
 
-#if LIVERNAV_CT_TRIAL_ENABLED
+#if DICOMNAV_CT_TRIAL_ENABLED
 bool startStagedDicomRoi(JNIEnv* env, jobject activity) {
     return callActivity(env, activity, "startStagedDicomRoi");
 }
@@ -375,35 +375,35 @@ void showDicomUploadError(JNIEnv* env, jobject activity) {
     }
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_livernavxr_research_MainActivity_importDicomSeries(JNIEnv* env, jobject activity,
+Java_org_dicomnavxr_research_MainActivity_importDicomSeries(JNIEnv* env, jobject activity,
                                                            jobjectArray paths, jboolean trialRoi,
                                                            jstring envelopePath) {
-    return livernav::xr::DicomInbox::import(env, activity, paths, trialRoi == JNI_TRUE, envelopePath);
+    return dicomnav::xr::DicomInbox::import(env, activity, paths, trialRoi == JNI_TRUE, envelopePath);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_org_livernavxr_research_MainActivity_importCtPackage(JNIEnv* env, jobject activity,
+Java_org_dicomnavxr_research_MainActivity_importCtPackage(JNIEnv* env, jobject activity,
                                                          jstring path, jstring id, jint origin) {
-    return static_cast<jint>(livernav::xr::DicomInbox::importPackage(env, activity, path, id, origin));
+    return static_cast<jint>(dicomnav::xr::DicomInbox::importPackage(env, activity, path, id, origin));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_livernavxr_research_MainActivity_reportCtPackageStorageError(JNIEnv* env, jobject activity) {
-    livernav::xr::DicomInbox::reportPickerStatus(env, activity, livernav::xr::DicomImportStatus::PackageStorageFailed);
+Java_org_dicomnavxr_research_MainActivity_reportCtPackageStorageError(JNIEnv* env, jobject activity) {
+    dicomnav::xr::DicomInbox::reportPickerStatus(env, activity, dicomnav::xr::DicomImportStatus::PackageStorageFailed);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_livernavxr_research_MainActivity_reportDicomPickerStatus(JNIEnv* env, jobject activity,
+Java_org_dicomnavxr_research_MainActivity_reportDicomPickerStatus(JNIEnv* env, jobject activity,
                                                                 jint status) {
-    livernav::xr::DicomInbox::reportPickerStatus(env, activity,
-                                               static_cast<livernav::xr::DicomImportStatus>(status));
+    dicomnav::xr::DicomInbox::reportPickerStatus(env, activity,
+                                               static_cast<dicomnav::xr::DicomImportStatus>(status));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_livernavxr_research_MainActivity_reportDicomStagingProgress(JNIEnv* env, jobject activity,
+Java_org_dicomnavxr_research_MainActivity_reportDicomStagingProgress(JNIEnv* env, jobject activity,
                                                                     jint percent) {
-    livernav::xr::DicomInbox::reportStagingProgress(env, activity, percent);
+    dicomnav::xr::DicomInbox::reportStagingProgress(env, activity, percent);
 }

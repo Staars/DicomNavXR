@@ -2,7 +2,7 @@
 
 #include "dicom_series.hpp"
 
-namespace liver {
+namespace dicomnav {
 
 enum class DicomReductionFilter { Maximum, Mean };
 
@@ -38,4 +38,4 @@ constexpr DicomSeriesGeometry reduced_dicom_geometry(DicomSeriesGeometry geometr
 // Create a grid with equal physical bins over the source volume's bounds.
 DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, DicomReductionFilter filter);
 
-}  // namespace liver
+}  // namespace dicomnav

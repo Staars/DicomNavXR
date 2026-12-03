@@ -11,11 +11,11 @@ from pathlib import Path
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 NAME = ANDROID + "name"
-PACKAGE = "org.livernavxr.research"
+PACKAGE = "org.dicomnavxr.research"
 LAUNCHER = PACKAGE + ".MainActivity"
 CAMERA_PROBE = PACKAGE + ".CameraProbeActivity"
 HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA"
-CAMERA_MARKERS = "lib/arm64-v8a/liblivernav_camera_markers.so"
+CAMERA_MARKERS = "lib/arm64-v8a/libdicomnav_camera_markers.so"
 APRILTAG_LICENSE = "assets/licenses/AprilTag-BSD-2-Clause.txt"
 
 
@@ -77,8 +77,8 @@ def verify_manifest(manifest, camera_probe=False):
         for filter_node in activity.findall("intent-filter")
     ), "Missing immersive launcher intent filter")
     metadata = activity.find(f"meta-data[@{NAME}='android.app.lib_name']")
-    require(metadata is not None and metadata.get(ANDROID + "value") == "livernavxr",
-            "NativeActivity must load liblivernavxr.so")
+    require(metadata is not None and metadata.get(ANDROID + "value") == "dicomnavxr",
+            "NativeActivity must load libdicomnavxr.so")
 
 
 def verify_payload(apk, camera_probe=False):
@@ -89,7 +89,7 @@ def verify_payload(apk, camera_probe=False):
         require(len(library_entries) == len(libraries), "Duplicate native library entries")
         require({path.split("/")[1] for path in libraries} == {"arm64-v8a"},
                 "Expected only arm64-v8a native libraries")
-        require({"lib/arm64-v8a/liblivernavxr.so", "lib/arm64-v8a/libopenxr_loader.so",
+        require({"lib/arm64-v8a/libdicomnavxr.so", "lib/arm64-v8a/libopenxr_loader.so",
                  "lib/arm64-v8a/libc++_shared.so"} <= libraries,
                 "Missing app shared library, OpenXR loader, or shared C++ runtime")
         require((CAMERA_MARKERS in libraries) == camera_probe,

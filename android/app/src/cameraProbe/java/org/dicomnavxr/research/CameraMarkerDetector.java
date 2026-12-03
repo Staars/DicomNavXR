@@ -1,11 +1,11 @@
-package org.livernavxr.research;
+package org.dicomnavxr.research;
 
 import java.nio.ByteBuffer;
 
 /** Probe-only native detector. The input is a private, tightly packed luma buffer. */
 final class CameraMarkerDetector {
     static {
-        System.loadLibrary("livernav_camera_markers");
+        System.loadLibrary("dicomnav_camera_markers");
     }
 
     private CameraMarkerDetector() {}

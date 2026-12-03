@@ -1,4 +1,4 @@
-package org.livernavxr.research;
+package org.dicomnavxr.research;
 
 import android.content.ContentResolver;
 import android.content.Context;
@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 
 final class LocalDicomFiles implements AutoCloseable {
-    private static final String LOG_TAG = "LiverNavXR";
+    private static final String LOG_TAG = "DicomNavXR";
     private static final String STORAGE_PACKAGE = "com.android.externalstorage";
     private static final String STORAGE_AUTHORITY = "com.android.externalstorage.documents";
     private static final String STORAGE_PROVIDER = STORAGE_PACKAGE + ".ExternalStorageProvider";
@@ -42,7 +42,8 @@ final class LocalDicomFiles implements AutoCloseable {
     private static final long HYBRID_MAX_BYTES = 160 * MIB;
     private static final Map<Integer, Long> SYNTHETIC_HYBRID_LIMITS = Map.of(
             128, 32 * MIB, 256, 32 * MIB, SYNTHETIC_HYBRID_MAX_FILES, HYBRID_MAX_BYTES);
-    private static final String SYNTHETIC_ENVELOPE = "# LiverNavXR synthetic envelope; DICOM LPS mm";
+    private static final String SYNTHETIC_ENVELOPE = "# DicomNavXR synthetic envelope; DICOM LPS mm";
+    private static final String LEGACY_SYNTHETIC_ENVELOPE = "# LiverNavXR synthetic envelope; DICOM LPS mm";
     private static final long MAX_ENVELOPE_BYTES = 2L * 1024 * 1024;
 
     private final Path directory;
@@ -78,7 +79,8 @@ final class LocalDicomFiles implements AutoCloseable {
         }
         boolean synthetic;
         try (var reader = Files.newBufferedReader(envelope)) {
-            synthetic = SYNTHETIC_ENVELOPE.equals(reader.readLine());
+            String header = reader.readLine();
+            synthetic = SYNTHETIC_ENVELOPE.equals(header) || LEGACY_SYNTHETIC_ENVELOPE.equals(header);
         }
         int maxFiles = synthetic ? SYNTHETIC_HYBRID_MAX_FILES : LOCAL_HYBRID_MAX_FILES;
         String[] dicom = stagedSlicePaths(directory.resolve("dicom"), 2, maxFiles,

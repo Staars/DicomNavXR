@@ -2,7 +2,7 @@
 
 #include "viewer_voi.hpp"
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct HandPalmSpace {};
 struct WristMenuSpace {};
@@ -373,4 +373,4 @@ inline ViewerRotation viewerHandRotationStep(const TableDraw& table, const Viewe
     return multiply(rotation, step);
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

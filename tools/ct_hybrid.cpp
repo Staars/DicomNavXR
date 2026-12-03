@@ -32,30 +32,30 @@ int run(int argc, char** argv) {
     }
     const auto inputs = argv + (refresh ? 2 : 1);
     const auto factor = number<std::uint32_t>(inputs[2]);
-    if (!liver::valid_dicom_reduction_factor(factor)) {
+    if (!dicomnav::valid_dicom_reduction_factor(factor)) {
         throw std::runtime_error("The volume factor must be 1, 2, 4, 8 or 16.");
     }
     if (centered && factor != 1) {
         throw std::runtime_error("A native-raster crop requires volume factor 1.");
     }
-    auto input = liver::roi::import_directory(inputs[0]);
+    auto input = dicomnav::roi::import_directory(inputs[0]);
     if (!input.volume) {
         throw std::runtime_error(input.diagnostic);
     }
-    std::optional<liver::roi::VoxelBox> crop;
+    std::optional<dicomnav::roi::VoxelBox> crop;
     if (centered) {
-        crop = liver::roi::centered_box(input.volume->geometry,
+        crop = dicomnav::roi::centered_box(input.volume->geometry,
                                        {number<double>(argv[5]), number<double>(argv[6]), number<double>(argv[7])});
     }
-    const auto envelope = liver::roi::make_envelope(*input.volume);
+    const auto envelope = dicomnav::roi::make_envelope(*input.volume);
     if (factor != 1) {
-        *input.volume = liver::reduce_dicom_volume(*input.volume, factor, liver::DicomReductionFilter::Maximum);
+        *input.volume = dicomnav::reduce_dicom_volume(*input.volume, factor, dicomnav::DicomReductionFilter::Maximum);
     }
     if (refresh) {
-        liver::roi::refresh_hybrid_envelope(inputs[1], *input.volume, envelope, factor != 1);
+        dicomnav::roi::refresh_hybrid_envelope(inputs[1], *input.volume, envelope, factor != 1);
         std::cout << "Local hybrid envelope refreshed.\n";
     } else {
-        liver::roi::export_hybrid(inputs[1], *input.volume, envelope, factor != 1, crop);
+        dicomnav::roi::export_hybrid(inputs[1], *input.volume, envelope, factor != 1, crop);
         std::cout << "Local hybrid package verified.\n";
     }
     return 0;

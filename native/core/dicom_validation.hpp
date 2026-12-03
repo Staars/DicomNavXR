@@ -4,7 +4,7 @@
 
 #include <string_view>
 
-namespace liver::detail {
+namespace dicomnav::detail {
 
 struct DicomSliceGeometry {
     std::uint32_t columns;
@@ -38,4 +38,4 @@ void decode_dicom_samples(std::span<const std::uint16_t> stored, unsigned bits_s
                           bool signed_samples, std::span<std::int16_t> decoded);
 bool materialize_integral_dicom_hu(std::span<std::int16_t> samples, DicomHuTransform transform);
 
-}  // namespace liver::detail
+}  // namespace dicomnav::detail

@@ -1,20 +1,20 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(LiverNavXROffscreenCt LANGUAGES C CXX)
+project(DicomNavXROffscreenCt LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "ct_offscreen requires the Android NDK and arm64-v8a")
 endif()
 
-set(LIVERNAV_OPENXR_HEADERS "" CACHE PATH "Include directory of the app's pinned OpenXR headers")
-if(NOT EXISTS "${LIVERNAV_OPENXR_HEADERS}/openxr/openxr.h")
-    message(FATAL_ERROR "Set LIVERNAV_OPENXR_HEADERS to the include directory of the app's OpenXR 1.1.54 AAR")
+set(DICOMNAV_OPENXR_HEADERS "" CACHE PATH "Include directory of the app's pinned OpenXR headers")
+if(NOT EXISTS "${DICOMNAV_OPENXR_HEADERS}/openxr/openxr.h")
+    message(FATAL_ERROR "Set DICOMNAV_OPENXR_HEADERS to the include directory of the app's OpenXR 1.1.54 AAR")
 endif()
 
 set(repo "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 set(xr_sources "${repo}/native/xr")
-add_subdirectory("${repo}/native/core" "${CMAKE_CURRENT_BINARY_DIR}/livernav-core")
-if(NOT LIVERNAV_ENABLE_DICOM)
-    message(FATAL_ERROR "ct_offscreen requires LIVERNAV_ENABLE_DICOM=ON")
+add_subdirectory("${repo}/native/core" "${CMAKE_CURRENT_BINARY_DIR}/dicomnav-core")
+if(NOT DICOMNAV_ENABLE_DICOM)
+    message(FATAL_ERROR "ct_offscreen requires DICOMNAV_ENABLE_DICOM=ON")
 endif()
 
 add_executable(ct_offscreen ct_offscreen.cpp
@@ -24,8 +24,8 @@ add_executable(ct_offscreen ct_offscreen.cpp
 )
 target_compile_features(ct_offscreen PRIVATE cxx_std_20)
 set_target_properties(ct_offscreen PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(ct_offscreen PRIVATE "${xr_sources}" "${LIVERNAV_OPENXR_HEADERS}")
-target_link_libraries(ct_offscreen PRIVATE livernav_dicom android log vulkan)
+target_include_directories(ct_offscreen PRIVATE "${xr_sources}" "${DICOMNAV_OPENXR_HEADERS}")
+target_link_libraries(ct_offscreen PRIVATE dicomnav_dicom android log vulkan)
 
 find_program(glslc glslc HINTS "${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}"
     NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)

@@ -10,29 +10,29 @@
 #include <string>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
-inline constexpr auto syntheticEnvelopeHeader = "# LiverNavXR synthetic envelope; DICOM LPS mm";
-inline constexpr auto localEnvelopeHeader = "# LiverNavXR local CT envelope; DICOM LPS mm";
-inline constexpr auto localCropEnvelopeHeader = "# LiverNavXR local CT crop envelope; DICOM LPS mm";
+inline constexpr auto syntheticEnvelopeHeader = "# DicomNavXR synthetic envelope; DICOM LPS mm";
+inline constexpr auto localEnvelopeHeader = "# DicomNavXR local CT envelope; DICOM LPS mm";
+inline constexpr auto localCropEnvelopeHeader = "# DicomNavXR local CT crop envelope; DICOM LPS mm";
 inline constexpr auto sourceVoxelBoxPrefix = "# SourceVoxelBox ";
 inline constexpr std::size_t maxEnvelopeVertices = 16'384;
 inline constexpr std::size_t maxEnvelopeTriangles = 32'768;
 
 struct HybridSourceCrop {
-    liver::Extent3u sourceDimensions;
-    liver::Extent3u firstVoxel;
-    std::optional<liver::Extent3u> retainedDimensions;
+    dicomnav::Extent3u sourceDimensions;
+    dicomnav::Extent3u firstVoxel;
+    std::optional<dicomnav::Extent3u> retainedDimensions;
 };
 
 struct HybridEnvelope {
     std::string seriesUid;
     bool synthetic = true;
     std::optional<HybridSourceCrop> crop;
-    std::vector<liver::DicomLpsMillimeters> vertices;
+    std::vector<dicomnav::DicomLpsMillimeters> vertices;
     std::vector<std::array<std::size_t, 3>> triangles;
 
-    liver::DicomSeriesMatch seriesMatch() const { return {seriesUid, synthetic}; }
+    dicomnav::DicomSeriesMatch seriesMatch() const { return {seriesUid, synthetic}; }
 };
 
 HybridEnvelope readHybridEnvelope(const std::filesystem::path& path);
@@ -60,4 +60,4 @@ private:
     std::vector<Node> nodes_;
 };
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

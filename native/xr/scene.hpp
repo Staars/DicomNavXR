@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 namespace detail {
 
@@ -191,4 +191,4 @@ inline void addResearchStatus(std::vector<Vertex>& vertices, float verticalOffse
     }
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

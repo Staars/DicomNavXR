@@ -4,7 +4,7 @@
 
 namespace {
 
-using namespace livernav::xr;
+using namespace dicomnav::xr;
 using namespace std::chrono_literals;
 
 template <typename To, typename From>

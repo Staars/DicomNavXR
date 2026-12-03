@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace liver {
+namespace dicomnav {
 
 struct DicomLpsMillimeters {
     double x, y, z;
@@ -104,4 +104,4 @@ DicomImportResult import_dicom_series(std::span<const std::filesystem::path> fil
                                      DicomSeriesMatch expected_series = {},
                                      DicomHuStorage hu_storage = DicomHuStorage::Integral);
 
-}  // namespace liver
+}  // namespace dicomnav

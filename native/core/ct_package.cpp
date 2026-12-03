@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace liver {
+namespace dicomnav {
 namespace {
 
 // All supported host and headset targets use these representations.
@@ -276,7 +276,7 @@ std::uint64_t voxel_bytes(Extent3u dimensions) {
 
 std::uint64_t package_bytes(const Layout& layout, std::uint64_t hu_bytes) {
     if (!valid_dicom_reduction_factor(layout.factor) ||
-        layout.vertices > livernav::xr::maxEnvelopeVertices || layout.triangles > livernav::xr::maxEnvelopeTriangles ||
+        layout.vertices > dicomnav::xr::maxEnvelopeVertices || layout.triangles > dicomnav::xr::maxEnvelopeTriangles ||
         (layout.vertices == 0) != (layout.triangles == 0)) {
         throw invalid_package();
     }
@@ -289,17 +289,17 @@ std::uint64_t package_bytes(const Layout& layout, std::uint64_t hu_bytes) {
     return overhead + hu_bytes;
 }
 
-std::optional<livernav::xr::HybridSourceCrop> envelope_crop(const Layout& layout, Extent3u retained) {
+std::optional<dicomnav::xr::HybridSourceCrop> envelope_crop(const Layout& layout, Extent3u retained) {
     if (same_extent(retained, layout.source.dimensions)) {
         return std::nullopt;
     }
-    return livernav::xr::HybridSourceCrop{layout.source.dimensions, layout.crop.first, retained};
+    return dicomnav::xr::HybridSourceCrop{layout.source.dimensions, layout.crop.first, retained};
 }
 
-void validate_envelope(const livernav::xr::HybridEnvelope& envelope, const DicomSeriesGeometry& prepared,
-                       const std::optional<livernav::xr::HybridSourceCrop>& crop) {
+void validate_envelope(const dicomnav::xr::HybridEnvelope& envelope, const DicomSeriesGeometry& prepared,
+                       const std::optional<dicomnav::xr::HybridSourceCrop>& crop) {
     const auto coordinates = [&](const DicomLpsMillimeters& point) {
-        return livernav::xr::envelopePointInVolume(point, prepared, crop);
+        return dicomnav::xr::envelopePointInVolume(point, prepared, crop);
     };
     for (const auto& point : envelope.vertices) {
         coordinates(point);
@@ -382,9 +382,9 @@ void verify_ct_package(const std::filesystem::path& path) {
 
 void write_ct_package(const std::filesystem::path& path, const DicomSeriesGeometry& source, CtVoxelBox crop,
                       std::uint32_t factor, std::span<const std::int16_t> hu,
-                      const livernav::xr::HybridEnvelope& envelope, DicomHuTransform hu_transform) {
-    if (!valid_dicom_reduction_factor(factor) || envelope.vertices.size() > livernav::xr::maxEnvelopeVertices ||
-        envelope.triangles.size() > livernav::xr::maxEnvelopeTriangles || !hu_transform.valid_for_int16()) {
+                      const dicomnav::xr::HybridEnvelope& envelope, DicomHuTransform hu_transform) {
+    if (!valid_dicom_reduction_factor(factor) || envelope.vertices.size() > dicomnav::xr::maxEnvelopeVertices ||
+        envelope.triangles.size() > dicomnav::xr::maxEnvelopeTriangles || !hu_transform.valid_for_int16()) {
         throw invalid_package();
     }
     const Layout layout{source, crop, factor, static_cast<std::uint32_t>(envelope.vertices.size()),
@@ -417,4 +417,4 @@ void write_ct_package(const std::filesystem::path& path, const DicomSeriesGeomet
     writer.finish();
 }
 
-}  // namespace liver
+}  // namespace dicomnav

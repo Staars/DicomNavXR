@@ -1,294 +1,272 @@
-# Architektur
-Android NativeActivity/kleine Java-Brücke nach Bedarf; C++20 Core, Vulkan über OpenXR-Grafikbindung, XR-Frame-Loop und Swapchains. Feature-Abfragen statt Annahmen. Rendering: 16-Bit-Volumen mit überprüfter HU-Abbildung, Transferfunktion, Ray Casting, MPR, später Min/Max-Bricks und Early Termination. Multiview nur bei Unterstützung. DICOM-Import über DCMTK. Geometrie anhand Image Position/Orientation Patient und Pixel Spacing prüfen; irreguläre Schichten und nicht unterstützte Formate ablehnen oder explizit resamplen. Tracking als getrenntes experimentelles Modul; Kamera-Zugriff, Intrinsics, Zeitstempel und Extrinsics zuerst verifizieren. Keine Annahme, dass Depth API medizinische Oberflächenmessung liefert. Dateiauswahl via Android Storage Access Framework, Import nur aus verifizierten lokalen Quellen; keine Netzwerkberechtigung. GPU- und CPU-Zeit getrennt messen.
+# Architecture
 
-Der Viewer verarbeitet synthetische CT-Serien, Phantomaufnahmen und für die Forschung freigegebene, vorab anonymisierte reale CT-Serien. Reale CT-Serien und daraus erzeugte Bilddaten bleiben bei Vorbereitung, Import, Darstellung und Export lokal auf macOS und Quest. Diese Daten sowie patientenbezogene Angaben dürfen nicht in Codex, Git, Logs oder Cloud gelangen. Experimentelles Tracking, registrierte Überlagerungen und Eingriffsversuche bleiben auf Phantome beschränkt. Der Viewer dient ausschließlich der Forschung.
+The app uses Android NativeActivity with a small Java bridge where needed, a C++20 core, and Vulkan through the OpenXR graphics binding. OpenXR manages the XR frame loop and swapchains. The app queries feature support, including multiview. Rendering uses 16-bit volume data with verified HU mapping, a transfer function, ray casting and MPR. Min/max bricks and early termination are later optimizations. DCMTK imports DICOM. Validate geometry using Image Position Patient, Image Orientation Patient and Pixel Spacing. Reject irregular slices and unsupported formats unless explicitly resampling. Tracking is a separate experimental module. Verify camera access, intrinsics, timestamps and extrinsics first. The Depth API provides no established medical surface measurement. The app uses Android's Storage Access Framework for file selection and only imports from verified local sources. It has no network permission. Measure CPU and GPU time separately.
 
-Die geplanten Architektur- und Abnahmeentscheidungen zu Runtime-Erkennung, Passthrough und Referenzraumwechsel sind in der [Roadmap](ROADMAP.md) dokumentiert.
+The viewer processes synthetic CT series, phantom scans, and real CT series anonymized in advance and approved for research. Real CT series and images generated from them stay on the Mac and Quest during preparation, import, display and export. Keep these data and patient information out of Codex, Git, logs and cloud services. Experimental tracking, registered overlays and intervention trials are restricted to phantoms. The viewer is for research only.
 
-## M1 · Android und Renderpfad
+The [roadmap](ROADMAP.md) covers the planned architecture and acceptance decisions for runtime discovery, passthrough and reference-space changes.
 
-Die Debug-App zielt auf Quest 3 und Android ARM64. Die Android-SDK-Werte
-`minSdk 32` und `targetSdk 34` folgen Metas Empfehlung für Quest-Geräte.
-Der Build verwendet Android-Plattform 37.0 mit `compileSdk 37`.
-Die kleine NativeActivity-Unterklasse
-zeigt native Fehler über den Android-UI-Thread an. Der Khronos-Loader kommt
-als Prefab-AAR mit den Manifest-Einträgen zur Runtime-Erkennung.
-[Meta-Manifestvorgaben](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) ·
-[Meta OpenXR Support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/)
+## M1 · Android and rendering
 
-Der OpenXR-Frame-Loop verwaltet je Auge eine Vulkan-Farbswapchain und
-Depth-Attachments. Die Abgabe wartet in M1 auf einen GPU-Fence. Dieses
-Verhalten vereinfacht die Überprüfung der Bildübergabe und dient als
-Ausgangspunkt für spätere GPU-Messungen. Ein sichtbarer Forschungshinweis
-ist Teil der Szene. Passthrough liegt als Compositor-Layer unter der
-Projektionsschicht und nutzt deren Quellalpha. Der erzwungene VR-Modus und
-der simulierte Ausfall sind separat prüfbar. [OpenXR-Spezifikation](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html)
+The debug app targets Quest 3 and Android ARM64. Its Android SDK settings,
+`minSdk 32` and `targetSdk 34`, follow Meta's guidance for Quest devices.
+The build uses Android platform 37.0 with `compileSdk 37`. A small
+NativeActivity subclass reports native errors on the Android UI thread.
+The Khronos loader ships as a Prefab AAR with manifest entries for runtime
+discovery. [Meta manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/) · [Meta OpenXR support](https://developers.meta.com/vr/documentation/native/android/mobile-openxr/)
 
-## M2 · Volumendarstellung und synthetische Referenz
+The OpenXR frame loop manages one Vulkan color swapchain and depth
+attachments per eye. Frame submission in M1 waits for a GPU fence, which
+simplifies verification of frame submission and provides a baseline for
+later GPU measurements. The scene displays a visible research notice.
+Passthrough is a compositor layer below the projection layer and uses
+the projection layer's source alpha. Forced VR mode and simulated
+passthrough failure can be tested independently. [OpenXR specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html)
 
-Die synthetische M2-Referenz dient als Host-Fixture und kann als
-DICOM-Serie für die Viewer- und Offscreen-Benchmarks erzeugt werden.
-Voxelgeometrie und Ausdehnung liegen in der Quelle in Millimetern vor.
-Der Renderer verwendet für das 3D-Volumen XR-Meter. Der Offscreen-Benchmark
-zeichnet zusätzlich drei orthogonale Schnitte in XR-Metern.
+## M2 · Volume rendering and synthetic reference
 
-Die GPU verwendet dieselbe 3D-Textur für beide Darstellungen. Der
-Ray-Casting-Pfad sucht das Intensitätsmaximum entlang eines Strahls pro
-Pixel und Auge (Maximum Intensity Projection, MIP). Die orthogonalen
-MPR-Flächen lesen jeweils einen mittleren Voxelindex aus der 3D-Textur.
-Die HU-Fensterung dient der Darstellung. Die gespeicherten HU bleiben
-unverändert. Eine spätere Transferfunktion kann auf diesen Daten aufbauen.
-[Vulkan-Bildformate](https://docs.vulkan.org/spec/latest/chapters/formats.html)
+The synthetic M2 reference serves as a host fixture and can be generated
+as a DICOM series for viewer and offscreen benchmarks. The source voxel
+geometry and extents are in millimeters. The renderer uses XR meters for
+the 3D volume. The offscreen benchmark also draws three orthogonal slices
+in XR meters.
 
-Der Upload verwendet einen wiederverwendbaren Staging-Puffer mit bis zu
-16 MiB. Zwischen den Upload-Batches verarbeitet der native Thread
-Android-Lifecycle-Ereignisse. Während einer Pause wartet er auf Resume,
-bei Destroy bricht er den Upload ab. CPU- und GPU-Timing werden getrennt
-gemessen. Messwerte aus Android Thermal und optionalen OpenXR-Erweiterungen
-werden mit ihrem jeweiligen Geltungsbereich protokolliert. [Vulkan-Timestamp-Abfragen](https://docs.vulkan.org/spec/latest/chapters/queries.html) · [Android Thermal API](https://developer.android.com/ndk/reference/group/thermal)
+The GPU uses the same 3D texture for both displays. The ray-casting
+path searches for maximum intensity along a ray per eye and pixel
+(Maximum Intensity Projection, MIP). Each orthogonal MPR plane reads a
+middle voxel index from the 3D texture. HU windowing affects display.
+The stored HU remain unchanged and can support a later transfer function.
+[Vulkan image formats](https://docs.vulkan.org/spec/latest/chapters/formats.html)
 
-Für MIP berechnet der Upload zusätzlich das exakte signed-HU-Maximum
-jedes Blocks von bis zu 8 × 8 × 8 Voxeln. Die Zusatztextur benötigt im
-500-MiB-Profil 1.024.000 Byte reine Texeldaten. Der Fragmentshader
-traversiert Blöcke vom Auge weg. Sobald ein Blockmaximum den bereits
-gefundenen sichtbaren Wert nicht übersteigen kann, kann der Shader den
-Block überspringen. In den übrigen Blöcken prüft er die getroffenen
-Voxelgrenzen. Bei gleichen Maxima bleibt das augennächste Segment
-maßgeblich. Die MPR-Flächen lesen weiterhin direkt aus der HU-Textur.
+Upload uses a reusable staging buffer of up to 16 MiB. The native thread
+handles Android lifecycle events between batches. It waits for resume
+while paused and aborts upload on destroy. CPU and GPU timings are
+measured separately. Logs record Android Thermal and optional OpenXR
+extension measurements with their scope. [Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html) · [Android Thermal API](https://developer.android.com/ndk/reference/group/thermal)
 
-## M3 · Lokaler Import und Darstellung
+For MIP, upload also computes the exact signed HU maximum for each block
+of up to 8 × 8 × 8 voxels. The additional texture occupies 1,024,000 bytes
+of raw texel data in the 500 MiB profile. The fragment shader traverses
+blocks from the eye outward. It skips a block if its maximum cannot
+exceed the visible value already found. In the remaining blocks, it
+checks the intersected voxel boundaries. For equal maxima, the segment
+nearest the eye wins. The MPR planes continue to read the HU texture
+directly.
 
-Der Importpfad trennt Dateiauswahl, CT-Dekodierung, Geometrievalidierung
-und GPU-Upload. Der Viewer startet mit einem Statusfeld und öffnet die
-Ordnerauswahl auf **A** am rechten Touch-Controller. Das kopfbezogene Feld zeigt
-die aktuelle Importphase. Beim Kopieren, Dekodieren und GPU-Upload zeigt es
-zusätzlich einen Fortschrittsbalken. Jede erfolgreich geladene Serie erscheint
-in 1:1-Skalierung über einer virtuellen Liege. Der GPU-Upload blendet eine zuvor
-geladene Serie vorübergehend aus, damit der Viewer die Ladeanzeige zügig
-aktualisieren kann. Bei einem fehlgeschlagenen Ersatz erscheint die vorige Serie
-wieder. Androids Storage Access
-Framework liefert einen Ordner-URI. Die App prüft den lokalen System-Provider
-vor dem Lesezugriff und verwendet privaten, bereinigten Zwischenspeicher.
-Die Native-Seite erhält ausschließlich temporäre lokale Pfade. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
+## M3 · Local import and visualization
 
-Die klassische CT-Serie wird als reguläres, orientiertes Voxelraster
-in DICOM-LPS-Millimetern validiert. Die Reihenfolge folgt der Projektion
-der Image Position auf die Schichtnormale. Die rechtshändige Abbildung
-`(L, -P, -S)` in Liegenkoordinaten erhält die Rasterachsen und physischen
-Abstände. Die CT-LPS-Koordinaten bleiben bis zur expliziten Umrechnung
-in Meter getrennt.
-Der direkte DICOM-Import auf der Quest übernimmt exakt darstellbare
-Int16-HU. Er prüft Geometrie und Datenformat vor dem Upload. [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
+The import path separates file selection, CT decoding, geometry validation
+and GPU upload. The viewer starts with a status panel. Press **A** on the
+right Touch controller to open the folder picker. The head-relative panel
+reports the current import stage and shows progress during copying,
+decoding and GPU upload. Each loaded series appears at 1:1 scale over a
+virtual table. Upload temporarily hides any previously loaded series so
+the viewer can update the progress display promptly. If replacement fails,
+the previous series reappears. The Android Storage Access Framework
+provides a folder URI. The app checks the local system provider before
+reading and uses a private cache that it cleans up. The native layer
+receives temporary local paths only. [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider)
 
-### Lokales CT-Paket vom Mac
+The importer validates a classic CT series as a regular, oriented voxel
+grid in DICOM LPS millimeters. It sorts by the projection of Image Position
+Patient onto the slice normal. The right-handed mapping `(L, -P, -S)`
+to table coordinates preserves grid axes and physical spacing. CT LPS
+coordinates remain distinct until explicitly converted to meters. Direct
+DICOM import on Quest accepts exactly representable Int16 HU and validates
+geometry and data format before upload. [DICOM Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html)
 
-Der Mac verwendet `ct_package` für Vorschau und Export. Beide Befehle
-verwenden denselben strikten DCMTK-Import. Die Vorschau liefert ein lokales
-Float32-HU-Raster und die zugehörige LPS-Geometrie an die Forschungsoberfläche.
-Der Export beschränkt das Raster auf den optionalen halb offenen Quell-ROI.
-Faktor 1 erhält sämtliche HU des gewählten Rasters. Die Faktoren 2, 4, 8
-und 16 verwenden das Maximum in gleich großen physischen Intervallen und
-erhalten die äußeren Voxelgrenzen. Die optionale Körperhülle entsteht aus dem
-vollständigen Quellraster. Die Quest zentriert sie bei einem Ausschnitt
-weiterhin im selben LPS-Raum wie das vorbereitete Raster. [DCMTK 3.7.0](https://support.dcmtk.org/docs/mod_dcmdata.html)
+### Local CT package from the Mac
 
-Für exakt als Int16 darstellbare HU schreibt der Export Paketversion 1.
-Paketversion 2 speichert bei Bruchteilen oder größeren HU-Werten die
-Int16-Codes mit einer gemeinsamen positiven HU-Transformation als
-exaktes Verhältnis ganzer Zahlen. Das Maximum der Codes ergibt auch
-das HU-Maximum. Serien mit unterschiedlichen Transformationen können
-als Version 1 exportiert werden, wenn alle HU in das Int16-Raster passen.
-Andernfalls meldet der Export die fehlende gemeinsame Transformation.
-[DICOM CT Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_c.8.2.html)
+The Mac uses `ct_package` for preview and export. Both commands use the
+same strict DCMTK importer. The preview supplies a local Float32 HU grid
+and corresponding LPS geometry to the research interface. Export restricts
+the grid to the optional half-open source ROI. Factor 1 preserves all HU
+in the selected grid. Factors 2, 4, 8 and 16 use the maximum in equal
+physical intervals and preserve the outer voxel boundaries. The optional
+body shell is generated from the full source grid. When the grid is cropped,
+the Quest keeps the shell centered in the same LPS space as the prepared
+grid. [DCMTK 3.7.0](https://support.dcmtk.org/docs/mod_dcmdata.html)
 
-Das binäre `.lvrct`-Format speichert eine Auflösungsstufe pro Datei. Es
-verwendet Little-Endian für alle Zahlen. Der Strukturteil enthält ausschließlich
-Geometrie und technische Felder. Auf die Datei gelten dieselben lokalen
-Datenregeln wie auf die zugrunde liegende freigegebene CT-Serie.
+Export writes package version 1 for HU values exactly representable as
+Int16. For fractional or larger HU values, version 2 stores Int16 codes
+and a shared positive HU transform expressed as an exact ratio of integers.
+The maximum code also gives the maximum HU. Series with different transforms
+can be exported as version 1 if all values fit the Int16 HU grid. Otherwise,
+the exporter reports the missing shared transform. [DICOM CT Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_c.8.2.html)
 
-| Bereich | Felder |
+The binary `.lvrct` format stores one resolution level per file and uses
+little-endian encoding for all numbers. Its structure contains geometry
+and technical fields only. The same rules for local data apply as for the
+underlying approved CT series.
+
+| Section | Fields |
 |---|---|
-| 184-Byte-Kopf | 8 Byte Kennung (`LVRCT` gefolgt von `0d 0a 1a`), Uint32-Version 1 oder 2, Uint32-Faktor, Uint32-Filter (0 für Faktor 1, sonst 1 für Maximum), Quellmaße und beide ROI-Ecken als drei Uint32-Tripel, fünf Float64-Tripel für Quellabstände, ersten Mittelpunkt und Spalten-, Zeilen- und Schichtrichtung, anschließend zwei Uint32 für Anzahl der Hüllenpunkte und Dreiecke |
-| HU-Transformation in Version 2 | Drei Int64-Werte für Steigung, Offset und Nenner. `HU = (Steigung × Code + Offset) / Nenner`. |
-| Raster | Int16-HU in Version 1, Int16-Codes in Version 2. X ist der schnellste Index, gefolgt von Y und Z. Maße, Abstände und Ursprung folgen aus Quellgeometrie, ROI und Faktor. |
-| Optionale Hülle | Float64-LPS-mm-Tripel der Hüllenpunkte, dann Uint32-Tripel mit nullbasierten Punktindizes. Für ein Paket ohne Hülle sind beide Zähler null. |
-| Prüfsumme | Uint32 CRC-32 (IEEE) über Kopf und Nutzdaten |
+| 184-byte header | 8-byte magic (`LVRCT` followed by `0d 0a 1a`), Uint32 version 1 or 2, Uint32 factor, Uint32 filter (0 for factor 1, otherwise 1 for maximum), source dimensions and both ROI corners as three Uint32 triples, five Float64 triples for source spacing, first center, and column, row and slice directions, then two Uint32 values for the number of shell vertices and triangles |
+| HU transform in version 2 | Three Int64 values for slope, offset and denominator. `HU = (slope × code + offset) / denominator`. |
+| Grid | Int16 HU in version 1, Int16 codes in version 2. X is the fastest index, followed by Y and Z. Source geometry, ROI and factor determine dimensions, spacing and origin. |
+| Optional shell | Float64 LPS-mm triples for shell vertices, followed by Uint32 triples of zero-based vertex indices. A package without a shell has zero in both counts. |
+| Checksum | Uint32 CRC-32 (IEEE) over the header and payload |
 
-Der Export schreibt eine private Staging-Datei, liest sie zur Prüfung erneut
-und veröffentlicht sie atomar unter dem gewählten neuen Namen. Der
-Paketleser ist eigenständig und verwendet DCMTK ausschließlich im separaten
-DICOM-Importpfad. Er prüft Layout, erwartete Länge, Geometrie, Mesh-Indizes
-und CRC-32. Die Paketgröße ist auf 768 MiB begrenzt. HU-Raster und Hülle
-wandern gemeinsam über den bestehenden Vulkan-Upload in den Viewer.
+The exporter writes a private staging file, reads it back for validation,
+and atomically publishes it under the selected new name. The package reader
+operates independently. Only the separate DICOM import path uses DCMTK.
+The reader checks layout, expected length, geometry, mesh indices and
+CRC-32. Packages are limited to 768 MiB. The HU grid and shell use
+the existing Vulkan upload together.
 
-Die Debug-Übergabe verwendet ADB und eine separate Eingangsdatei pro
-Generation. Die App speichert die Generationen im privaten
-`no_backup/ct-packages`-Ordner. Sie berücksichtigt vollständige
-Eingangsdateien und markiert eine neue Generation erst nach verifiziertem
-Laden und erfolgreichem GPU-Upload als aktiv. Die vorige Generation bleibt
-für die Wiederherstellung verfügbar. Die gespeicherten Generationen sind
-offline zugänglich. [Android Debug Bridge](https://developer.android.com/tools/adb)
+The debug handoff uses ADB and a separate incoming file for each generation.
+The app stores generations in its private `no_backup/ct-packages` directory.
+It considers complete incoming files and marks a new generation active
+after verified loading and successful GPU upload. The previous generation
+remains available for recovery. Stored generations are accessible offline.
+[Android Debug Bridge](https://developer.android.com/tools/adb)
 
-### Platzierung und Bedienung
+### Placement and controls
 
-Nach jedem erfolgreichen Upload legt die erste gültige, aktiv getrackte
-Kopfpose die gemeinsame Pose für Volumen und Liege im OpenXR-LOCAL-Raum
-fest. Das Fußende liegt zunächst 0,60 m in horizontaler Blickrichtung und
-die Liegenoberkante 0,50 m unter der Augenhöhe. Der rechte Daumenstick
-verschiebt die gemeinsame Pose entlang der horizontalen Kopfausrichtung.
-Bei gehaltenem linkem X hebt oder senkt seine Y-Achse die Szene in LOCAL.
-Die X-Achse des linken Daumensticks dreht die Szene um ihre
-vertikale Achse durch den Liegenmittelpunkt. Seine Y-Achse skaliert Volumen
-und Liege gleichmäßig um diesen Punkt von 0,5× bis 2×. Der Viewer speichert
-den Zoomfaktor getrennt von der starren LOCAL-Pose und wendet ihn bei der
-Darstellung beider Augen an. Strahlabtastung, Clipping und Liegenverdeckung
-verwenden die physische Volumengeometrie. Die Steuerung verwendet eine
-Totzone und die vorhergesagte Bilddauer. Die Platzierung kann den
-Kopf passieren. Beim Loslassen bleiben Pose und Zoom bei Kopfbewegungen
-im LOCAL-Raum verankert. Der Richtungspfeil verwendet dieselbe skalierte
-Geometrie wie die Darstellung. Während des Imports, bei Fokusverlust oder
-ohne aktiv getrackte Kopfpose pausiert die Bedienung.
-Nach einem LOCAL-Wechsel überträgt der Viewer die Pose anhand der
-Runtime-Transformation. Bei fehlender Transformation erfasst er die Pose neu.
-[OpenXR-Referenzräume](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrReferenceSpaceType.html) · [LOCAL-Wechsel](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html) · [Touch-Controllerbindungen](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_oculus_touch_controller_profile) · [Bilddauer](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrFrameState.html)
+After each successful upload, the first valid, actively tracked head
+pose sets the common pose of the volume and table in OpenXR LOCAL space.
+The foot end is initially 0.60 m along the horizontal viewing direction.
+The top of the table sits 0.50 m below eye level. The right thumbstick
+moves the shared pose relative to the horizontal head direction. Holding
+left **X** makes the right stick's Y axis raise or lower the scene in
+LOCAL space. The left stick's X axis turns the scene about its vertical
+axis through the table center. Its Y axis scales the volume and table
+uniformly around that point from 0.5× to 2×. The viewer stores zoom
+separately from the rigid LOCAL pose and applies it to both eyes. Ray
+sampling, clipping and table occlusion use the physical volume geometry.
+Input uses a dead zone and the predicted frame interval. Placement can
+pass through the head position. On release, pose and zoom remain anchored
+in LOCAL space as the head moves. The direction arrow uses the same scaled
+geometry as the display. Input pauses during import, on focus loss or
+without an actively tracked head pose. After LOCAL space changes, the
+viewer carries the pose forward using the runtime transform. If the
+transform is unavailable, the viewer captures the pose again.
+[OpenXR reference spaces](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrReferenceSpaceType.html) · [LOCAL space changes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html) · [Touch controller bindings](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_oculus_touch_controller_profile) · [Frame interval](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrFrameState.html)
 
-Der CT-Viewer bindet `trigger/value`, `squeeze/value`, `aim/pose` und
-`grip/pose` getrennt für beide Touch-Controller. Bei abgelehnten
-Bindungspfaden schlägt der Viewer die Bindungen einzeln zusätzlich
-zu den bereits akzeptierten vor. Profile, abgelehnte Bindungspfade und
-Wechsel der Aim- und Trigger-Aktivität werden protokolliert.
-Im Simple-Controller-Profil öffnet rechts **Select** den Import und
-links **Select** wählt mit dem Zielstrahl eine Schaltfläche.
-Die Posen werden in LOCAL
-zur vorhergesagten Anzeigezeit ermittelt. Der sichtbare Strahl folgt der
-lokalen −Z-Achse der Aim-Pose. Ein Triggerklick wählt eine Schaltfläche im
-kopfbezogenen Bedienfeld. Die Schaltflächen haben Vorrang bei der
-Strahlauswahl. Im Hybridmodus trifft der Strahl andernfalls das sichtbare,
-am Voxelraster ausgerichtete VOI. Beim Greifen mit einer Hand
-speichert der Viewer die Mitte des Fensters relativ zur Grip-Pose. Beim
-Ziehen überträgt er die Mitte über die aktuelle Grip-Pose und die inverse,
-skalierte Volumentransformation zurück ins CT-Raster. Die Fenstergröße und
-Rasterausrichtung bleiben erhalten. Nur die Fenstermitte wird bewegt und
-auf das verfügbare Raster begrenzt. Rahmenfarbe und Bedienvorrang während
-des Griffs folgen demselben Zustand für beide Augen. Fokusverlust,
-fehlendes Grip-Tracking oder ein Wechsel des LOCAL-Bezugs beenden das Ziehen
-an der letzten Position. Ein neuer Griff setzt ein Loslassen voraus.
-[OpenXR-Posen](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_standard_pose_identifiers) · [OpenXR-Bindungsvorschläge](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSuggestInteractionProfileBindings.html) · [Meta Touch Plus](https://developers.meta.com/vr/documentation/native/pc/native-touch-plus-controllers/) · [Pose-Gültigkeit](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrSpaceLocationFlagBits.html)
+The CT viewer binds `trigger/value`, `squeeze/value`, `aim/pose` and
+`grip/pose` separately for both Touch controllers. If the runtime rejects
+a batch of binding paths, the viewer proposes the paths one at a time
+alongside those already accepted. It logs profiles, rejected paths and
+changes in aim and trigger activity. In the Simple Controller profile,
+right **Select** opens import and left **Select** chooses a button with
+the aim ray. Poses are located in LOCAL at the predicted display time.
+The visible ray follows the negative local Z axis of the aim pose. A
+trigger click selects a button in the head-relative panel. Buttons take
+priority in ray selection. In hybrid mode the ray otherwise hits the
+visible, voxel-aligned VOI. For a one-hand grab, the viewer stores the
+window center relative to the grip pose. While dragging, it maps the
+center back into the CT grid using the current grip pose and the inverse
+scaled volume transform. The viewer moves only the window center and
+bounds it to the available grid. Window size and grid orientation remain
+fixed. Both eyes use the same state to determine outline color and input
+priority during a grab. Focus loss, loss of grip tracking or a LOCAL space
+change ends the drag at its last position. Release before starting a new
+grab. [OpenXR poses](https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html#_standard_pose_identifiers) · [OpenXR suggested bindings](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSuggestInteractionProfileBindings.html) · [Meta Touch Plus](https://developers.meta.com/vr/documentation/native/pc/native-touch-plus-controllers/) · [Pose validity](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrSpaceLocationFlagBits.html)
 
-Bei zwei gehaltenen Grifftasten hat die freie CT-Drehung Vorrang vor
-dem VOI-Griff. Die Verbindungslinie zwischen beiden Griffposen und eine
-Achse der rechten Griffpose bilden den Drehrahmen. Die Drehung wirkt
-um die CT-Mitte und bleibt als Versatz im Liegenraum gespeichert.
-Der Versatz wirkt auch auf Hybrid-Hülle, VOI und Strahltreffer. Bei
-gedrehtem CT überspringt der Viewer die Liegengeometrie und den
-Liegenschnitt des Volumenstrahls. Der linke Stick dreht weiterhin die
-gesamte Platzierung um die vertikale Achse. Rechtes **B**, die Schaltfläche
-**B RESET** und die von OpenXR gelieferte linke Menütaste verwenden
-dieselbe Platzierungsfunktion wie der Import, mit der aktuellen Kopfpose.
-Zoom, CT-Drehung und VOI kehren zur Startkonfiguration zurück. Bei
-senkrechtem Blick bestimmt die horizontale Kopfquerachse die Orientierung.
+When both grip buttons are held, free CT rotation takes priority over VOI
+grabbing. The line between the grip poses and one axis of the right grip
+pose form the rotation frame. Rotation is about the CT center and is stored
+as an offset in table space. The offset also applies to the hybrid shell,
+VOI and ray hits. For a rotated CT, the viewer skips the table geometry and
+the volume ray's intersection with the table. The left stick still rotates
+the entire placement around the vertical axis. Right **B**, **B RESET**
+and the left menu button reported by OpenXR invoke the same placement
+function as import, using the current head pose. Zoom, CT rotation and
+the VOI return to their initial configuration. When looking straight up
+or down, the horizontal head-right axis determines orientation.
 
-Die [Handsteuerung](HAND_CONTROLS.md) verwendet denselben Treffertest für die
-Schaltflächen im HUD und am Handgelenk. Die Menüpose folgt der verfolgten linken
-Hand und richtet das Raster der Schaltflächen zum Kopf aus. Der Einhandzug misst
-den Positionsversatz der Handfläche ab Griffbeginn und transformiert ihn ins
-VOI-Raster. Der Zweihandgriff verwendet die Ausrichtung, den Abstand und den
-Mittelpunkt beider Handflächen für Rotation, Zoom und Verschiebung. Bei einem
-Wechsel der Eingabequelle endet der aktuelle Griff. Die Handsteuerung wirkt
-auf die Ansicht des Forschungsviewers. Phantomregistrierung hat einen eigenen
-Trackingpfad.
+[Hand controls](HAND_CONTROLS.md) use the same hit test for HUD and wrist
+buttons. The menu pose follows the tracked left hand and faces the button
+grid toward the head. One-handed dragging measures palm displacement
+from the start of the grab and transforms it into the VOI grid. Two-handed
+grabbing uses the palms' orientation, distance and midpoint for rotation,
+zoom and translation. Changing input source ends the current grab.
+Hand controls operate the research viewer. Phantom registration has its
+own tracking path.
 
-Linkes Y wechselt die Intensitätsfenster des Volumenstrahls und stellt
-nach dem letzten Fenster den beim Start gewählten MIP- oder Transfermodus
-wieder her. Die Anzeige liest dieselben unveränderten HU-Texturen.
-**HAUT AN / HAUT AUS** ändert ausschließlich das Zeichnen des Hybrid-Meshes.
-RESET und neuer Import aktivieren die Haut und den Startmodus wieder.
-Ein Index der geschlossenen Hüllendreiecke ermittelt Oberflächenabstand
-und Innenlage der Kopfmitte in Volumenkoordinaten. Beide Augen erhalten
-pro Frame denselben Sichtbarkeitsfaktor. Die Hülle erreicht ihre normale
-Opazität ab 16 cm Anzeigeabstand, blendet bis zur Oberfläche stetig aus
-und bleibt innerhalb vollständig ausgeblendet. Bei einem Hybrid-Ausschnitt
-bleibt die Körperhülle die Referenz, auch wenn sie über den CT-Ausschnitt
-hinausragt. Der Volumenstrahl startet innerhalb der Volumen- oder VOI-Box
-an der Near Plane und läuft zur Austrittsfläche. Der VOI bleibt ans
-Voxelraster gebunden.
+Left **Y** cycles intensity windows for volume rays and restores the
+startup MIP or transfer mode after the last window. These modes read the
+same unchanged HU textures. **SKIN ON / SKIN OFF** controls drawing of the
+hybrid mesh. Reset and import restore the shell and startup mode. An index
+of closed shell triangles determines the distance of the head center
+from the surface and whether it is inside, in volume coordinates. Both
+eyes receive the same visibility factor for each frame. The shell reaches
+its normal opacity at a viewing distance of 16 cm, fades steadily toward
+the surface and is fully hidden inside. For a cropped hybrid view the
+body shell remains the reference, even if it extends beyond the CT crop.
+Inside the volume or VOI box, the volume ray starts at the near plane and
+continues to the exit face. The VOI remains aligned to the voxel grid.
 
-Der Import schätzt die Kontaktfläche und Zentrierung vor der optionalen
-Volumenreduktion aus der größten 6-fach zusammenhängenden Komponente
-oberhalb −200 HU auf einem Raster mit höchstens 1.048.576 Proben.
-Die Komponentenmitte in L und S zentriert die Liege. Der posteriorste
-Probenrand bestimmt die Bezugshöhe der Liegenoberkante. Bei weniger
-als vier zusammenhängenden Proben verwendet der Viewer die CT-Boxmitte
-und blendet die Liege aus. Die HU-Auswahl ist eine Darstellungsheuristik
-und kann zusammenhängendes Fremdmaterial erfassen.
+Before optional volume reduction, import estimates the contact surface
+and centering from the largest 6-connected component above −200 HU on a
+grid with up to 1,048,576 samples. The component center in L and S centers
+the table. The most posterior sample boundary sets the reference height for
+the top of the table. With fewer than four connected samples, the viewer
+uses the CT box center and hides the table. This HU selection is a display
+heuristic and can include connected foreign material.
 
-Die Front-to-back-Transferfunktion ist im Viewer voreingestellt. MIP
-bleibt per Startparameter verfügbar. Die Clipping-Ebene
-ist in Millimetern relativ zur Volumenmitte angegeben und folgt der
-lokalen Schichtnormalen. Die Startoptionen und die Testschritte stehen in der
-[Android-Anleitung](../android/README.md).
+The viewer defaults to front-to-back transfer rendering. MIP is available
+as a launch option. The clipping plane is specified in millimeters relative
+to the volume center and follows the local slice normal. See the [Android
+guide](../android/README.md) for launch options and test steps.
 
-### Aufrechte VOI-Platzierung und schattiertes HU-Preset
+### Upright VOI placement and shaded HU preset
 
-**VOI ONLY** setzt die reguläre Viewer-Pose auf 1,5× Zoom und eine
-aufrechte Ausrichtung mit der anterioren Seite zum Betrachter. Die
-Platzierung übernimmt die horizontale Blickrichtung beim Auslösen. Die
-vorderste Begrenzung der VOI-Box liegt in dieser Richtung 0,30 m vor der
-Kopfposition, die Boxmitte auf Augenhöhe. Die normale Rotationsregel
-blendet die Liege aus. Die Schaltfläche setzt **HAUT AUS**. VOI-Rahmen,
-Ausschnittbewegung, Hautschalter und übrige Bedienung bleiben verfügbar.
-Jeder Klick platziert das zu diesem Zeitpunkt gewählte Rasterfenster neu.
+**VOI ONLY** puts the viewer at 1.5× zoom with the VOI upright and the
+anterior side facing the viewer. Placement uses the horizontal viewing
+direction at activation. The frontmost boundary of the VOI box lies
+0.30 m from the head in that direction, with the box center at eye level.
+The normal rotation rule hides the table. The button sets **SKIN OFF**.
+The VOI frame, crop movement, shell toggle and other controls remain
+available. Each click repositions the currently selected grid window.
 
-**SOFT 300+ HU** verwendet eine Front-to-back-Transferfunktion. Die
-Extinktion steigt weich von 300 bis 480 HU an und die Farbe wechselt
-zwischen 300 und 750 HU von Rot zu hellem Orange. Erreicht der Strahl
-20 % kumulierte Deckkraft, berechnet der Shader die Beleuchtung aus den
-lokalen, auf den Rasterabstand bezogenen Änderungen der Dichte. Schwache
-Gradienten bleiben nahe der Grundhelligkeit. Das HU-Kriterium kann auch
-Knochen und Verkalkung einschließen.
+**SOFT 300+ HU** uses a front-to-back transfer function. Extinction
+increases smoothly from 300 to 480 HU and color shifts from red to
+light orange between 300 and 750 HU. When the ray reaches 20% accumulated
+opacity, the shader computes lighting from local density changes relative
+to grid spacing. Weak gradients stay near the base brightness. The HU
+criterion can include bone and calcification.
 
-## M4 · Separate Kameradiagnose
+## M4 · Separate camera diagnostics
 
-Der optionale Debug-Build enthält eine 2D-Activity mit eigenem Einstieg.
-Der Nutzer fordert die Laufzeitberechtigung
-`horizonos.permission.HEADSET_CAMERA` an und startet die Probe separat.
-Die Probe verwendet Android Camera2 aus dem vorhandenen SDK. Sie
-identifiziert Passthrough-RGB über Metas `camera_source=0` und verlangt
-auch die dokumentierte Links/Rechts-Kennung. Sie bevorzugt die linke
-Kamera mit angekündigtem YUV-Ausgabeformat und 1280 × 960, sofern die
-gewählte Kamera diese Größe meldet. [Meta Passthrough Camera API](https://developers.meta.com/vr/documentation/native/android/pca-native-overview/) · [Android Camera2](https://developer.android.com/reference/android/hardware/camera2/CameraManager)
+The optional debug build includes a 2D activity with its own entry point.
+The user requests the `horizonos.permission.HEADSET_CAMERA` runtime
+permission and launches the probe separately. The probe uses Android
+Camera2 from the existing SDK. It identifies passthrough RGB with Meta's
+`camera_source=0` and requires the documented left/right identifier.
+It prefers the left camera with advertised YUV output and uses 1280 × 960
+when the selected camera advertises that size. [Meta Passthrough Camera API](https://developers.meta.com/vr/documentation/native/android/pca-native-overview/) · [Android Camera2](https://developer.android.com/reference/android/hardware/camera2/CameraManager)
 
-Ein `ImageReader` empfängt bis zu acht `YUV_420_888`-Frames. Die Probe liest
-Format, Abmessungen und Zeitstempel und schließt jeden Puffer im Callback.
-Kamera, Capture-Session und Reader werden bei Abschluss, Fehler, Timeout
-oder `onPause` geschlossen. Kameracallbacks und Lebenszyklus laufen auf
-demselben Looper. [Android ImageReader](https://developer.android.com/reference/android/media/ImageReader)
+An `ImageReader` receives up to eight `YUV_420_888` frames. The probe reads
+the format, dimensions and timestamp and closes each buffer in the callback.
+It closes the camera, capture session and reader on completion, error,
+timeout or `onPause`. Camera callbacks and lifecycle handling share a looper.
+[Android ImageReader](https://developer.android.com/reference/android/media/ImageReader)
 
-Die Probe kopiert ausschließlich die Y-Ebene anhand des Zeilenabstands
-in einen wiederverwendeten, dicht gepackten Arbeitsspeicherpuffer. Sie
-verarbeitet vollständige Bildausschnitte mit Dimensionen ab 32 Pixeln
-und höchstens 1280 × 960. Ein Hintergrundthread analysiert jeweils ein
-Bild. Ist er beschäftigt, zählen weitere Bilder nur für den
-Zeitstempelabgleich und als übersprungene Analysen. Bei Abbruch verwirft
-die Probe ausstehende Ergebnisse. Bildpuffer bleiben im Arbeitsspeicher.
-AprilTag v3.4.5 meldet `tag36h11`-IDs und je vier Ecken in der gelieferten
-Bildorientierung, mit x nach rechts und y nach unten. Pro Bild werden
-höchstens 16 Funde ausgegeben. Der Markerpfad enthält keine Poseberechnung.
-[Android YUV_420_888](https://developer.android.com/reference/android/graphics/ImageFormat#YUV_420_888) · [AprilTag-Detektions-API](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/apriltag.h)
+The probe uses row stride to copy only the Y plane into a reusable, tightly
+packed memory buffer. It processes complete image crops with dimensions of
+at least 32 pixels and at most 1280 × 960. A background thread analyzes one
+image at a time. When it is busy, the probe counts additional frames as
+skipped analyses and uses them only for timestamp matching. The probe
+discards pending results on cancellation. Image buffers stay in memory.
+AprilTag v3.4.5 reports `tag36h11` IDs and four corners per marker in the
+supplied image orientation, with x increasing right and y increasing down.
+The probe reports up to 16 detections per image. The marker path performs
+no pose calculation. [Android YUV_420_888](https://developer.android.com/reference/android/graphics/ImageFormat#YUV_420_888) · [AprilTag detection API](https://github.com/AprilRobotics/apriltag/blob/v3.4.5/apriltag.h)
 
-Ab API 33 fordert die Probe die Sensorzeitbasis für die Ausgabe an und
-ab API 34 explizit die Belichtungsstartzeit. Auf API 32 nutzt sie das
-Standardverhalten eines YUV-Readers ohne Video-Encoder. Der Abgleich
-von `Image.getTimestamp()` und `CaptureResult.SENSOR_TIMESTAMP`
-erfolgt mit Nanosekundenwerten aus derselben Sitzung. Nur bei gemeldetem
-`REALTIME` berechnet die Probe die Zeit bis zum Empfang auf dem
-Android-Looper. Der Wert enthält die Verarbeitung bis zur Zustellung
-und die Callback-Planung. XR-Uhr, Bild-zu-Display-Latenz und
-XR-Kamerapose bleiben Gegenstand separater Messungen. [Android OutputConfiguration](https://developer.android.com/reference/android/hardware/camera2/params/OutputConfiguration) · [Android CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult)
+On API 33 and above, the probe requests the sensor time base for output.
+On API 34 and above, it explicitly requests exposure start time. On API 32
+it uses the default behavior of a YUV reader without a video encoder.
+`Image.getTimestamp()` and `CaptureResult.SENSOR_TIMESTAMP` are matched
+using nanosecond values from the same session. Only with a reported
+`REALTIME` time base does the probe compute elapsed time to receipt on the
+Android looper. The value includes processing before delivery and callback
+scheduling. The XR clock, image-to-display latency and XR camera pose
+require separate measurements. [Android OutputConfiguration](https://developer.android.com/reference/android/hardware/camera2/params/OutputConfiguration) · [Android CaptureResult](https://developer.android.com/reference/android/hardware/camera2/CaptureResult)
 
-Intrinsics sind Sensorkoordinaten in Pixeln und werden mit Sensorflächen
-und Crop-Metadaten protokolliert. Extrinsics bleiben im vom
-Android-Schlüssel `LENS_POSE_REFERENCE` bezeichneten Referenzrahmen
-mit Quaternion und Metern. Optionale Felder können auf dem Quest-Build
-oder mit der eingeschränkten Berechtigung fehlen. Tracking und
-Registrierung haben keine Verbindung zur Probe. [Android CameraCharacteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics)
+Intrinsics use sensor coordinates in pixels. The probe logs them with
+sensor regions and crop metadata. Extrinsics use a quaternion and meters
+in the reference frame named by Android's `LENS_POSE_REFERENCE` key.
+Optional fields can be absent on the Quest build or with restricted
+permission. Tracking and registration run independently of the probe.
+[Android CameraCharacteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics)

@@ -20,8 +20,8 @@ using Pixel = std::uint8_t;
 
 bool check_brick_maxima() {
     // Different partial extents exercise all three axes and X-fastest packing.
-    constexpr liver::Extent3u dimensions{9, 10, 11};
-    livernav::xr::MipBricks bricks(dimensions);
+    constexpr dicomnav::Extent3u dimensions{9, 10, 11};
+    dicomnav::xr::MipBricks bricks(dimensions);
     std::array<Hu, dimensions.x * dimensions.y> slice{};
     for (std::uint32_t z = 0; z < dimensions.z; ++z) {
         slice.fill(-1000);
@@ -77,15 +77,15 @@ constexpr Hu reference_hu(int x, int y, int z) {
 }
 
 bool check_geometry_and_voxels() {
-    const auto& baseline = liver::kBaselinePhantom;
-    const auto& preview = liver::kPreviewPhantom;
+    const auto& baseline = dicomnav::kBaselinePhantom;
+    const auto& preview = dicomnav::kPreviewPhantom;
     const auto base_size = baseline.extent_meters();
     const auto preview_size = preview.extent_meters();
     const auto near = [](float left, float right) { return std::abs(left - right) < 1e-7f; };
     const auto& [bx, by, bz] = baseline.dimensions;
     const auto& [px, py, pz] = preview.dimensions;
     if (bx != 512 || by != 512 || bz != 1000 || px != kReferenceWidth || py != kReferenceHeight ||
-        pz != kReferenceDepth || liver::volume_bytes(bx, by, bz, sizeof(Hu)) != 524288000ULL ||
+        pz != kReferenceDepth || dicomnav::volume_bytes(bx, by, bz, sizeof(Hu)) != 524288000ULL ||
         !near(base_size.x, 0.384f) || !near(base_size.y, 0.320f) || !near(base_size.z, 0.500f) ||
         !near(preview_size.x, base_size.x) || !near(preview_size.y, base_size.y) ||
         !near(preview_size.z, base_size.z)) {
@@ -119,7 +119,7 @@ bool check_geometry_and_voxels() {
         Sample{266, 256, 500, 1200}, Sample{267, 256, 500, 180},
     };
     for (const auto [x, y, z, hu] : samples) {
-        if (liver::phantom_hu(baseline, x, y, z) != hu) {
+        if (dicomnav::phantom_hu(baseline, x, y, z) != hu) {
             std::cerr << "Baseline HU mismatch at " << x << ',' << y << ',' << z << '\n';
             return false;
         }
@@ -128,16 +128,16 @@ bool check_geometry_and_voxels() {
 }
 
 bool check_preview() {
-    const auto& preview = liver::kPreviewPhantom;
+    const auto& preview = dicomnav::kPreviewPhantom;
     std::vector<Hu> slice(kReferenceWidth * kReferenceHeight);
     std::array<Hu, 1> wrong_size{42};
-    if (liver::fill_phantom_slice(preview, 0, wrong_size) || wrong_size[0] != 42 ||
-        liver::fill_phantom_slice(preview, kReferenceDepth, slice)) {
+    if (dicomnav::fill_phantom_slice(preview, 0, wrong_size) || wrong_size[0] != 42 ||
+        dicomnav::fill_phantom_slice(preview, kReferenceDepth, slice)) {
         std::cerr << "Out-of-bounds slice or invalid span accepted\n";
         return false;
     }
     for (int z = 0; z < kReferenceDepth; ++z) {
-        if (!liver::fill_phantom_slice(preview, z, slice)) {
+        if (!dicomnav::fill_phantom_slice(preview, z, slice)) {
             std::cerr << "Valid preview slice was rejected\n";
             return false;
         }

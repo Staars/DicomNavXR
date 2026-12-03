@@ -95,7 +95,7 @@ def test_export(tool, fixtures, output):
                               for y in range(first[1], end[1]) for x in range(first[0], end[0]))
     assert reduced_hu == max_bins(native_hu, size, output_size) == meshless_hu
     assert mesh == reduced_mesh and mesh and not meshless_mesh
-    for token in ("DICM", "SYNTHETIC^PHANTOM", "LIVERNAVXR-TEST", fixture.uid("regular")):
+    for token in ("DICM", "SYNTHETIC^PHANTOM", "DICOMNAVXR-TEST", fixture.uid("regular")):
         assert token.encode("ascii") not in native_data and token.encode("ascii") not in reduced_data
     inspection = json.loads(run(tool, "--inspect", source, "2", *crop))
     assert inspection["output"]["dimensions"] == list(output_size)
@@ -182,6 +182,6 @@ def test_affine_export(tool, fixtures, output):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="livernav-ct-package-test-") as directory:
+    with tempfile.TemporaryDirectory(prefix="dicomnav-ct-package-test-") as directory:
         test_export(Path(sys.argv[1]), Path(sys.argv[2]), Path(directory))
         test_affine_export(Path(sys.argv[1]), Path(sys.argv[2]), Path(directory))

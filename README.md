@@ -1,20 +1,22 @@
-# LiverNavXR
-Autarker Forschungsprototyp für CT-Volumenvisualisierung auf Meta Quest 3 mit lokaler CT-Vorbereitung auf macOS. Experimente zu Tracking, registrierten Überlagerungen und MR-gestützten Leberpunktionen finden ausschließlich an Phantomen statt. Klinische Nutzung und Patientenentscheidungen sind ausgeschlossen.
+# DicomNavXR
 
-## Start auf macOS (M4, 24 GB)
-1. ZIP entpacken, Terminal im Projekt öffnen.
-2. `bash setup_macos.sh` prüft Werkzeuge; `bash setup_macos.sh --install` installiert nach ausdrücklicher Wahl Homebrew-Pakete (Homebrew muss vorhanden sein).
-3. Android Studio öffnen, SDK/NDK/CMake über SDK Manager installieren; Versionen mit Codex anhand offizieller Dokumentation abstimmen.
-4. `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure`
-5. Ordner in Codex öffnen und MASTER_PROMPT.md als Auftrag verwenden.
-6. Quest-Entwicklermodus und USB-Debugging einrichten; `adb devices` prüfen.
+Standalone research prototype for CT volume visualization on Meta Quest 3, with local CT preparation on macOS. Experiments involving tracking, registered overlays, and mixed reality-guided liver puncture are limited to phantoms. The prototype is for research use only. Clinical use and patient decisions are prohibited.
 
-Der Host-Build prüft den C++20-Core. Die native OpenXR/Vulkan-App zeigt lokal ausgewählte DICOM-Serien als 3D-Volumen. Die [Handsteuerung](docs/HAND_CONTROLS.md) ergänzt die Controller-Bedienung. Build- und ADB-Befehle stehen in der [Android-Anleitung](android/README.md). Der [Projektstand](docs/STATUS.md) weist den APK-Build und die Quest-Abnahme getrennt aus.
+## Get started on macOS (M4, 24 GB)
 
-Der Forschungsviewer verarbeitet synthetische CT-Serien, Phantomaufnahmen und für die Forschung freigegebene, vorab anonymisierte reale CT-Serien. Reale CT-Serien und daraus erzeugte Bilddaten bleiben lokal auf Mac und Quest. Diese Daten sowie patientenbezogene Angaben gehören weder in Codex noch in Git, Logs oder Cloud. Die Quest-App benötigt keine Netzwerkberechtigung.
+1. Extract the ZIP and open a terminal in the project directory.
+2. Run `bash setup_macos.sh` to check the required tools. Run `bash setup_macos.sh --install` to explicitly opt in to installing packages through Homebrew, which must already be installed.
+3. Open Android Studio and install the SDK, NDK, and CMake through SDK Manager. Verify compatible versions with Codex using official documentation.
+4. Run `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure`.
+5. Open the project in Codex and use [MASTER_PROMPT.md](MASTER_PROMPT.md) as the task.
+6. Enable Quest developer mode and USB debugging. Check the connection with `adb devices`.
 
-Referenzen: https://registry.khronos.org/OpenXR/ ; https://registry.khronos.org/vulkan/ ; https://developer.android.com/ndk ; https://developers.meta.com/horizon/ (API- und Versionsstand vor Implementierung prüfen).
+The host build checks the C++20 core. The native OpenXR and Vulkan app displays locally selected DICOM series as 3D volumes. [Hand controls](docs/HAND_CONTROLS.md) complement controller input. Build and ADB commands are in the [Android guide](android/README.md). [Project status](docs/STATUS.md) reports the APK build and Quest acceptance testing separately.
 
-## Projektfortschritt
+The research viewer supports synthetic CT series, phantom scans, and real CT series that have been anonymized beforehand and approved for research. Real CT series and derived image data stay on the Mac and Quest. Keep these data and any patient information out of Codex, Git, logs, and the cloud. The Quest app runs without network permission.
 
-Der [Implementierungsplan](docs/ROADMAP.md) enthält die Abnahmekriterien. Der [Projektstand](docs/STATUS.md) enthält die geprüfte Toolchain, Testergebnisse und offene Punkte für die nächste Session.
+Check the available APIs and versions before implementing changes. [Khronos OpenXR](https://registry.khronos.org/OpenXR/) · [Khronos Vulkan](https://registry.khronos.org/vulkan/) · [Android NDK](https://developer.android.com/ndk) · [Meta Horizon](https://developers.meta.com/horizon/)
+
+## Project progress
+
+The [implementation roadmap](docs/ROADMAP.md) defines the acceptance criteria. [Project status](docs/STATUS.md) records the verified toolchain, test results, and remaining work for the next session.

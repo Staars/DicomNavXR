@@ -5,7 +5,7 @@
 #include <cmath>
 #include <iostream>
 
-using namespace livernav::xr;
+using namespace dicomnav::xr;
 
 namespace {
 

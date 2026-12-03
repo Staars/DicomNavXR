@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct ViewerAimSpace {};
 using ControllerAimSpace = ViewerAimSpace;
@@ -260,4 +260,4 @@ private:
     ViewerRotationGrab rotationGrab_;
 };
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

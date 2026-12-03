@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 using Point = HybridEnvelopeSurface::Point;
@@ -79,13 +79,18 @@ HybridEnvelope readHybridEnvelope(const std::filesystem::path& path) {
     std::ifstream input(path);
     std::string line;
     constexpr std::string_view uidPrefix = "# SeriesInstanceUID ";
+    constexpr std::string_view legacySyntheticHeader = "# LiverNavXR synthetic envelope; DICOM LPS mm";
+    constexpr std::string_view legacyLocalHeader = "# LiverNavXR local CT envelope; DICOM LPS mm";
+    constexpr std::string_view legacyCropHeader = "# LiverNavXR local CT crop envelope; DICOM LPS mm";
     HybridEnvelope envelope;
-    if (!std::getline(input, line) ||
-        (line != syntheticEnvelopeHeader && line != localEnvelopeHeader && line != localCropEnvelopeHeader)) {
+    if (!std::getline(input, line)) {
         throw invalid();
     }
-    envelope.synthetic = line == syntheticEnvelopeHeader;
-    const bool cropped = line == localCropEnvelopeHeader;
+    envelope.synthetic = line == syntheticEnvelopeHeader || line == legacySyntheticHeader;
+    const bool cropped = line == localCropEnvelopeHeader || line == legacyCropHeader;
+    if (!envelope.synthetic && !cropped && line != localEnvelopeHeader && line != legacyLocalHeader) {
+        throw invalid();
+    }
     if (!std::getline(input, line) || !line.starts_with(uidPrefix)) {
         throw invalid();
     }
@@ -127,7 +132,7 @@ HybridEnvelope readHybridEnvelope(const std::filesystem::path& path) {
         std::string extra;
         record >> kind;
         if (kind == "v") {
-            liver::DicomLpsMillimeters vertex{};
+            dicomnav::DicomLpsMillimeters vertex{};
             if (envelope.vertices.size() == maxEnvelopeVertices || !envelope.triangles.empty() ||
                 !(record >> vertex.x >> vertex.y >> vertex.z) || record >> extra ||
                 !std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z)) {
@@ -245,4 +250,4 @@ float HybridEnvelopeSurface::visibility(std::span<const Point> vertices, const P
     return inside ? 0.0f : blend * blend * (3.0f - 2.0f * blend);
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

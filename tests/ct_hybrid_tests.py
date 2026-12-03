@@ -56,6 +56,9 @@ def verify_refresh(tool, source, wrong_source, directory, factor):
     obj = directory / "envelope.obj"
     expected = obj.read_bytes()
     headers = [line for line in expected.splitlines() if line.startswith(b"#")]
+    if not headers[0].startswith(b"# DicomNavXR local CT "):
+        raise RuntimeError("The exported envelope is missing the current project name.")
+    headers[0] = headers[0].replace(b"DicomNavXR", b"LiverNavXR")
     old_envelope = b"\n".join([*headers, b"v 0 0 0", b"v 1 0 0", b"v 0 1 0", b"f 1 2 3", b""])
     obj.write_bytes(old_envelope)
     dicom = directory / "dicom"
@@ -75,7 +78,7 @@ def verify_refresh(tool, source, wrong_source, directory, factor):
 
 def main():
     tool = Path(sys.argv[1])
-    with tempfile.TemporaryDirectory(prefix="livernav-hybrid-test-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dicomnav-hybrid-test-") as temporary:
         work = Path(temporary)
         solid_source, hollow_source = work / "solid", work / "hollow"
         write_series(solid_source, hollow=False)

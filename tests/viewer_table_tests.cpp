@@ -8,7 +8,7 @@
 
 namespace {
 
-using namespace livernav::xr;
+using namespace dicomnav::xr;
 
 bool near(double a, double b) {
     return std::abs(a - b) < 1e-6;
@@ -220,9 +220,9 @@ bool checkZoom() {
 bool checkDicomTable() {
     // Grid columns point A, rows point L, slices point S. Mark an asymmetric
     // body with an isolated denser object farther posterior than its contact.
-    const liver::DicomSeriesGeometry geometry{{7, 6, 5}, {6, 8, 10}, {12, 50, -40},
+    const dicomnav::DicomSeriesGeometry geometry{{7, 6, 5}, {6, 8, 10}, {12, 50, -40},
                                               {0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-    liver::DicomVolume volume{geometry, std::vector<int16_t>(7 * 6 * 5, -1000)};
+    dicomnav::DicomVolume volume{geometry, std::vector<int16_t>(7 * 6 * 5, -1000)};
     const auto put = [&](int x, int y, int z, int16_t hu) { volume.hu[(z * 6 + y) * 7 + x] = hu; };
     put(3, 1, 1, 0);
     put(4, 1, 1, 0);
@@ -246,7 +246,7 @@ bool checkDicomTable() {
         draw.minimum[3] != 1.0f) {
         return false;
     }
-    const auto reduced = liver::reduce_dicom_volume(volume, 2, liver::DicomReductionFilter::Mean);
+    const auto reduced = dicomnav::reduce_dicom_volume(volume, 2, dicomnav::DicomReductionFilter::Mean);
     const auto reducedDraw = makeViewerTable(reduced.geometry, bounds, 0.007f);
     for (std::size_t i = 0; i < m.size(); ++i) {
         if (!near(reducedDraw.tableFromVolume.matrix[i], m[i])) {

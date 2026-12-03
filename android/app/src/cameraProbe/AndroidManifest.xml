@@ -5,7 +5,7 @@
 
     <application>
         <activity
-            android:name="org.livernavxr.research.CameraProbeActivity"
+            android:name="org.dicomnavxr.research.CameraProbeActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/camera_probe_title"

@@ -15,7 +15,7 @@
 #include <memory>
 #include <type_traits>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 namespace {
 
 static_assert(sizeof(ColumnMajorMatrix) == 64);  // GLSL mat4 push constant
@@ -57,23 +57,23 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
         switch (button) {
             case ViewerButton::Reset: return hands ? "RESET" : "B RESET";
             case ViewerButton::VoiOnly: return "VOI ONLY";
-            case ViewerButton::Skin: return selected ? "HAUT AN" : "HAUT AUS";
+            case ViewerButton::Skin: return selected ? "SKIN ON" : "SKIN OFF";
             case ViewerButton::Vessels: return {};
-            case ViewerButton::Move: return "VERSCHIEBEN";
+            case ViewerButton::Move: return "MOVE";
             case ViewerButton::ZoomOut: return "-";
             case ViewerButton::ZoomIn: return "+";
-            case ViewerButton::Hide: return "HUD AUS";
-            case ViewerButton::RotateX: return "DREH X";
-            case ViewerButton::RotateY: return "DREH Y";
-            case ViewerButton::RotateZ: return "DREH Z";
+            case ViewerButton::Hide: return "HUD OFF";
+            case ViewerButton::RotateX: return "ROTATE X";
+            case ViewerButton::RotateY: return "ROTATE Y";
+            case ViewerButton::RotateZ: return "ROTATE Z";
             case ViewerButton::Picker: return loadCaption;
-            case ViewerButton::OpenHud: return "HUD AN";
+            case ViewerButton::OpenHud: return "HUD ON";
         }
         return {};
     }();
     if (!caption.empty()) {
         const float pixel = wrist ? std::min(0.0035f, (bounds.width - 0.008f) / (4 * caption.size() - 1)) :
-            button == ViewerButton::Move ? 0.0044f : 0.0065f;
+            0.0065f;
         addStatusLine(vertices, caption, (bounds.top + bounds.bottom + 5 * pixel) / 2,
                       {0.95f, 0.96f, 1.0f}, bounds.centerX, z + 0.002f, pixel);
     }
@@ -100,10 +100,10 @@ void addVoiFrame(std::vector<Vertex>& vertices) {
 
 constexpr XrVector3f benchmarkVolumeCenter{-0.41f, 0.06f, -1.45f};
 
-Transform<LocalSpace, VolumeSpace> placeDicomVolume(const liver::DicomSeriesGeometry& geometry,
+Transform<LocalSpace, VolumeSpace> placeDicomVolume(const dicomnav::DicomSeriesGeometry& geometry,
                                                    XrVector3f center) {
     // Preserve the historical standing-volume orientation used for offscreen comparisons.
-    const auto directionInXr = [](liver::DicomLpsDirection direction) {
+    const auto directionInXr = [](dicomnav::DicomLpsDirection direction) {
         return std::array{static_cast<float>(-direction.x), static_cast<float>(direction.z),
                           static_cast<float>(direction.y)};
     };
@@ -665,14 +665,14 @@ void VulkanRenderer::changeViewerLocalSpace(std::optional<XrPosef> localInPrevio
     }
 }
 
-void VulkanRenderer::setDicomVolume(const liver::DicomVolume& source,
+void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
                                    const std::function<void(int)>& reportProgress,
                                    const std::optional<TissueBounds>& tissueBounds, bool trialRoi,
                                    const std::optional<HybridEnvelope>& envelope,
                                    const std::function<void()>& commit) {
     const auto& [width, height, depth] = source.geometry.dimensions;
     const auto& spacing = source.geometry.spacing;
-    const auto bytes = liver::volume_bytes(width, height, depth, sizeof(int16_t));
+    const auto bytes = dicomnav::volume_bytes(width, height, depth, sizeof(int16_t));
     if (volumePipeline_ == VK_NULL_HANDLE) {
         throw std::runtime_error("This scene cannot display DICOM volumes");
     }
@@ -1004,8 +1004,8 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         geometry->frameVertices = static_cast<uint32_t>(vertices.size() - frameStart);
     }
     if (sceneMode_ == SceneMode::DicomViewer) {
-        const std::string_view loadCaption = volumeOptions_.hybrid ? "HYBRID LADEN" :
-            volumeOptions_.allowCtPackages ? "CT LADEN" : "DICOM LADEN";
+        const std::string_view loadCaption = volumeOptions_.hybrid ? "LOAD HYBRID" :
+            volumeOptions_.allowCtPackages ? "LOAD CT" : "LOAD DICOM";
         const auto appendRange = [&](Geometry::Range& range, auto draw) {
             range.first = static_cast<uint32_t>(vertices.size());
             draw();
@@ -1051,7 +1051,7 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
                     const auto [low, high, shaded] = viewerVesselPresets[preset];
                     std::string label;
                     if (preset == 0) {
-                        label = hands ? "HU PRESET AUS" : "Y VESSELS OFF";
+                        label = hands ? "HU PRESET OFF" : "Y VESSELS OFF";
                     } else {
                         label = shaded ? "SOFT " + std::to_string(low) + "+ HU" :
                             std::to_string(low) + "-" + std::to_string(high) + " HU";
@@ -1068,7 +1068,7 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
             appendRange(geometry->wristVesselLabels[preset], [&] {
                 const auto bounds = viewerWristButtons[static_cast<std::size_t>(ViewerButton::Vessels)];
                 const auto [low, high, shaded] = viewerVesselPresets[preset];
-                const auto label = preset == 0 ? std::string{"HU AUS"} : shaded ? std::to_string(low) + "+ HU" :
+                const auto label = preset == 0 ? std::string{"HU OFF"} : shaded ? std::to_string(low) + "+ HU" :
                     std::to_string(low) + "-" + std::to_string(high) + " HU";
                 constexpr float pixel = 0.0023f;
                 addStatusLine(vertices, label, (bounds.top + bounds.bottom + 5 * pixel) / 2,
@@ -1476,4 +1476,4 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
     return static_cast<double>(elapsedTicks) * timestampPeriodNs_ / 1e6;
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

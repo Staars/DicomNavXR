@@ -16,7 +16,7 @@ namespace {
 
 using Index = std::array<std::uint32_t, 3>;
 using Spacing = std::array<double, 3>;
-using liver::roi::VoxelBox;
+using dicomnav::roi::VoxelBox;
 
 struct Plane {
     std::size_t horizontal;
@@ -51,17 +51,17 @@ struct Selection {
     }
 };
 
-Index volumeDimensions(const liver::DicomVolume& volume) {
+Index volumeDimensions(const dicomnav::DicomVolume& volume) {
     const auto [x, y, z] = volume.geometry.dimensions;
     return {x, y, z};
 }
 
-Spacing volumeSpacing(const liver::DicomVolume& volume) {
+Spacing volumeSpacing(const dicomnav::DicomVolume& volume) {
     const auto [x, y, z] = volume.geometry.spacing;
     return {x, y, z};
 }
 
-NSImage* sliceImage(const liver::DicomVolume& volume, Plane plane, std::uint32_t slice,
+NSImage* sliceImage(const dicomnav::DicomVolume& volume, Plane plane, std::uint32_t slice,
                     double level, double windowWidth) {
     const auto dimensions = volumeDimensions(volume);
     const auto width = dimensions[plane.horizontal];
@@ -296,7 +296,7 @@ NSTextField* numberInput(NSInteger value, id target, SEL action) {
     NSArray<NSTextField*>* _firstFields;
     NSArray<NSTextField*>* _lastFields;
     NSArray<NSControl*>* _volumeControls;
-    std::shared_ptr<const liver::DicomVolume> _volume;
+    std::shared_ptr<const dicomnav::DicomVolume> _volume;
     Index _position;
     Selection _selection;
     BOOL _busy;
@@ -322,7 +322,7 @@ NSTextField* numberInput(NSInteger value, id target, SEL action) {
                                            backing:NSBackingStoreBuffered defer:NO];
     _window.minSize = NSMakeSize(800, 680);
     _window.releasedWhenClosed = NO;
-    _window.title = @"LiverNavXR ROI Selector";
+    _window.title = @"DicomNavXR ROI Selector";
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _window.delegate = self;
     NSView* content = _window.contentView;
@@ -524,9 +524,9 @@ NSTextField* numberInput(NSInteger value, id target, SEL action) {
     const std::filesystem::path path(folder.fileSystemRepresentation);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString* diagnostic = nil;
-        std::shared_ptr<const liver::DicomVolume> volume;
+        std::shared_ptr<const dicomnav::DicomVolume> volume;
         try {
-            auto result = liver::roi::import_directory(path, [self](std::size_t completed, std::size_t total) {
+            auto result = dicomnav::roi::import_directory(path, [self](std::size_t completed, std::size_t total) {
                 if (completed % 32 == 0 || completed == total / 2 || completed == total) {
                     const auto phase = completed <= total / 2 ? @"Reading DICOM headers" : @"Decoding CT slices";
                     const auto count = completed <= total / 2 ? completed : completed - total / 2;
@@ -537,7 +537,7 @@ NSTextField* numberInput(NSInteger value, id target, SEL action) {
                 }
             });
             if (result.volume) {
-                volume = std::make_shared<liver::DicomVolume>(std::move(*result.volume));
+                volume = std::make_shared<dicomnav::DicomVolume>(std::move(*result.volume));
             } else {
                 diagnostic = diagnosticText(result.diagnostic);
             }
@@ -794,7 +794,7 @@ NSTextField* numberInput(NSInteger value, id target, SEL action) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString* outcome;
         try {
-            const auto geometry = liver::roi::export_crop(path, *volume, box);
+            const auto geometry = dicomnav::roi::export_crop(path, *volume, box);
             const auto [x, y, z] = geometry.dimensions;
             outcome = [NSString stringWithFormat:@"Export complete  ·  %u × %u × %u voxels", x, y, z];
         } catch (const std::filesystem::filesystem_error&) {
@@ -824,8 +824,8 @@ int main(int argc, const char* argv[]) {
         }
         NSMenu* menuBar = [[NSMenu alloc] init];
         NSMenuItem* appMenuItem = [[NSMenuItem alloc] init];
-        NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"LiverNavXR ROI Selector"];
-        [appMenu addItemWithTitle:@"Quit LiverNavXR ROI Selector" action:@selector(terminate:) keyEquivalent:@"q"];
+        NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"DicomNavXR ROI Selector"];
+        [appMenu addItemWithTitle:@"Quit DicomNavXR ROI Selector" action:@selector(terminate:) keyEquivalent:@"q"];
         appMenuItem.submenu = appMenu;
         [menuBar addItem:appMenuItem];
         app.mainMenu = menuBar;

@@ -7,20 +7,20 @@
 #include <span>
 #include <vector>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 inline constexpr std::uint32_t mipBrickEdge = 8;
 
 class MipBricks {
 public:
-    static constexpr liver::Extent3u extentFor(liver::Extent3u voxels) {
+    static constexpr dicomnav::Extent3u extentFor(dicomnav::Extent3u voxels) {
         const auto divide = [](std::uint32_t size) {
             return size / mipBrickEdge + (size % mipBrickEdge != 0);
         };
         return {divide(voxels.x), divide(voxels.y), divide(voxels.z)};
     }
 
-    explicit MipBricks(liver::Extent3u voxels)
+    explicit MipBricks(dicomnav::Extent3u voxels)
         : voxels_(voxels), dimensions_(extentFor(voxels)),
           maxima_(static_cast<std::size_t>(dimensions_.x) * dimensions_.y * dimensions_.z,
                   std::numeric_limits<std::int16_t>::lowest()) {}
@@ -42,9 +42,9 @@ public:
     std::span<const std::int16_t> maxima() const { return maxima_; }
 
 private:
-    liver::Extent3u voxels_;
-    liver::Extent3u dimensions_;
+    dicomnav::Extent3u voxels_;
+    dicomnav::Extent3u dimensions_;
     std::vector<std::int16_t> maxima_;
 };
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

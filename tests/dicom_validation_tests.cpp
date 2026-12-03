@@ -9,10 +9,10 @@
 
 namespace {
 
-using liver::detail::DicomSliceGeometry;
-using liver::detail::decode_dicom_hu;
-using liver::detail::dicom_hu_rescale;
-using liver::detail::validate_dicom_geometry;
+using dicomnav::detail::DicomSliceGeometry;
+using dicomnav::detail::decode_dicom_hu;
+using dicomnav::detail::dicom_hu_rescale;
+using dicomnav::detail::validate_dicom_geometry;
 
 bool expect(bool condition, std::string_view test) {
     if (!condition) {
@@ -110,13 +110,13 @@ bool check_hu() {
 }
 
 bool check_reduction() {
-    using liver::DicomReductionFilter;
-    const liver::DicomVolume source{
+    using dicomnav::DicomReductionFilter;
+    const dicomnav::DicomVolume source{
         .geometry = {{3, 2, 1}, {2, 4, 8}, {10, 20, 30}, {0, 1, 0}, {-1, 0, 0}, {0, 0, 1}},
         .hu = {-1000, -70, 900, -1000, 100, 1100},
     };
-    const auto maximum = liver::reduce_dicom_volume(source, 2, DicomReductionFilter::Maximum);
-    const auto mean = liver::reduce_dicom_volume(source, 2, DicomReductionFilter::Mean);
+    const auto maximum = dicomnav::reduce_dicom_volume(source, 2, DicomReductionFilter::Maximum);
+    const auto mean = dicomnav::reduce_dicom_volume(source, 2, DicomReductionFilter::Mean);
     const auto& geometry = mean.geometry;
     const auto& origin = geometry.first_voxel_center;
     bool passed = expect(geometry.dimensions.x == 2 && geometry.dimensions.y == 1 &&
@@ -128,10 +128,10 @@ bool check_reduction() {
                      "maximum includes all voxels intersecting each reduced cell");
     passed &= expect(mean.hu == std::vector<int16_t>{-662, 672},
                      "mean weights partial cells and rounds to signed HU");
-    const auto quarter = liver::reduce_dicom_volume(source, 4, DicomReductionFilter::Maximum);
+    const auto quarter = dicomnav::reduce_dicom_volume(source, 4, DicomReductionFilter::Maximum);
     passed &= expect(quarter.hu == std::vector<int16_t>{1100} && near(quarter.geometry.spacing.x, 6),
                      "reduction keeps a cell along axes smaller than the factor");
-    const auto full = liver::reduce_dicom_volume(source, 1, DicomReductionFilter::Mean);
+    const auto full = dicomnav::reduce_dicom_volume(source, 1, DicomReductionFilter::Mean);
     passed &= expect(full.hu == source.hu && near(full.geometry.first_voxel_center.y, 20),
                      "factor one preserves samples and geometry");
 
@@ -146,7 +146,7 @@ bool check_reduction() {
     };
     constexpr std::array cases{ReductionCase{8, 3, -324}, ReductionCase{16, 2, -382}};
     for (const auto [factor, width, mean_at_end] : cases) {
-        const auto reduced = liver::reduce_dicom_volume(stripe, factor, DicomReductionFilter::Maximum);
+        const auto reduced = dicomnav::reduce_dicom_volume(stripe, factor, DicomReductionFilter::Maximum);
         const auto& g = reduced.geometry;
         const auto& first = g.first_voxel_center;
         passed &= expect(g.dimensions.x == width && g.dimensions.y == 1 && g.dimensions.z == 1 &&
@@ -154,7 +154,7 @@ bool check_reduction() {
                          "higher factors retain the oriented physical bounds over multiple cells");
         passed &= expect(reduced.hu.size() == width && reduced.hu.front() == -500 && reduced.hu.back() == 500,
                          "higher factors preserve maximum HU through the last voxel");
-        const auto averaged = liver::reduce_dicom_volume(stripe, factor, DicomReductionFilter::Mean);
+        const auto averaged = dicomnav::reduce_dicom_volume(stripe, factor, DicomReductionFilter::Mean);
         passed &= expect(averaged.hu.size() == width && averaged.hu.front() == -500 &&
                          averaged.hu.back() == mean_at_end, "higher factors weight the last voxel in HU");
     }

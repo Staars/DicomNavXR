@@ -1,4 +1,4 @@
-package org.livernavxr.research;
+package org.dicomnavxr.research;
 
 import android.app.Activity;
 import android.content.pm.PackageManager;

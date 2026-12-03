@@ -6,7 +6,7 @@
 #include <limits>
 #include <numeric>
 
-namespace liver::detail {
+namespace dicomnav::detail {
 namespace {
 
 // Tolerances for DICOM decimal-string rounding of synthetic image geometry.
@@ -304,4 +304,4 @@ bool materialize_integral_dicom_hu(std::span<std::int16_t> samples, DicomHuTrans
     return true;
 }
 
-}  // namespace liver::detail
+}  // namespace dicomnav::detail

@@ -3,7 +3,7 @@
 #include <array>
 #include <type_traits>
 
-namespace livernav::xr {
+namespace dicomnav::xr {
 
 struct LocalSpace {};
 struct EyeSpace {};
@@ -51,4 +51,4 @@ constexpr Transform<From, To> inverseRigid(const Transform<To, From>& transform)
     return {inverse};
 }
 
-}  // namespace livernav::xr
+}  // namespace dicomnav::xr

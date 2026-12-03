@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace liver {
+namespace dicomnav {
 
 struct Extent3u {
     std::uint32_t x;
@@ -10,4 +10,4 @@ struct Extent3u {
     std::uint32_t z;
 };
 
-}  // namespace liver
+}  // namespace dicomnav
