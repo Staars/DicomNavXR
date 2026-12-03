@@ -1,4 +1,5 @@
 #include "dicom_bridge.hpp"
+#include "mesh_bridge.hpp"
 #include "scene.hpp"
 #include "vulkan_renderer.hpp"
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
@@ -32,6 +34,8 @@ constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr auto opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 constexpr int32_t maxRenderScalePercent = 100;
 constexpr int32_t minRenderScalePercent = 20;
+enum class ViewerLaunchRequest { None, Volume, Mesh, Pair };
+std::atomic<ViewerLaunchRequest> viewerLaunchRequest{ViewerLaunchRequest::None};
 constexpr XrPassthroughStateChangedFlagsFB passthroughFailureFlags =
     XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB |
     XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB |
@@ -400,6 +404,7 @@ public:
     XrApp& operator=(const XrApp&) = delete;
 
     void initialize(const std::function<void()>& pollStartupEvents);
+    void updateViewerMode(JNIEnv* env, DicomInbox& inbox);
     bool pollEvents();
     ViewerInput pollViewerActions();
     void openRequestedDicom(JNIEnv* env, const DicomInbox& inbox);
@@ -492,6 +497,7 @@ private:
     bool userPresent_ = true;
     bool controllerInputArmed_ = false;
     bool viewerPickerRequested_ = false;
+    bool viewerPairRequested_ = false;
     bool focused_ = false;
     bool running_ = false;
     bool firstFrame_ = true;
@@ -1245,6 +1251,36 @@ void XrApp::openRequestedDicom(JNIEnv* env, const DicomInbox& inbox) {
     }
 }
 
+void XrApp::updateViewerMode(JNIEnv* env, DicomInbox& inbox) {
+    const auto request = viewerLaunchRequest.exchange(ViewerLaunchRequest::None);
+    auto mode = graphics_.takeViewerModeRequest();
+    if (!options_.ctPackagesEnabled()) {
+        return;
+    }
+    if (request == ViewerLaunchRequest::Pair) {
+        viewerPairRequested_ = true;
+    } else if (request == ViewerLaunchRequest::Mesh) {
+        if (!graphics_.hasLinkedMesh()) {
+            loadStandaloneMesh(env, activity_->clazz, graphics_);
+        }
+        mode = ViewerMode::Mesh;
+    } else if (request == ViewerLaunchRequest::Volume) {
+        mode = ViewerMode::Volume;
+    }
+    if (viewerPairRequested_ && inbox.canOpenPicker()) {
+        viewerPairRequested_ = false;
+        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
+        if (!startCtPackage(env, activity_->clazz, CtPackageRequest::OpenPair, true)) {
+            DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PackageStorageFailed);
+        }
+    }
+    if (mode && (*mode == ViewerMode::Mesh) != graphics_.showingMesh()) {
+        cancelViewerInput();
+        graphics_.setViewerMode(*mode);
+        metrics_ = {};
+    }
+}
+
 void XrApp::updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrDuration displayPeriod,
                                     DicomInbox* inbox, const ViewerInput& input) {
     auto controllers = input.actionsSynced ? locateViewerControllers(displayTime) : ViewerControllerInputs{};
@@ -1264,7 +1300,7 @@ void XrApp::updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrD
                                 source == ViewerInputSource::Hands ? "hands" : "controllers");
         }
     }
-    const bool pickerAvailable = inbox && inbox->canOpenPicker();
+    const bool pickerAvailable = !graphics_.showingMesh() && inbox && inbox->canOpenPicker();
     if (source == ViewerInputSource::Hands) {
         viewerPickerRequested_ = graphics_.adjustViewerHands(head, hands, pickerAvailable,
                                                              std::chrono::nanoseconds{displayTime});
@@ -1348,7 +1384,7 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
             };
         }
         graphics_.setDicomVolume(pending->volume, reportUpload, pending->tissueBounds, pending->trialRoi,
-                                 pending->envelope, commit);
+                                 pending->envelope, commit, pending->mesh ? &*pending->mesh : nullptr);
         metrics_ = {};
         inbox.finishUpload(true);
     } catch (const std::exception& error) {
@@ -1373,7 +1409,7 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
         showDicomUploadError(env, activity_->clazz);
         if (package && !graphics_.hasVolume() && package->origin != CtPackageOrigin::Previous) {
             startCtPackage(env, activity_->clazz, package->origin == CtPackageOrigin::Incoming
-                ? CtPackageRequest::RestoreCurrent : CtPackageRequest::RestorePrevious);
+                ? CtPackageRequest::RestoreCurrent : CtPackageRequest::RestorePrevious, package->paired);
         }
     }
 }
@@ -1792,7 +1828,7 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
     const bool lossPending = waited == XR_SESSION_LOSS_PENDING || begun == XR_SESSION_LOSS_PENDING;
-    const bool passthrough = passthroughLayer_ != XR_NULL_HANDLE;
+    const bool passthrough = passthroughLayer_ != XR_NULL_HANDLE && !graphics_.showingMesh();
     std::array<XrCompositionLayerProjectionView, eyeCount> views{};
     XrCompositionLayerProjection projection{.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerPassthroughFB background{.type = XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
@@ -1856,6 +1892,13 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
 
 }  // namespace
 }  // namespace dicomnav::xr
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_dicomnavxr_research_MainActivity_requestViewerMode(JNIEnv*, jobject, jboolean mesh, jboolean pair) {
+    using namespace dicomnav::xr;
+    viewerLaunchRequest.store(pair == JNI_TRUE ? ViewerLaunchRequest::Pair :
+                              mesh == JNI_TRUE ? ViewerLaunchRequest::Mesh : ViewerLaunchRequest::Volume);
+}
 
 extern "C" void android_main(android_app* app) {
     using namespace dicomnav::xr;
@@ -1935,6 +1978,7 @@ extern "C" void android_main(android_app* app) {
             if (xr.running()) {
                 ViewerInput input;
                 if (state.resumed && xr.userPresent() && dicomInbox) {
+                    xr.updateViewerMode(env, *dicomInbox);
                     xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
                     if (state.resumed && xr.running() && xr.userPresent()) {
                         input = xr.pollViewerActions();

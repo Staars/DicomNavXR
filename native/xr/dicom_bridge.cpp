@@ -54,7 +54,7 @@ bool callActivity(JNIEnv* env, jobject activity, const char* name, const char* m
 }
 
 bool callPackageResult(JNIEnv* env, jobject activity, const char* name, const char* signature,
-                       const std::string& generation, jvalue option) {
+                       const CtPackageImport& package, jvalue option) {
     if (env->PushLocalFrame(2) < 0) {
         jniFailed(env);
         return false;
@@ -65,12 +65,12 @@ bool callPackageResult(JNIEnv* env, jobject activity, const char* name, const ch
         env->PopLocalFrame(nullptr);
         return false;
     }
-    const jstring id = env->NewStringUTF(generation.c_str());
+    const jstring id = env->NewStringUTF(package.generation.c_str());
     if (jniFailed(env) || !id) {
         env->PopLocalFrame(nullptr);
         return false;
     }
-    const jvalue args[] = {{.l = id}, option};
+    const jvalue args[] = {{.l = id}, option, {.z = static_cast<jboolean>(package.paired)}};
     const bool applied = env->CallBooleanMethodA(activity, method, args) == JNI_TRUE;
     const bool succeeded = !jniFailed(env) && applied;
     env->PopLocalFrame(nullptr);
@@ -279,7 +279,7 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
     }
 }
 
-CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, jstring path,
+CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, jstring path, jstring meshPath,
                                                 jstring id, jint originValue) {
     uint64_t generation = 0;
     {
@@ -311,13 +311,18 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
             envelope.emplace(std::move(package.envelope));
         }
         const auto tissueBounds = envelope && envelope->crop ? std::nullopt : sampleTissueBounds(package.volume);
+        std::optional<MeshInspectionGeometry> mesh;
+        if (meshPath) {
+            mesh = readMeshPly(packageArgument(env, meshPath));
+        }
 
         std::lock_guard lock(inboxMutex);
         if (!activeInbox || activeInbox->generation_ != generation) {
             return CtPackageImportResult::Inactive;
         }
         activeInbox->pending_.emplace(Import{std::move(package.volume), tissueBounds, false,
-                                             std::move(envelope), CtPackageImport{std::move(packageId), origin}});
+                                             std::move(envelope), CtPackageImport{std::move(packageId), origin,
+                                                                                 mesh.has_value()}, std::move(mesh)});
         activeInbox->status_ = DicomImportStatus::AwaitingUpload;
         activeInbox->progressPercent_ = -1;
         return CtPackageImportResult::Queued;
@@ -332,26 +337,26 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
     }
 }
 
-bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request) {
+bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request, bool pair) {
     const jclass activityClass = env->GetObjectClass(activity);
-    const auto method = activityClass ? env->GetMethodID(activityClass, "startCtPackage", "(I)V") : nullptr;
+    const auto method = activityClass ? env->GetMethodID(activityClass, "startCtPackage", "(IZ)V") : nullptr;
     if (activityClass) {
         env->DeleteLocalRef(activityClass);
     }
     if (jniFailed(env) || !method) {
         return false;
     }
-    env->CallVoidMethod(activity, method, static_cast<jint>(request));
+    env->CallVoidMethod(activity, method, static_cast<jint>(request), static_cast<jboolean>(pair));
     return !jniFailed(env);
 }
 
 bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package) {
-    return callPackageResult(env, activity, "activateCtPackage", "(Ljava/lang/String;I)Z", package.generation,
+    return callPackageResult(env, activity, "activateCtPackage", "(Ljava/lang/String;IZ)Z", package,
                              jvalue{.i = static_cast<jint>(package.origin)});
 }
 
 bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed) {
-    return callPackageResult(env, activity, "rejectCtPackage", "(Ljava/lang/String;Z)Z", package.generation,
+    return callPackageResult(env, activity, "rejectCtPackage", "(Ljava/lang/String;ZZ)Z", package,
                              jvalue{.z = static_cast<jboolean>(storageFailed)});
 }
 
@@ -386,8 +391,8 @@ Java_org_dicomnavxr_research_MainActivity_importDicomSeries(JNIEnv* env, jobject
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_dicomnavxr_research_MainActivity_importCtPackage(JNIEnv* env, jobject activity,
-                                                         jstring path, jstring id, jint origin) {
-    return static_cast<jint>(dicomnav::xr::DicomInbox::importPackage(env, activity, path, id, origin));
+                                                         jstring path, jstring meshPath, jstring id, jint origin) {
+    return static_cast<jint>(dicomnav::xr::DicomInbox::importPackage(env, activity, path, meshPath, id, origin));
 }
 
 extern "C" JNIEXPORT void JNICALL

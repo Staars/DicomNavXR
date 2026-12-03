@@ -102,12 +102,13 @@ def verify_payload(apk, camera_probe=False):
             require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\xb7\x00",
                     f"Expected little-endian ELF64/AArch64 in {path}")
 
-        for scene in ("stereo", "phantom", "envelope"):
-            for stage in ("vert", "frag"):
-                path = f"assets/shaders/{scene}.{stage}.spv"
-                with archive.open(path) as shader:
-                    magic = shader.read(4)
-                require(magic == b"\x03\x02\x23\x07", f"Expected SPIR-V in {path}")
+        shaders = [f"{scene}.{stage}" for scene in ("stereo", "phantom", "envelope")
+                   for stage in ("vert", "frag")] + ["mesh.vert"]
+        for name in shaders:
+            path = f"assets/shaders/{name}.spv"
+            with archive.open(path) as shader:
+                magic = shader.read(4)
+            require(magic == b"\x03\x02\x23\x07", f"Expected SPIR-V in {path}")
 
 
 def main():

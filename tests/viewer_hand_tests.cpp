@@ -166,8 +166,12 @@ bool checkVoiAndRotation() {
     return update().voiFrameStyle == VoiFrameStyle::Idle && fixture.voi.centerVoxels == edge;
 }
 
-bool checkMoveAndBodyRotation() {
+bool checkMoveAndBodyRotation(bool mesh) {
     TestScene fixture;
+    if (mesh) {
+        fixture.scene.voi = nullptr;
+        fixture.scene.vesselPresets = false;
+    }
     ViewerHandInteraction interaction;
     ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), handAt(-0.13f, 0, -0.35f)};
     const auto update = [&] { return fixture.update(interaction, hands); };
@@ -197,8 +201,12 @@ bool checkMoveAndBodyRotation() {
     return !update().placementChanged && fixture.localFromTable.matrix == pose;
 }
 
-bool checkBimanualSceneGrab() {
+bool checkBimanualSceneGrab(bool mesh) {
     TestScene fixture;
+    if (mesh) {
+        fixture.scene.voi = nullptr;
+        fixture.scene.vesselPresets = false;
+    }
     ViewerHandInteraction interaction;
     fixture.localFromVolume.matrix[13] = 0.08f;
     fixture.volumeFromLocal = inverseRigid(fixture.localFromVolume);
@@ -241,6 +249,18 @@ bool checkBimanualSceneGrab() {
     update();
     if (!near(fixture.zoom, 1.0f) || fixture.localFromTable.matrix != tableBefore) {
         return false;
+    }
+    if (mesh) {
+        hands[0].palm->matrix[13] += 0.04f;
+        hands[1].palm->matrix[13] -= 0.04f;
+        if (!update().placementChanged || near(fixture.rotation.matrix[1], 0)) {
+            return false;
+        }
+        placePalms(0.13f, -0.13f, 0.08f, -0.35f);
+        update();
+        if (fixture.rotation.matrix != viewerDefaultRotation.matrix) {
+            return false;
+        }
     }
     hands[1].palm.reset();
     if (update().placementChanged || interaction.grabbing()) {
@@ -288,7 +308,7 @@ bool checkWristMenu() {
         return false;
     }
     ViewerHud hud{.visible = false, .hands = true, .volumePlaced = true, .skinAvailable = true,
-                  .voiAvailable = true, .pickerAvailable = true};
+                  .voiAvailable = true, .pickerAvailable = true, .canSwitchView = true};
     const auto hit = [&hud, &menu](ViewerButton button) {
         const auto bounds = viewerWristButtons[static_cast<std::size_t>(button)];
         const auto menuFromAim = translation<WristMenuSpace, ViewerAimSpace>(
@@ -394,6 +414,44 @@ bool checkFingerPresets() {
     return !update().vesselPreset;
 }
 
+bool checkMeshControls() {
+    const ViewerHud hud{.hands = true, .volumePlaced = true, .skinAvailable = true, .voiAvailable = true,
+                        .pickerAvailable = true, .meshView = true, .canSwitchView = true};
+    for (const auto button : {ViewerButton::VoiOnly, ViewerButton::Skin, ViewerButton::Vessels,
+                              ViewerButton::Picker}) {
+        if (hud.shows(button) || viewerWristShows(hud, button)) {
+            return false;
+        }
+    }
+    for (const auto button : {ViewerButton::SwitchView, ViewerButton::Move, ViewerButton::ZoomIn,
+                              ViewerButton::RotateY, ViewerButton::Reset}) {
+        if (!hud.shows(button) || !viewerWristShows(hud, button)) {
+            return false;
+        }
+    }
+    TestScene fixture;
+    fixture.scene.voi = nullptr;
+    fixture.scene.vesselPresets = false;
+    ViewerHandInteraction interaction;
+    ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), {}};
+    for (std::size_t finger = 0; finger < hands[0].otherPinches.size(); ++finger) {
+        hands[0].otherPinches = {};
+        fixture.update(interaction, hands);
+        hands[0].otherPinches[finger] = true;
+        if (fixture.update(interaction, hands).vesselPreset) {
+            return false;
+        }
+    }
+    const auto switchBounds = viewerButtons[static_cast<std::size_t>(ViewerButton::SwitchView)];
+    hands[0] = handAt(switchBounds.centerX, (switchBounds.top + switchBounds.bottom) / 2, -0.35f);
+    const auto click = [&] {
+        return interaction.update(hands, {fixture.target(hands[0], hud), {}}, &fixture.scene);
+    };
+    click();
+    hands[0].pinching = true;
+    return click().button == ViewerButton::SwitchView && !click().button;
+}
+
 }  // namespace
 
 int main() {
@@ -405,11 +463,11 @@ int main() {
         std::cerr << "VOI spread, rotation or tracking cancellation failed\n";
         return 1;
     }
-    if (!checkMoveAndBodyRotation()) {
+    if (!checkMoveAndBodyRotation(false)) {
         std::cerr << "Scene translation or CT-body rotation failed\n";
         return 1;
     }
-    if (!checkBimanualSceneGrab()) {
+    if (!checkBimanualSceneGrab(false)) {
         std::cerr << "Bimanual zoom, midpoint or tracking cancellation failed\n";
         return 1;
     }
@@ -423,6 +481,10 @@ int main() {
     }
     if (!checkFingerPresets()) {
         std::cerr << "Finger preset mapping or pinch capture failed\n";
+        return 1;
+    }
+    if (!checkMeshControls() || !checkMoveAndBodyRotation(true) || !checkBimanualSceneGrab(true)) {
+        std::cerr << "Shared mesh gestures or volume-only control suppression failed\n";
         return 1;
     }
 }

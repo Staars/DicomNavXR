@@ -116,7 +116,7 @@ public:
         }
         const auto& volume = *renderer_.volume_;
         const auto& couch = volume.table;
-        const auto& localFromTable = renderer_.localFromTable_->matrix;
+        const auto& localFromTable = renderer_.volumePlacement_.localFromTable->matrix;
         const auto& tableFromVolume = couch.tableFromVolume.matrix;
         const auto& extent = volume.extentMetres;
         const bool hasCouch = couch.minimum[3] != 0.0f;
@@ -205,7 +205,7 @@ public:
             throw std::runtime_error("An empty viewer must not anchor the couch");
         }
         renderer_.setDicomVolume(volume, [](int) {}, bounds);
-        if (renderer_.localFromTable_ || !renderer_.locateViewerTable(anchor) || renderer_.locateViewerTable(startup)) {
+        if (renderer_.volumePlacement_.localFromTable || !renderer_.locateViewerTable(anchor) || renderer_.locateViewerTable(startup)) {
             throw std::runtime_error("The couch must take the pose after upload and remain anchored as the viewer moves");
         }
         const auto drawFromAbove = [&] {
@@ -220,7 +220,7 @@ public:
         // tissue is translucent, so the reference changes if the ray is not cut.
         volume.hu[index(4, 7, 6)] = 1200;
         renderer_.setDicomVolume(volume, [](int) {}, bounds);
-        if (renderer_.localFromTable_ || !renderer_.locateViewerTable(anchor)) {
+        if (renderer_.volumePlacement_.localFromTable || !renderer_.locateViewerTable(anchor)) {
             throw std::runtime_error("The replacement volume must use a fresh tracked pose");
         }
         const auto occluded = drawFromAbove();

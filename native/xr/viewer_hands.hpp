@@ -38,6 +38,7 @@ struct ViewerHandScene {
     const Transform<VolumeSpace, LocalSpace>& volumeFromLocal;
     const std::array<float, 4>& extentMetres;
     ViewerVoi* voi;
+    bool vesselPresets = true;
 };
 
 struct ViewerHandUpdate {
@@ -66,7 +67,7 @@ public:
             } else if (std::exchange(armed_[hand], false)) {
                 const auto otherCount = std::ranges::count(input.otherPinches, true);
                 pressed[hand] = *input.pinching && otherCount == 0;
-                if (!vesselPreset && !*input.pinching && otherCount == 1) {
+                if (scene && scene->vesselPresets && !vesselPreset && !*input.pinching && otherCount == 1) {
                     if (input.otherPinches[0]) {
                         vesselPreset = HandVesselPreset::Low;
                     } else if (input.otherPinches[1]) {
@@ -292,6 +293,7 @@ inline constexpr std::array<ViewerButtonBounds, viewerButtons.size()> viewerWris
     ViewerButtonBounds{ 0.126f, 0.118f, -0.022f, -0.060f},  // Rotate Z
     ViewerButtonBounds{ 0.000f, 0.118f,  0.110f,  0.072f},  // Picker
     ViewerButtonBounds{ 0.126f, 0.118f,  0.110f,  0.072f},  // Open HUD
+    ViewerButtonBounds{ 0.000f, 0.118f, -0.066f, -0.104f},  // Switch view
 };
 
 inline bool viewerWristShows(const ViewerHud& hud, ViewerButton button) {

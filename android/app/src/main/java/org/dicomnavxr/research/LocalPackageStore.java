@@ -15,10 +15,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
 
-final class CtPackageStore {
+final class LocalPackageStore {
     private static final String PENDING_PREFIX = "pending-";
     private static final String GENERATION_PREFIX = "generation-";
-    private static final String SUFFIX = ".lvrct";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern STATE = Pattern.compile(
             "current=([0-9a-f]{32}|)\nprevious=([0-9a-f]{32}|)\nrequest=([0-9a-f]{32}|)\n"
@@ -35,16 +34,33 @@ final class CtPackageStore {
         }
     }
 
+    enum Kind {
+        CT("ct-packages", ".lvrct"), MESH("mesh-packages", ".ply"),
+        PAIR("paired-packages", ".pair");
+
+        final String directory;
+        final String suffix;
+
+        Kind(String directory, String suffix) {
+            this.directory = directory;
+            this.suffix = suffix;
+        }
+    }
+
     record Selection(String id, Path path, Origin origin) {}
 
     private record State(String current, String previous, String request, String result) {}
 
     private final Path directory;
     private final Path statePath;
+    private final String suffix;
+    private final Kind kind;
 
-    CtPackageStore(Context context) {
-        directory = context.getNoBackupFilesDir().toPath().resolve("ct-packages");
+    LocalPackageStore(Context context, Kind kind) {
+        this.kind = kind;
+        directory = context.getNoBackupFilesDir().toPath().resolve(kind.directory);
         statePath = directory.resolve("state");
+        suffix = kind.suffix;
     }
 
     Selection incoming() throws IOException {
@@ -52,11 +68,11 @@ final class CtPackageStore {
         State state = readState();
         if (state.result.equals("validating")) {
             Path claimed = path(GENERATION_PREFIX, state.request);
-            if (isFile(claimed)) {
+            if (isPackage(claimed)) {
                 return new Selection(state.request, claimed, Origin.INCOMING);
             }
             Path pending = path(PENDING_PREFIX, state.request);
-            if (isFile(pending)) {
+            if (isPackage(pending)) {
                 return claim(pending, state.request);
             }
             reject(state.request, "storage_failed");
@@ -64,15 +80,15 @@ final class CtPackageStore {
         }
 
         String id = null;
-        try (var files = Files.newDirectoryStream(directory, PENDING_PREFIX + "*" + SUFFIX)) {
+        try (var files = Files.newDirectoryStream(directory, PENDING_PREFIX + "*" + suffix)) {
             for (Path file : files) {
                 String name = file.getFileName().toString();
-                if (name.length() != PENDING_PREFIX.length() + 32 + SUFFIX.length()) {
+                if (name.length() != PENDING_PREFIX.length() + 32 + suffix.length()) {
                     continue;
                 }
-                String candidate = name.substring(PENDING_PREFIX.length(), name.length() - SUFFIX.length());
+                String candidate = name.substring(PENDING_PREFIX.length(), name.length() - suffix.length());
                 if (ID.matcher(candidate).matches() && !candidate.equals(state.current)
-                        && !candidate.equals(state.previous) && isFile(file)
+                        && !candidate.equals(state.previous) && isPackage(file)
                         && (id == null || candidate.compareTo(id) < 0)) {
                     id = candidate;
                 }
@@ -93,7 +109,7 @@ final class CtPackageStore {
             return null;
         }
         Path file = path(GENERATION_PREFIX, id);
-        return isFile(file) ? new Selection(id, file, origin) : null;
+        return isPackage(file) ? new Selection(id, file, origin) : null;
     }
 
     void activate(String id, int origin) throws IOException {
@@ -107,10 +123,15 @@ final class CtPackageStore {
         }
         if (origin != Origin.INCOMING.nativeValue || !id.equals(state.request)
                 || !state.result.equals("validating")) {
-            throw new IOException("CT package request changed");
+            throw new IOException("Package request changed");
         }
-        // The XR thread calls this after its final GPU fence and before replacing the visible volume.
-        sync(path(GENERATION_PREFIX, id), false);
+        // The XR thread calls this after preparing the candidate's GPU resources.
+        Path generation = path(GENERATION_PREFIX, id);
+        if (kind == Kind.PAIR) {
+            sync(generation.resolve("volume.lvrct"), false);
+            sync(generation.resolve("mesh.ply"), false);
+        }
+        sync(generation, kind == Kind.PAIR);
         sync(directory, true);
         if (writeState(new State(id, state.current, id, "active")) && !state.previous.isEmpty()) {
             deleteGeneration(state.previous);
@@ -142,7 +163,7 @@ final class CtPackageStore {
             return new State("", "", "", "");
         }
         if (!isFile(statePath)) {
-            throw new IOException("Invalid CT package state");
+            throw new IOException("Invalid package state");
         }
         try (var input = Files.newByteChannel(statePath, LinkOption.NOFOLLOW_LINKS)) {
             var data = ByteBuffer.allocate(MAX_STATE_BYTES + 1);
@@ -154,7 +175,7 @@ final class CtPackageStore {
                     || (!matcher.group(1).isEmpty() && matcher.group(1).equals(matcher.group(2)))
                     || (matcher.group(4).equals("validating")
                         && (matcher.group(3).equals(matcher.group(1)) || matcher.group(3).equals(matcher.group(2))))) {
-                throw new IOException("Invalid CT package state");
+                throw new IOException("Invalid package state");
             }
             return new State(matcher.group(1), matcher.group(2), matcher.group(3), matcher.group(4));
         }
@@ -189,43 +210,52 @@ final class CtPackageStore {
 
     private void deleteGeneration(String id) {
         try {
-            Files.deleteIfExists(path(GENERATION_PREFIX, id));
+            Path generation = path(GENERATION_PREFIX, id);
+            if (kind == Kind.PAIR && isPackage(generation)) {
+                Files.deleteIfExists(generation.resolve("volume.lvrct"));
+                Files.deleteIfExists(generation.resolve("mesh.ply"));
+            }
+            Files.deleteIfExists(generation);
         } catch (IOException ignored) {
             // The committed state already stopped referencing this file.
         }
     }
 
     private Path path(String prefix, String id) {
-        return directory.resolve(prefix + id + SUFFIX);
+        return directory.resolve(prefix + id + suffix);
     }
 
     private static boolean isFile(Path file) {
         return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS);
     }
 
+    private boolean isPackage(Path path) {
+        return kind == Kind.PAIR ? Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) : isFile(path);
+    }
+
     private static void rename(Path source, Path target) throws IOException {
         try {
             Os.rename(source.toString(), target.toString());
         } catch (ErrnoException error) {
-            throw new IOException("Could not rename a CT package file", error);
+            throw new IOException("Could not rename a package file", error);
         }
     }
 
     private static void sync(Path path, boolean requireDirectory) throws IOException {
         int flags = OsConstants.O_RDONLY
-                | (requireDirectory ? OsConstants.O_NONBLOCK : OsConstants.O_NOFOLLOW);
+                | OsConstants.O_NOFOLLOW | (requireDirectory ? OsConstants.O_NONBLOCK : 0);
         try {
             FileDescriptor descriptor = Os.open(path.toString(), flags, 0);
             try {
                 if (requireDirectory && !OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) {
-                    throw new IOException("CT package storage is not a directory");
+                    throw new IOException("Package storage is not a directory");
                 }
                 Os.fsync(descriptor);
             } finally {
                 Os.close(descriptor);
             }
         } catch (ErrnoException error) {
-            throw new IOException("Could not sync CT package storage", error);
+            throw new IOException("Could not sync package storage", error);
         }
     }
 }

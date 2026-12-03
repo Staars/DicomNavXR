@@ -2,6 +2,7 @@
 
 #include "dicom_reduction.hpp"
 #include "hybrid_envelope.hpp"
+#include "mesh_ply.hpp"
 #include "viewer_table.hpp"
 
 #include <jni.h>
@@ -47,14 +48,15 @@ constexpr bool dicomImportInProgress(DicomImportStatus status) {
     }
 }
 
-// Request and result values also appear in MainActivity. Origin values also appear in CtPackageStore.
-enum class CtPackageRequest { Startup, ReloadOrPicker, Reload, RestoreCurrent, RestorePrevious };
+// Request and result values also appear in MainActivity. Origin values also appear in LocalPackageStore.
+enum class CtPackageRequest { Startup, ReloadOrPicker, Reload, RestoreCurrent, RestorePrevious, OpenPair };
 enum class CtPackageImportResult { Queued, Invalid, Inactive };
 enum class CtPackageOrigin { Incoming, Current, Previous };
 
 struct CtPackageImport {
     std::string generation;
     CtPackageOrigin origin;
+    bool paired = false;
 };
 
 class DicomInbox {
@@ -65,6 +67,7 @@ public:
         bool trialRoi;
         std::optional<HybridEnvelope> envelope;
         std::optional<CtPackageImport> package;
+        std::optional<MeshInspectionGeometry> mesh;
     };
 
     struct Update {
@@ -84,7 +87,7 @@ public:
     void finishPlacement();
     static jstring import(JNIEnv* env, jobject activity, jobjectArray paths, bool trialRoi,
                           jstring envelopePath);
-    static CtPackageImportResult importPackage(JNIEnv* env, jobject activity, jstring path,
+    static CtPackageImportResult importPackage(JNIEnv* env, jobject activity, jstring path, jstring meshPath,
                                                jstring generation, jint origin);
     static void reportPickerStatus(JNIEnv* env, jobject activity, DicomImportStatus status);
     static void reportStagingProgress(JNIEnv* env, jobject activity, int percent);
@@ -99,7 +102,7 @@ private:
     std::optional<Import> pending_;
 };
 
-bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request);
+bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request, bool pair = false);
 bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package);
 bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed);
 bool openDicomPicker(JNIEnv* env, jobject activity);

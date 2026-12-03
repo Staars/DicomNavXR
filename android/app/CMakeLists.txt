@@ -16,6 +16,7 @@ add_library(dicomnavxr SHARED
     "${xr_sources}/dicom_bridge.cpp"
     "${xr_sources}/hybrid_envelope.cpp"
     "${xr_sources}/main.cpp"
+    "${xr_sources}/mesh_bridge.cpp"
     "${xr_sources}/vulkan_openxr.cpp"
     "${xr_sources}/vulkan_renderer.cpp"
     "${xr_sources}/vulkan_volume.cpp"
@@ -30,7 +31,8 @@ target_include_directories(dicomnavxr PRIVATE "${android_native_app_glue}" "${xr
 target_compile_definitions(dicomnavxr PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_VULKAN
     DICOMNAV_DICOM_ENABLED=$<BOOL:${DICOMNAV_ENABLE_DICOM}>
     DICOMNAV_CT_TRIAL_ENABLED=$<BOOL:${DICOMNAV_ENABLE_CT_TRIAL}>)
-target_link_libraries(dicomnavxr PRIVATE dicomnav_dicom dicomnav_ct_package OpenXR::openxr_loader android log vulkan)
+target_link_libraries(dicomnavxr PRIVATE dicomnav_dicom dicomnav_ct_package dicomnav_mesh
+    OpenXR::openxr_loader android log vulkan)
 
 option(DICOMNAV_ENABLE_CAMERA_MARKERS "Build the debug camera probe's 2D detector" OFF)
 if(DICOMNAV_ENABLE_CAMERA_MARKERS)

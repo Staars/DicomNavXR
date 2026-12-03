@@ -24,7 +24,7 @@ inline constexpr float viewerGrabThreshold = 0.65f;
 inline constexpr float viewerReleaseThreshold = 0.45f;
 
 enum class ViewerButton : std::size_t {
-    Reset, VoiOnly, Skin, Vessels, Move, ZoomOut, ZoomIn, Hide, RotateX, RotateY, RotateZ, Picker, OpenHud
+    Reset, VoiOnly, Skin, Vessels, Move, ZoomOut, ZoomIn, Hide, RotateX, RotateY, RotateZ, Picker, OpenHud, SwitchView
 };
 
 struct ViewerButtonBounds {
@@ -48,6 +48,7 @@ inline constexpr std::array viewerButtons{
     ViewerButtonBounds{ 0.262f, 0.220f, -0.100f, -0.172f},
     ViewerButtonBounds{ 0.000f, 0.330f, -0.186f, -0.258f},
     ViewerButtonBounds{ 0.325f, 0.208f, 0.080f, 0.008f},
+    ViewerButtonBounds{ 0.315f, 0.220f, -0.186f, -0.258f},
 };
 inline constexpr float viewerButtonsZ = -0.8f;
 
@@ -64,6 +65,8 @@ struct ViewerHud {
     bool voiAvailable = false;
     bool pickerAvailable = false;
     bool menuHandleVisible = false;
+    bool meshView = false;
+    bool canSwitchView = false;
 
     bool shows(ViewerButton button) const {
         if (!visible) {
@@ -71,11 +74,13 @@ struct ViewerHud {
         }
         switch (button) {
             case ViewerButton::OpenHud: return false;
-            case ViewerButton::Picker: return hands && pickerAvailable;
+            case ViewerButton::Picker: return hands && pickerAvailable && !meshView;
+            case ViewerButton::SwitchView: return canSwitchView;
             case ViewerButton::Hide: return hands && volumePlaced;
             case ViewerButton::Reset: return volumePlaced;
-            case ViewerButton::VoiOnly: return volumePlaced && voiAvailable;
-            case ViewerButton::Skin: return volumePlaced && skinAvailable;
+            case ViewerButton::VoiOnly: return volumePlaced && voiAvailable && !meshView;
+            case ViewerButton::Skin: return volumePlaced && skinAvailable && !meshView;
+            case ViewerButton::Vessels: return hands && volumePlaced && !meshView;
             default: return hands && volumePlaced;
         }
     }

@@ -1,6 +1,6 @@
 # DicomNavXR
 
-Standalone research prototype for CT volume visualization on Meta Quest 3, with local CT preparation on macOS. Experiments involving tracking, registered overlays, and mixed reality-guided liver puncture are limited to phantoms. The prototype is for research use only. Clinical use and patient decisions are prohibited.
+Standalone research prototype for inspecting CT volumes and bone meshes on Meta Quest 3, with local CT preparation on macOS. Experiments involving tracking, registered overlays, and mixed reality-guided liver puncture are limited to phantoms. The prototype is for research use only. Clinical use and patient decisions are prohibited.
 
 ## Get started on macOS (M4, 24 GB)
 
@@ -11,7 +11,7 @@ Standalone research prototype for CT volume visualization on Meta Quest 3, with 
 5. Open the project in Codex and use [MASTER_PROMPT.md](MASTER_PROMPT.md) as the task.
 6. Enable Quest developer mode and USB debugging. Check the connection with `adb devices`.
 
-The host build checks the C++20 core. The native OpenXR and Vulkan app displays locally selected DICOM series as 3D volumes. [Hand controls](docs/HAND_CONTROLS.md) complement controller input. Build and ADB commands are in the [Android guide](android/README.md). [Project status](docs/STATUS.md) reports the APK build and Quest acceptance testing separately.
+The host build checks the C++20 core. The standard OpenXR and Vulkan app displays companion CT volumes and their bone meshes transferred from the Mac. Volume and Mesh share placement and hand controls. Direct DICOM import is disabled by default. [Android build and transfer guide](android/README.md) · [Hand controls](docs/HAND_CONTROLS.md) · [Project status](docs/STATUS.md)
 
 The research viewer supports synthetic CT series, phantom scans, and real CT series that have been anonymized beforehand and approved for research. Real CT series and derived image data stay on the Mac and Quest. Keep these data and any patient information out of Codex, Git, logs, and the cloud. The Quest app runs without network permission.
 

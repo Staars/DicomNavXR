@@ -15,12 +15,16 @@ import android.util.Log;
 import android.widget.Toast;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends NativeActivity {
     private static final String LOG_TAG = "DicomNavXR";
+    private static final String STANDALONE_MESH = "standalone_mesh";
+    private static final String PAIRED_PACKAGE = "paired_package";
     private static final int PICK_DICOM_FOLDER = 1;
     // These values match DicomImportStatus in dicom_bridge.hpp.
     private static final int DICOM_IDLE = 0;
@@ -34,6 +38,7 @@ public final class MainActivity extends NativeActivity {
     private static final int PACKAGE_RELOAD = 2;
     private static final int PACKAGE_RESTORE_CURRENT = 3;
     private static final int PACKAGE_RESTORE_PREVIOUS = 4;
+    private static final int PACKAGE_OPEN_PAIR = 5;
     private static final int PACKAGE_INVALID = 1;
     // A recreated Activity must not remove staging files while its predecessor is importing.
     private static final ExecutorService DICOM_WORKER = Executors.newSingleThreadExecutor();
@@ -61,6 +66,7 @@ public final class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        requestViewerMode(getIntent().getBooleanExtra(STANDALONE_MESH, false), false);
         Path stage = LocalDicomFiles.stagingDirectory(this);
         DICOM_WORKER.execute(() -> {
             try {
@@ -70,6 +76,39 @@ public final class MainActivity extends NativeActivity {
                 showDicomUploadError(getString(R.string.dicom_staging_cleanup_failed));
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!intent.hasExtra(STANDALONE_MESH) && !intent.hasExtra(PAIRED_PACKAGE)) {
+            return;
+        }
+        requestViewerMode(intent.getBooleanExtra(STANDALONE_MESH, false),
+                intent.getBooleanExtra(PAIRED_PACKAGE, false));
+    }
+
+    private native void requestViewerMode(boolean mesh, boolean pair);
+
+    // Called by the OpenXR thread when the Mesh view opens.
+    private String[] selectMeshPackage(int origin) throws IOException {
+        var store = new LocalPackageStore(this, LocalPackageStore.Kind.MESH);
+        var source = LocalPackageStore.Origin.values()[origin];
+        var selection = source == LocalPackageStore.Origin.INCOMING
+                ? store.incoming() : store.committed(source);
+        if (selection == null) {
+            return null;
+        }
+        return new String[]{selection.id(), selection.path().toString()};
+    }
+
+    private void finishMeshPackage(String id, int origin, String failure) throws IOException {
+        var store = new LocalPackageStore(this, LocalPackageStore.Kind.MESH);
+        if (failure == null) {
+            store.activate(id, origin);
+        } else if (origin == LocalPackageStore.Origin.INCOMING.nativeValue) {
+            store.reject(id, failure);
+        }
     }
 
     // Called from the OpenXR thread on an explicit user action.
@@ -133,60 +172,83 @@ public final class MainActivity extends NativeActivity {
     }
 
     // Called by the OpenXR thread at startup or through the existing load action.
-    private void startCtPackage(int request) {
+    private void startCtPackage(int request, boolean pair) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
-            DICOM_WORKER.execute(() -> loadCtPackage(request));
+            DICOM_WORKER.execute(() -> loadCtPackage(request, pair));
         });
     }
 
-    private void loadCtPackage(int request) {
+    private void loadCtPackage(int request, boolean pair) {
         try {
-            var store = new CtPackageStore(this);
-            boolean attempted = false;
-            if (request <= PACKAGE_RELOAD) {
-                var incoming = store.incoming();
-                if (incoming != null) {
-                    attempted = true;
-                    if (decodeCtPackage(store, incoming) || request == PACKAGE_RELOAD_OR_PICKER) {
-                        return;
-                    }
+            if (pair || request <= PACKAGE_RELOAD) {
+                var store = new LocalPackageStore(this, LocalPackageStore.Kind.PAIR);
+                if (loadPackages(store, request, true)) {
+                    return;
                 }
             }
-            if (request == PACKAGE_RELOAD_OR_PICKER) {
-                startDicomPicker();
-                return;
-            }
-            if (request == PACKAGE_STARTUP || request == PACKAGE_RELOAD || request == PACKAGE_RESTORE_CURRENT) {
-                var current = store.committed(CtPackageStore.Origin.CURRENT);
-                if (current != null) {
-                    attempted = true;
-                    if (decodeCtPackage(store, current)) {
-                        return;
-                    }
+            if (request != PACKAGE_OPEN_PAIR) {
+                var store = new LocalPackageStore(this, LocalPackageStore.Kind.CT);
+                if (loadPackages(store, request, false)) {
+                    return;
                 }
             }
-            var previous = store.committed(CtPackageStore.Origin.PREVIOUS);
-            if (previous != null) {
-                decodeCtPackage(store, previous);
-            } else if (!attempted && (request == PACKAGE_STARTUP || request == PACKAGE_RELOAD)) {
-                reportDicomPickerStatus(DICOM_IDLE);
-            }
+            reportDicomPickerStatus(DICOM_IDLE);
         } catch (IOException | SecurityException error) {
             reportCtPackageStorageError();
             showDicomUploadError("CT package storage could not be accessed.");
         }
     }
 
-    private boolean decodeCtPackage(CtPackageStore store, CtPackageStore.Selection selection)
+    private boolean loadPackages(LocalPackageStore store, int request, boolean pair) throws IOException {
+        boolean attempted = false;
+        if (request <= PACKAGE_RELOAD || request == PACKAGE_OPEN_PAIR) {
+            var incoming = store.incoming();
+            if (incoming != null) {
+                attempted = true;
+                if (decodeCtPackage(store, incoming, pair) || request == PACKAGE_RELOAD_OR_PICKER) {
+                    return true;
+                }
+            }
+        }
+        if (request == PACKAGE_OPEN_PAIR) {
+            return attempted;
+        }
+        if (request == PACKAGE_RELOAD_OR_PICKER && !pair) {
+            startDicomPicker();
+            return true;
+        }
+        if (request == PACKAGE_STARTUP || request == PACKAGE_RELOAD || request == PACKAGE_RESTORE_CURRENT) {
+            var current = store.committed(LocalPackageStore.Origin.CURRENT);
+            if (current != null) {
+                attempted = true;
+                if (decodeCtPackage(store, current, pair)) {
+                    return true;
+                }
+            }
+        }
+        var previous = store.committed(LocalPackageStore.Origin.PREVIOUS);
+        if (previous != null) {
+            return decodeCtPackage(store, previous, pair) || !pair;
+        }
+        return attempted && !pair;
+    }
+
+    private boolean decodeCtPackage(LocalPackageStore store, LocalPackageStore.Selection selection, boolean pair)
             throws IOException {
-        int result = importCtPackage(selection.path().toString(), selection.id(), selection.origin().nativeValue);
+        Path volume = pair ? selection.path().resolve("volume.lvrct") : selection.path();
+        Path mesh = pair ? selection.path().resolve("mesh.ply") : null;
+        boolean filesPresent = Files.isRegularFile(volume, LinkOption.NOFOLLOW_LINKS)
+                && (mesh == null || Files.isRegularFile(mesh, LinkOption.NOFOLLOW_LINKS));
+        int result = importCtPackage(filesPresent ? volume.toString() : null,
+                filesPresent && mesh != null ? mesh.toString() : null,
+                selection.id(), selection.origin().nativeValue);
         if (result != PACKAGE_INVALID) {
             return true;
         }
-        if (selection.origin() == CtPackageStore.Origin.INCOMING) {
+        if (selection.origin() == LocalPackageStore.Origin.INCOMING) {
             store.reject(selection.id(), "invalid");
         }
         showDicomUploadError("The CT package could not be verified and opened.");
@@ -194,18 +256,20 @@ public final class MainActivity extends NativeActivity {
     }
 
     // Called only after candidate textures and display geometry are ready on the OpenXR thread.
-    private boolean activateCtPackage(String id, int origin) {
+    private boolean activateCtPackage(String id, int origin, boolean pair) {
         try {
-            new CtPackageStore(this).activate(id, origin);
+            var kind = pair ? LocalPackageStore.Kind.PAIR : LocalPackageStore.Kind.CT;
+            new LocalPackageStore(this, kind).activate(id, origin);
             return true;
         } catch (IOException | SecurityException error) {
             return false;
         }
     }
 
-    private boolean rejectCtPackage(String id, boolean storageFailed) {
+    private boolean rejectCtPackage(String id, boolean storageFailed, boolean pair) {
         try {
-            new CtPackageStore(this).reject(id, storageFailed ? "storage_failed" : "upload_failed");
+            var kind = pair ? LocalPackageStore.Kind.PAIR : LocalPackageStore.Kind.CT;
+            new LocalPackageStore(this, kind).reject(id, storageFailed ? "storage_failed" : "upload_failed");
             return true;
         } catch (IOException | SecurityException error) {
             return false;
@@ -270,7 +334,7 @@ public final class MainActivity extends NativeActivity {
 
     // The paths are valid only for the duration of this call.
     private native String importDicomSeries(String[] paths, boolean trialRoi, String envelopePath);
-    private native int importCtPackage(String path, String generation, int origin);
+    private native int importCtPackage(String path, String meshPath, String generation, int origin);
     private native void reportCtPackageStorageError();
     private native void reportDicomPickerStatus(int status);
     private native void reportDicomStagingProgress(int percent);

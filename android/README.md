@@ -1,8 +1,8 @@
 # Android build for Meta Quest 3
 
-The research prototype displays locally selected DICOM series as centered 3D volumes. A launch option opens the M1 stereo test scene. The debug APK uses the package ID `org.dicomnavxr.research` and `.MainActivity` as its immersive entry point.
+The research prototype displays companion CT packages as centered 3D volumes and approved MLX_DCM meshes as standalone surfaces. A launch option opens the M1 stereo test scene. The debug APK uses the package ID `org.dicomnavxr.research` and `.MainActivity` as its immersive entry point.
 
-Android treats the new package ID as a separate installation. Select your DICOM folders again to grant the new app access, and reload any CT packages staged in the previous app's private storage. You can reuse existing `.lvrct` files.
+Android treats the new package ID as a separate installation. Transfer CT packages again to populate the current app's private storage. Existing `.lvrct` files are compatible.
 
 ## Toolchain
 
@@ -35,7 +35,10 @@ The optional Horizon OS attribute `uses-metavr-sdk` is undecided for M1. The app
 
 ## Build and verify the debug APK
 
-Run the following commands from the project root. Gradle uses the pinned NDK to compile the GLSL files into `assets/shaders/{stereo,phantom}.{vert,frag}.spv`. The app manifest combines the broker authorities required by the loader AAR with the local document provider authority and inherits the service queries from the AAR. APK verification checks the launcher, NativeActivity library, loader, ELF ABI, shaders, OpenXR and file picker queries, and the absence of Internet permission. [Khronos loader documentation](https://registry.khronos.org/OpenXR/specs/1.1/loader.html) · [Android package visibility](https://developer.android.com/training/package-visibility/declaring) · [APK Analyzer](https://developer.android.com/tools/apkanalyzer)
+Run the following commands from the project root. Gradle uses the pinned NDK to compile the GLSL files into `assets/shaders/`. The app manifest combines the broker authorities required by the loader AAR with the local document provider authority and inherits the service queries from the AAR. APK verification checks the launcher, NativeActivity library, loader, ELF ABI, shaders, OpenXR and file picker queries, and the absence of Internet permission. [Khronos loader documentation](https://registry.khronos.org/OpenXR/specs/1.1/loader.html) · [Android package visibility](https://developer.android.com/training/package-visibility/declaring) · [APK Analyzer](https://developer.android.com/tools/apkanalyzer)
+
+The standard APK disables direct DICOM import. Transfer companion CT packages
+and their bone meshes from the Mac into the app's local storage.
 
 The app includes `libc++_shared.so` from the NDK. According to the SDK changelog, the Khronos loader links its own C++ runtime statically and declares `stl: none` in Prefab. Check the actual AAR and the merged output during the APK build. [Khronos changelog](https://github.com/KhronosGroup/OpenXR-SDK/blob/release-1.1.54/CHANGELOG.SDK.md) · [Android NDK C++ runtimes](https://developer.android.com/ndk/guides/cpp-support)
 
@@ -45,6 +48,16 @@ apk=android/app/build/outputs/apk/debug/app-debug.apk
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
 python3 android/verify_apk.py "$apk"
 ```
+
+## Paired CT and mesh view
+
+Send from the local MLX_DCM viewer, then open the transfer when both files
+have arrived. DicomNavXR opens the CT volume first. Select **MESH** in the
+HUD or left wrist menu to inspect the bone surface and **VOLUME** to return.
+The views share model placement, rotation and zoom. Mesh uses the same
+hand and controller gestures for those actions, with a HUD for mesh
+inspection. The PLY keeps its original DICOM LPS coordinates and triangles.
+[Hand controls](../docs/HAND_CONTROLS.md)
 
 ## Quest tests after installation approval
 
@@ -116,9 +129,10 @@ Record this run as a simulated failure during acceptance testing.
 
 See [ROADMAP.md](../docs/ROADMAP.md) and [STATUS.md](../docs/STATUS.md) for the acceptance criteria and current test status.
 
-## M3 · DICOM build and Quest test
+## M3 · Legacy direct DICOM importer testing
 
-The standard Android build enables DICOM import. CMake fetches the
+A legacy build with `-PwithDicom=true` enables direct import for existing
+synthetic DICOM regression tests. CMake fetches the
 official DCMTK 3.7.0 archive and verifies its SHA-256. The build uses
 `ofstd`, `oflog`, `dcmdata`, and its link dependency `oficonv`, with a built-in
 dictionary. Character set conversion is disabled. See the full upstream
@@ -129,14 +143,13 @@ For an offline build, pass an unmodified archive you have already downloaded.
 
 ```bash
 ./android/gradlew --project-dir android --offline --no-daemon \
-  -PdcmtkArchive=/absolute/path/dcmtk-3.7.0.tar.gz :app:assembleDebug
+  -PwithDicom=true -PdcmtkArchive=/absolute/path/dcmtk-3.7.0.tar.gz :app:assembleDebug
 ```
 
 The expected SHA-256 is
 `4158ecde05904b075204db1ce07b0f82922dd62ab79586a5ad50cea22e92be08`.
-To run a regression test without providing the archive, disable import
-explicitly. `-PwithDicom=false` builds the `0.3.0-nodicom` variant, which
-shows **DICOM IMPORT DISABLED** and supports the explicit M1 regression modes.
+The standard `0.3.0-nodicom` build supports transferred CT packages,
+standalone meshes, and the explicit M1 regression modes.
 
 ### Local synthetic series
 
@@ -246,13 +259,13 @@ the pose and field of view from `xrLocateViews`. The startup log records
 [OpenXR image dimensions](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrViewConfigurationView.html) · [OpenXR projection](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrCompositionLayerProjectionView.html)
 
 `--ei dicom_volume_factor` accepts `1`, `2`, `4`, `8`, or `16` for the
-voxel grid of a series imported through the DICOM picker. The standard APK
+voxel grid of a series imported through the DICOM picker. The legacy importer
 uses factor `1` for the full grid. The voxel count on each axis is divided
 by the factor and rounded up. The physical LPS extent is preserved.
 MIP uses the highest value in each output cell. The transfer function
 uses an overlap-weighted mean rounded to whole HU.
 
-The `0.3.0-ct-viewer` debug APK built with `-PwithCtTrial=true` starts the
+The `0.3.0-ct-viewer` debug APK built with `-PwithDicom=true -PwithCtTrial=true` starts the
 immersive DICOM viewer at volume factor `16` for a performance test,
 including when launched from the Quest library. The coarser grid loses
 fine detail. The Vulkan offscreen test with the approved series reported
@@ -263,7 +276,7 @@ Explicit launch parameters override the defaults for that run.
 
 #### Launch with a staged CT region
 
-The debug APK built with `-PwithCtTrial=true` loads a staged region
+The debug APK built with `-PwithDicom=true -PwithCtTrial=true` loads a staged region
 from the fixed app-private directory `no_backup/ct-trial-roi` on a cold
 start with `--ez load_staged_roi true`. The app expects 300 files named
 `slice-<number>.dcm` and verifies the 138 × 138 × 300 source voxel grid
@@ -313,13 +326,11 @@ The APK includes the unmodified license at `assets/licenses/AprilTag-BSD-2-Claus
 
 CMake checks the same SHA-256 for downloaded and locally supplied
 archives, `3749f48220db78c29c375a373861f4e1f4138e5dbae3c298584e96cfcc556515`.
-This offline build uses the unmodified [AprilTag source archive](https://codeload.github.com/AprilRobotics/apriltag/tar.gz/refs/tags/v3.4.5)
-and an optional local DCMTK source tree.
+This offline build uses the unmodified [AprilTag source archive](https://codeload.github.com/AprilRobotics/apriltag/tar.gz/refs/tags/v3.4.5).
 
 ```bash
 ./android/gradlew --project-dir android --offline --no-daemon \
-  -PwithCameraProbe=true -PapriltagArchive=/absolute/path/apriltag-v3.4.5.tar.gz \
-  -PdcmtkSourceDir=/absolute/path/dcmtk-3.7.0 :app:assembleDebug
+  -PwithCameraProbe=true -PapriltagArchive=/absolute/path/apriltag-v3.4.5.tar.gz :app:assembleDebug
 apk=android/app/build/outputs/apk/debug/app-debug.apk
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
 python3 android/verify_apk.py --camera-probe "$apk"

@@ -20,6 +20,14 @@ Open the left hand, turn the palm up and hold it for about a third of a second. 
 
 **ROTATE X**, **ROTATE Y** and **ROTATE Z** rotate the CT by 15° about the respective grid axis per pinch. **SKIN ON / SKIN OFF** toggles the shell when one is present. **VOI ONLY** places the cropped VOI upright. The controls remain available. The HU menu entry cycles through the same intensity windows as the controller's Y button. [Controller behavior and viewer geometry](ARCHITECTURE.md) · [Meta guidance for indirect hand interaction](https://developers.meta.com/vr/design/indirect_interactions_bp/)
 
+### Paired bone mesh
+
+Select **MESH** in the HUD or wrist menu after a paired transfer. Point at the
+mesh and use the same one-handed **MOVE** and two-handed move, rotate and
+zoom gestures. The HUD retains **RESET**, **MOVE**, zoom, rotation and HUD
+visibility controls. Select **VOLUME** to return at the same placement,
+orientation and scale. HU and VOI controls are available in Volume.
+
 ### Direct HU selection
 
 With the wrist menu closed and the aim ray visible, briefly pinch the specified finger against the thumb to select an HU window. Repeating the same pinch disables the active window and restores the original display mode. The viewer ignores ambiguous pinches.

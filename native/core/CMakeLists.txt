@@ -10,10 +10,15 @@ set_target_properties(dicomnav_ct_package PROPERTIES POSITION_INDEPENDENT_CODE O
 target_include_directories(dicomnav_ct_package PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../xr")
 target_link_libraries(dicomnav_ct_package PUBLIC dicomnav_core)
 
+add_library(dicomnav_mesh STATIC mesh_ply.cpp)
+set_target_properties(dicomnav_mesh PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
+target_link_libraries(dicomnav_mesh PUBLIC dicomnav_core)
+
 add_library(dicomnav_dicom STATIC dicom_series.cpp dicom_validation.cpp dicom_reduction.cpp)
 if(ANDROID)
     # Keep reduction and package checksum times practical in Debug APKs.
-    set_source_files_properties(dicom_reduction.cpp ct_package.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+    set_source_files_properties(dicom_reduction.cpp ct_package.cpp mesh_ply.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 set_target_properties(dicomnav_dicom PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
 target_link_libraries(dicomnav_dicom PUBLIC dicomnav_core)

@@ -2,6 +2,7 @@
 
 #include "dicom_series.hpp"
 #include "hybrid_envelope.hpp"
+#include "mesh_ply.hpp"
 #include "transform.hpp"
 #include "viewer_direction.hpp"
 #include "viewer_hands.hpp"
@@ -18,6 +19,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dicomnav::xr {
@@ -26,6 +28,8 @@ inline constexpr std::size_t eyeCount = 2;
 
 enum class DicomImportStatus;
 enum class SceneMode { DicomViewer, DicomDisabled, StereoTest, OffscreenBenchmark };
+enum class ViewerMode { Volume, Mesh };
+enum class MeshViewStatus { Empty, Active, Invalid, UploadFailed, StorageFailed };
 
 struct VolumeRenderOptions {
     bool transfer = false;
@@ -50,10 +54,21 @@ public:
     void setDicomVolume(const dicomnav::DicomVolume& volume, const std::function<void(int)>& reportProgress,
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt,
-                        const std::function<void()>& commit = {});
+                        const std::function<void()>& commit = {},
+                        const MeshInspectionGeometry* pairedMesh = nullptr);
     bool hasVolume() const { return static_cast<bool>(volume_); }
+    bool hasMesh() const { return static_cast<bool>(mesh_); }
+    bool hasLinkedMesh() const { return hasPair(); }
+    bool showingMesh() const { return viewerMode_ == ViewerMode::Mesh; }
+    void setViewerMode(ViewerMode mode);
+    std::optional<ViewerMode> takeViewerModeRequest() { return std::exchange(viewerModeRequest_, std::nullopt); }
     void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
-    void toggleViewerHud() { viewerHudVisible_ = !viewerHudVisible_; }
+    void setMesh(const MeshInspectionGeometry& mesh, const std::function<void()>& commit);
+    void setMeshViewStatus(MeshViewStatus status);
+    void toggleViewerHud() {
+        auto& visible = showingMesh() ? meshHudVisible_ : volumeHudVisible_;
+        visible = !visible;
+    }
     bool locateViewerTable(const XrPosef& headInLocalSpace);
     void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
                           bool cycleVessels, bool resetPlacement, std::chrono::duration<float> framePeriod);
@@ -94,7 +109,22 @@ private:
         VkImageView view = VK_NULL_HANDLE;
     };
 
-    struct Volume {
+    // Both models use a centered raster for viewer hit testing. Mesh vertices are
+    // converted from patient LPS millimetres before entering this XR metre space.
+    struct ViewerModel {
+        TableDraw table;
+        Transform<LocalSpace, VolumeSpace> localFromVolume;
+        Transform<VolumeSpace, LocalSpace> volumeFromLocal;
+        std::array<float, 4> extentMetres{};
+    };
+
+    struct ViewerPlacement {
+        std::optional<Transform<LocalSpace, TableSpace>> localFromTable;
+        ViewerRotation rotation = viewerDefaultRotation;
+        float zoom = viewerDefaultZoom;
+    };
+
+    struct Volume : ViewerModel {
         explicit Volume(VkDevice device) : device(device) {}
         ~Volume();
         Volume(const Volume&) = delete;
@@ -105,10 +135,6 @@ private:
         VolumeTexture brickMaxima;
         VkBuffer uniformBuffer = VK_NULL_HANDLE;
         VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
-        TableDraw table;
-        Transform<LocalSpace, VolumeSpace> localFromVolume;
-        Transform<VolumeSpace, LocalSpace> volumeFromLocal;
-        std::array<float, 4> extentMetres{};
         std::string gridLabel;
         std::optional<ViewerVoi> voi;
         std::vector<std::array<float, 3>> envelopeVertices;
@@ -165,7 +191,21 @@ private:
         Range aimPoint;
     };
 
-    enum class PipelineKind { Geometry, Volume, Vessels, ShadedVessels, Envelope };
+    struct Mesh : ViewerModel {
+        explicit Mesh(VkDevice device) : device(device) {}
+        ~Mesh();
+        Mesh(const Mesh&) = delete;
+        Mesh& operator=(const Mesh&) = delete;
+
+        VkDevice device;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize indexOffset = 0;
+        uint32_t indexCount = 0;
+        std::optional<Transform<VolumeSpace, VolumeSpace>> volumeFromMesh;
+    };
+
+    enum class PipelineKind { Geometry, Volume, Vessels, ShadedVessels, Envelope, Mesh };
 
     struct ViewerAim {
         Transform<LocalSpace, ViewerAimSpace> localFromAim;
@@ -174,7 +214,14 @@ private:
     };
 
     ViewerHud viewerHud() const;
-    bool applyViewerVolumeButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head);
+    ViewerModel* viewerModel();
+    const ViewerModel* viewerModel() const;
+    ViewerPlacement& viewerPlacement();
+    const ViewerPlacement& viewerPlacement() const;
+    ViewerVoi* activeVoi();
+    bool hasPair() const { return volume_ && mesh_ && mesh_->volumeFromMesh; }
+    bool viewerHudVisible() const { return showingMesh() ? meshHudVisible_ : volumeHudVisible_; }
+    bool applyViewerButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head);
 
     void selectGraphicsQueue(const VkPhysicalDeviceProperties& deviceProperties);
     void createCommandResources();
@@ -185,7 +232,11 @@ private:
     VkPipeline createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,
                                       PipelineKind kind);
     std::unique_ptr<Geometry> createGeometry(const Volume* volume, DicomImportStatus status,
-                                             int progressPercent = -1);
+                                             int progressPercent = -1, std::optional<MeshViewStatus> meshStatus = {});
+    std::unique_ptr<Mesh> prepareMesh(const MeshInspectionGeometry& source);
+    void* mapGeometryBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                            VkBuffer& buffer, VkDeviceMemory& memory);
+    void drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLocal);
     void createVolumeTextures(Volume& volume, dicomnav::Extent3u dimensions);
     void createVolumeTexture(Volume& volume, VkExtent3D extent, VkDeviceSize maxResourceSize,
                              bool bricks);
@@ -195,7 +246,7 @@ private:
     void createVolumeDescriptors();
     void createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform);
     void writeVolumeDescriptors(const Volume& volume);
-    void updateViewerVolumePose(Volume& volume) const;
+    void updateViewerModelPose(ViewerModel& model, const ViewerPlacement& placement) const;
     void resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head);
     void beginCommands();
     void submitCommands();
@@ -219,21 +270,27 @@ private:
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout meshPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline meshPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout volumePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline volumePipeline_ = VK_NULL_HANDLE;
     VkPipeline vesselPipeline_ = VK_NULL_HANDLE;
     VkPipeline shadedVesselPipeline_ = VK_NULL_HANDLE;
     VkPipeline envelopePipeline_ = VK_NULL_HANDLE;
     std::unique_ptr<Volume> volume_;
+    std::unique_ptr<Mesh> mesh_;
+    std::unique_ptr<Geometry> meshGeometry_;
+    ViewerMode viewerMode_ = ViewerMode::Volume;
+    std::optional<ViewerMode> viewerModeRequest_;
+    MeshViewStatus meshViewStatus_ = MeshViewStatus::Empty;
+    ViewerPlacement volumePlacement_;
+    ViewerPlacement meshPlacement_;
     VkSampler volumeSampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout volumeSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool volumeDescriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet volumeDescriptor_ = VK_NULL_HANDLE;
     SceneMode sceneMode_ = SceneMode::DicomDisabled;
     VolumeRenderOptions volumeOptions_;
-    std::optional<Transform<LocalSpace, TableSpace>> localFromTable_;
-    float viewerZoom_ = viewerDefaultZoom;
-    ViewerRotation viewerRotation_ = viewerDefaultRotation;
     ViewerVolumeGrab viewerVolumeGrab_;
     ViewerHandInteraction viewerHandInteraction_;
     ViewerHandMenuGesture viewerHandMenuGesture_;
@@ -242,7 +299,8 @@ private:
     std::array<ViewerButtonTrigger, 2> viewerButtonTriggers_;
     std::array<std::optional<ViewerAim>, 2> viewerAims_;
     std::size_t viewerVesselPreset_ = 0;
-    bool viewerHudVisible_ = true;
+    bool meshHudVisible_ = true;
+    bool volumeHudVisible_ = true;
     bool viewerHandControls_ = false;
     bool viewerPickerAvailable_ = false;
     bool viewerHandMenuVisible_ = false;

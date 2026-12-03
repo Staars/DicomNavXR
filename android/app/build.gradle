@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application' version '9.1.1'
 }
 
-def withDicom = providers.gradleProperty('withDicom').orElse('true').get().toBoolean()
+def withDicom = providers.gradleProperty('withDicom').orElse('false').get().toBoolean()
 def withCameraProbe = providers.gradleProperty('withCameraProbe').orElse('false').get().toBoolean()
 def withCtTrial = providers.gradleProperty('withCtTrial').orElse('false').get().toBoolean()
 def dcmtkArchive = providers.gradleProperty('dcmtkArchive').orNull
