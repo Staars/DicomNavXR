@@ -22,9 +22,8 @@ add_library(dicomnavxr SHARED
     "${xr_sources}/vulkan_volume.cpp"
     "${android_native_app_glue}/android_native_app_glue.c"
 )
-# Keep staging and MIP brick generation practical for large DICOM volumes in Debug APKs.
-set_source_files_properties("${xr_sources}/vulkan_volume.cpp" PROPERTIES
-    COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+# MLX_DCM uses run-as for transfers, so keep the APK debuggable with optimized native rendering.
+target_compile_options(dicomnavxr PRIVATE "$<$<CONFIG:Debug>:-O2>")
 target_compile_features(dicomnavxr PRIVATE cxx_std_20)
 set_target_properties(dicomnavxr PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dicomnavxr PRIVATE "${android_native_app_glue}" "${xr_sources}/../core")

@@ -120,6 +120,11 @@ bool DicomInbox::canOpenPicker() const {
     return !dicomImportInProgress(status_);
 }
 
+bool DicomInbox::canLoadPair() const {
+    std::lock_guard lock(inboxMutex);
+    return status_ == DicomImportStatus::AwaitingPlacement || !dicomImportInProgress(status_);
+}
+
 void DicomInbox::finishUpload(bool succeeded, DicomImportStatus failureStatus) {
     std::lock_guard lock(inboxMutex);
     if (status_ == DicomImportStatus::Uploading) {
@@ -291,6 +296,7 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         activeInbox->status_ = DicomImportStatus::VerifyingPackage;
         activeInbox->progressPercent_ = 0;
     }
+    const char* phase = "volume";
     try {
         const auto origin = static_cast<CtPackageOrigin>(originValue);
         if (origin != CtPackageOrigin::Incoming && origin != CtPackageOrigin::Current &&
@@ -313,6 +319,7 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         const auto tissueBounds = envelope && envelope->crop ? std::nullopt : sampleTissueBounds(package.volume);
         std::optional<MeshInspectionGeometry> mesh;
         if (meshPath) {
+            phase = "mesh";
             mesh = readMeshPly(packageArgument(env, meshPath));
         }
 
@@ -326,7 +333,8 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         activeInbox->status_ = DicomImportStatus::AwaitingUpload;
         activeInbox->progressPercent_ = -1;
         return CtPackageImportResult::Queued;
-    } catch (const std::exception&) {
+    } catch (const std::exception& error) {
+        __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM package %s rejected: %s", phase, error.what());
         std::lock_guard lock(inboxMutex);
         if (!activeInbox || activeInbox->generation_ != generation) {
             return CtPackageImportResult::Inactive;

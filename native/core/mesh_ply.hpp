@@ -12,6 +12,8 @@ namespace dicomnav {
 struct MeshInspectionVertex {
     std::array<float, 3> positionMetres;
     std::array<float, 3> normal;
+    // The alpha byte indicates whether this vertex carries baked CT color.
+    std::array<std::uint8_t, 4> bakedColor{};
 };
 
 struct MeshInspectionGeometry {
@@ -21,7 +23,8 @@ struct MeshInspectionGeometry {
     DicomLpsMillimeters centerLpsMm{};
 };
 
-// Reads the MLX_DCM binary triangle export in DICOM patient LPS millimetres.
+// Reads the MLX_DCM binary triangle export in DICOM patient LPS millimetres,
+// including baked vertex colors when supplied.
 // The returned positions are centered and use a right-handed, Y-up metre basis.
 MeshInspectionGeometry readMeshPly(const std::filesystem::path& path);
 

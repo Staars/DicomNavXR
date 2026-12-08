@@ -50,7 +50,7 @@ public:
     XrGraphicsBindingVulkan2KHR graphicsBinding() const;
     bool supportsColorFormat(VkFormat format, bool requireBlend) const;
     void createScene(VkFormat colorFormat, AAssetManager* assets, SceneMode mode,
-                     VolumeRenderOptions options);
+                     VolumeRenderOptions options, bool measureGpu);
     void setDicomVolume(const dicomnav::DicomVolume& volume, const std::function<void(int)>& reportProgress,
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt,
@@ -226,7 +226,7 @@ private:
     void selectGraphicsQueue(const VkPhysicalDeviceProperties& deviceProperties);
     void createCommandResources();
     void createScene(VkFormat colorFormat, const ShaderReader& readShader, SceneMode mode,
-                     VolumeRenderOptions options);
+                     VolumeRenderOptions options, bool measureGpu);
     void createRenderPass();
     void createPipeline(const ShaderReader& readShader);
     VkPipeline createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,

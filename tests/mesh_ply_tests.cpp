@@ -11,6 +11,12 @@
 
 namespace {
 
+constexpr std::array rgb{
+    std::array<std::uint8_t, 3>{160, 80, 20},
+    std::array<std::uint8_t, 3>{255, 0, 0},
+    std::array<std::uint8_t, 3>{0, 0, 0},
+};
+
 void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
@@ -24,21 +30,31 @@ void writeWord(std::ostream& out, std::uint32_t word) {
 }
 
 void writePly(const std::filesystem::path& path, float firstX = 80, std::uint32_t lastIndex = 2,
-              bool truncate = false, bool withLps = true, char faceCorners = 3) {
+              bool truncate = false, bool withLps = true, char faceCorners = 3, bool withColors = false) {
     std::ofstream out(path, std::ios::binary);
     out << "ply\nformat binary_little_endian 1.0\n";
     if (withLps) {
         out << "comment vertex coordinates: DICOM patient LPS, millimeters\n";
     }
-    out << "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
-           "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
+    out << "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n";
+    if (withColors) {
+        out << "property uchar red\nproperty uchar green\nproperty uchar blue\n";
+    }
+    out << "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
     const std::array positions{
         firstX, 100.0f, 200.0f,
         120.0f, 100.0f, 200.0f,
         80.0f, 100.0f, 230.0f,
     };
-    for (const float coordinate : positions) {
-        writeWord(out, std::bit_cast<std::uint32_t>(coordinate));
+    for (std::size_t vertex = 0; vertex < rgb.size(); ++vertex) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            writeWord(out, std::bit_cast<std::uint32_t>(positions[3 * vertex + axis]));
+        }
+        if (withColors) {
+            for (const auto channel : rgb[vertex]) {
+                out.put(static_cast<char>(channel));
+            }
+        }
     }
     out.put(faceCorners);
     writeWord(out, 0);
@@ -78,7 +94,22 @@ int main(int argc, char** argv) {
                 "The inspection coordinate basis must center the DICOM LPS vertices");
         for (const auto& vertex : mesh.vertices) {
             require(vertex.normal == std::array{0.0f, 0.0f, 1.0f}, "Expected anterior-facing normals");
+            require(vertex.bakedColor[3] == 0, "The automatic geometry-only mesh should use the existing material");
         }
+        writePly(path, 80, 2, false, true, 3, true);
+        const auto colored = dicomnav::readMeshPly(path);
+        require(colored.vertices.size() == mesh.vertices.size() && colored.indices == mesh.indices,
+                "The colored PLY must preserve the triangle winding and indices");
+        require(colored.extentMetres == mesh.extentMetres, "Baked colors must preserve the physical extent");
+        for (std::size_t i = 0; i < rgb.size(); ++i) {
+            const auto& vertex = colored.vertices[i];
+            require(vertex.positionMetres == mesh.vertices[i].positionMetres && vertex.normal == mesh.vertices[i].normal,
+                    "Baked colors must preserve the centered positions and normals");
+            require(vertex.bakedColor == std::array<std::uint8_t, 4>{rgb[i][0], rgb[i][1], rgb[i][2], 255},
+                    "The RGB bytes must stay attached to their corresponding vertex");
+        }
+        writePly(path, 80, 2, true, true, 3, true);
+        require(rejects(path), "Truncated colored PLY accepted");
         writePly(path, std::numeric_limits<float>::quiet_NaN());
         require(rejects(path), "Nonfinite position accepted");
         writePly(path, 80, 3);

@@ -83,6 +83,7 @@ public:
 
     Update take();
     bool canOpenPicker() const;
+    bool canLoadPair() const;
     void finishUpload(bool succeeded, DicomImportStatus failureStatus = DicomImportStatus::UploadFailed);
     void finishPlacement();
     static jstring import(JNIEnv* env, jobject activity, jobjectArray paths, bool trialRoi,

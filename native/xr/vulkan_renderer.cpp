@@ -23,9 +23,10 @@ static_assert(sizeof(ColumnMajorMatrix) == 64);  // GLSL mat4 push constant
 
 struct MeshDraw {
     ColumnMajorMatrix clipFromModel;
-    ColumnMajorMatrix localFromRotation;
+    std::array<float, 4> keyDirection;
+    std::array<float, 4> fillDirection;
 };
-static_assert(sizeof(MeshDraw) == 128);
+static_assert(sizeof(MeshDraw) == 96);
 
 struct SliceSpace {};
 struct LpsOffsetSpace {};
@@ -360,13 +361,13 @@ bool VulkanRenderer::supportsColorFormat(VkFormat format, bool requireBlend) con
 }
 
 void VulkanRenderer::createScene(VkFormat colorFormat, AAssetManager* assets,
-                                 SceneMode mode, VolumeRenderOptions options) {
+                                 SceneMode mode, VolumeRenderOptions options, bool measureGpu) {
     createScene(colorFormat, [assets](const char* path) { return readShaderAsset(assets, path); },
-                mode, options);
+                mode, options, measureGpu);
 }
 
 void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readShader,
-                                 SceneMode mode, VolumeRenderOptions options) {
+                                 SceneMode mode, VolumeRenderOptions options, bool measureGpu) {
     colorFormat_ = colorFormat;
     sceneMode_ = mode;
     volumeOptions_ = options;
@@ -385,7 +386,7 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
     if (mode == SceneMode::DicomViewer || mode == SceneMode::OffscreenBenchmark) {
         createVolumeDescriptors();
     }
-    if (mode != SceneMode::StereoTest) {
+    if (measureGpu) {
         if (timestampBits_ != 0) {
             const VkQueryPoolCreateInfo queries{
                 .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
@@ -819,7 +820,20 @@ void VulkanRenderer::drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLo
         return;
     }
     const auto& localFromModel = mesh_->localFromVolume;
-    const MeshDraw draw{multiply(clipFromLocal, localFromModel).matrix, localFromModel.matrix};
+    // The placement uses uniform zoom and the CT basis is orthonormal to import precision.
+    // Move the lights into model space once per draw so the shader can use unit normals directly.
+    const auto modelLight = [&matrix = localFromModel.matrix](float x, float y, float z) {
+        const float modelX = matrix[0] * x + matrix[1] * y + matrix[2] * z;
+        const float modelY = matrix[4] * x + matrix[5] * y + matrix[6] * z;
+        const float modelZ = matrix[8] * x + matrix[9] * y + matrix[10] * z;
+        const float inverseLength = 1.0f / std::hypot(modelX, modelY, modelZ);
+        return std::array{modelX * inverseLength, modelY * inverseLength, modelZ * inverseLength, 0.0f};
+    };
+    const MeshDraw draw{
+        multiply(clipFromLocal, localFromModel).matrix,
+        modelLight(0.45f, 0.85f, 0.75f),
+        modelLight(-0.65f, 0.2f, -0.5f),
+    };
     constexpr VkDeviceSize offset = 0;
     vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline_);
     vkCmdBindVertexBuffers(commands_, 0, 1, &mesh_->buffer, &offset);
@@ -1063,6 +1077,8 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
                                                 offsetof(Vertex, positionMetres))},
         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32B32_SFLOAT,
             static_cast<uint32_t>(meshPipeline ? offsetof(MeshInspectionVertex, normal) : offsetof(Vertex, color))},
+        VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R8G8B8A8_UNORM,
+            static_cast<uint32_t>(offsetof(MeshInspectionVertex, bakedColor))},
     };
     VkPipelineVertexInputStateCreateInfo vertexInput{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -1070,7 +1086,7 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
     if (!volumePipeline) {
         vertexInput.vertexBindingDescriptionCount = 1;
         vertexInput.pVertexBindingDescriptions = &vertexBinding;
-        vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(vertexAttributes.size());
+        vertexInput.vertexAttributeDescriptionCount = meshPipeline ? static_cast<uint32_t>(vertexAttributes.size()) : 2;
         vertexInput.pVertexAttributeDescriptions = vertexAttributes.data();
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{

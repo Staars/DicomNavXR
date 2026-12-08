@@ -99,7 +99,7 @@ public:
         if (!renderer_.supportsColorFormat(colorFormat, true)) {
             throw std::runtime_error("Vulkan device does not support RGBA8 sRGB color attachment blending");
         }
-        renderer_.createScene(colorFormat, readShader_, mode, options);
+        renderer_.createScene(colorFormat, readShader_, mode, options, true);
         createTargets();
     }
 

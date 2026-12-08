@@ -93,8 +93,18 @@ while checking VOI controls and whether hidden buttons respond. Remove
 the headset for longer than the configured delay and then put it back on.
 Check that the CT, view, and HUD state are preserved.
 
-For benchmarking, record the reported refresh rate, test duration,
-initial thermal status, and viewing perspective during movement.
+Normal launches use the optimized native renderer with frame instrumentation off.
+To benchmark the same renderer, start a fresh process with the ADB launch option:
+
+```sh
+adb shell am start -S -W -a android.intent.action.MAIN -c com.oculus.intent.category.VR \
+  -n org.dicomnavxr.research/.MainActivity --ez render_benchmark true
+adb logcat -s DicomNavXR
+```
+
+Launch again without `render_benchmark` to return to regular rendering.
+Record the reported refresh rate, test duration, initial thermal status,
+and viewing perspective during movement.
 `DICOM image` reports the format, texture limits, and memory allocation.
 `DICOM mip` records the traversal path and block texture. `M2 frame`
 reports CPU thread time, wall-clock time, and Vulkan timestamps separately.
@@ -102,8 +112,7 @@ Wall-clock time after `xrWaitFrame` includes synchronization waits.
 `M2 compositor` reports the actual runtime counter when available.
 Estimated gaps based on OpenXR display times are a separate metric.
 `M2 thermal` reports Android thermal status and headroom when available.
-The viewer runs at the runtime's active refresh rate. These measurements
-apply to the debug APK.
+The viewer targets the runtime's active refresh rate, which also sets the frame budget.
 
 ### M1 regression modes
 

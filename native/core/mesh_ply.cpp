@@ -13,9 +13,12 @@
 namespace dicomnav {
 namespace {
 
-// Matches the size limit of the MLX_DCM mesh export.
+// Matches the MLX_DCM Quest transfer limit.
 constexpr std::uint64_t maxPlyBytes = 128 * 1024 * 1024;
 constexpr std::size_t maxHeaderBytes = 512;
+constexpr std::size_t positionBytes = 12;
+constexpr std::size_t coloredVertexBytes = positionBytes + 3;
+constexpr std::size_t faceRecordBytes = 13;
 using LpsMillimetres = std::array<float, 3>;
 
 [[noreturn]] void rejectMesh() {
@@ -68,10 +71,10 @@ LpsMillimetres readPoint(const unsigned char* record) {
     return point;
 }
 
-template <std::size_t recordBytes, class ReadRecord>
-void readRecords(std::ifstream& input, std::size_t count, ReadRecord readRecord) {
+template <class ReadRecord>
+void readRecords(std::ifstream& input, std::size_t count, std::size_t recordBytes, ReadRecord readRecord) {
     constexpr std::size_t batchSize = 4096;
-    std::array<unsigned char, batchSize * recordBytes> buffer;
+    std::array<unsigned char, batchSize * coloredVertexBytes> buffer;
     for (std::size_t first = 0; first < count;) {
         const auto batch = std::min(batchSize, count - first);
         if (!input.read(reinterpret_cast<char*>(buffer.data()), batch * recordBytes)) {
@@ -106,11 +109,16 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
     expectLine(header, "property float x");
     expectLine(header, "property float y");
     expectLine(header, "property float z");
+    const bool hasColors = header.starts_with("property uchar red\n");
+    if (hasColors) {
+        expectLine(header, "property uchar red");
+        expectLine(header, "property uchar green");
+        expectLine(header, "property uchar blue");
+    }
     const auto faceCount = elementCount(header, "element face ");
     expectLine(header, "property list uchar int vertex_indices");
     expectLine(header, "end_header");
-    constexpr std::size_t vertexRecordBytes = 12;
-    constexpr std::size_t faceRecordBytes = 13;
+    const auto vertexRecordBytes = hasColors ? coloredVertexBytes : positionBytes;
     const auto headerBytes = prefixBytes - static_cast<std::streamoff>(header.size());
     if (static_cast<std::uint64_t>(size - headerBytes) !=
             vertexCount * vertexRecordBytes + faceCount * faceRecordBytes ||
@@ -120,7 +128,7 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
 
     MeshInspectionGeometry mesh;
     LpsMillimetres minimum{}, maximum{};
-    readRecords<vertexRecordBytes>(input, vertexCount, [&](std::size_t i, const unsigned char* record) {
+    readRecords(input, vertexCount, vertexRecordBytes, [&](std::size_t i, const unsigned char* record) {
         const auto point = readPoint(record);
         if (i == 0) {
             minimum = maximum = point;
@@ -147,17 +155,21 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
     }
     mesh.vertices.resize(vertexCount);
     mesh.indices.resize(faceCount * 3);
-    readRecords<vertexRecordBytes>(input, vertexCount, [&](std::size_t i, const unsigned char* record) {
+    readRecords(input, vertexCount, vertexRecordBytes, [&](std::size_t i, const unsigned char* record) {
         const auto point = readPoint(record);
+        auto& vertex = mesh.vertices[i];
         // X points to the patient's left, Y superior, and Z anterior.
-        mesh.vertices[i].positionMetres = {
+        vertex.positionMetres = {
             static_cast<float>((point[0] - centerLpsMm[0]) * mmToMetres),
             static_cast<float>((point[2] - centerLpsMm[2]) * mmToMetres),
             static_cast<float>(-(point[1] - centerLpsMm[1]) * mmToMetres),
         };
+        if (hasColors) {
+            vertex.bakedColor = {record[positionBytes], record[positionBytes + 1], record[positionBytes + 2], 255};
+        }
     });
 
-    readRecords<faceRecordBytes>(input, faceCount, [&](std::size_t i, const unsigned char* record) {
+    readRecords(input, faceCount, faceRecordBytes, [&](std::size_t i, const unsigned char* record) {
         if (record[0] != 3) {
             rejectMesh();
         }

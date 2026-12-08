@@ -34,7 +34,8 @@ constexpr auto stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr auto opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 constexpr int32_t maxRenderScalePercent = 100;
 constexpr int32_t minRenderScalePercent = 20;
-enum class ViewerLaunchRequest { None, Volume, Mesh, Pair };
+enum class ViewerLaunchRequest { None, Volume, Mesh };
+std::atomic<bool> viewerPairRequested{false};
 std::atomic<ViewerLaunchRequest> viewerLaunchRequest{ViewerLaunchRequest::None};
 constexpr XrPassthroughStateChangedFlagsFB passthroughFailureFlags =
     XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB |
@@ -45,6 +46,7 @@ struct LaunchOptions {
     bool forceOpaque = false;
     bool simulatePassthroughFailure = false;
     bool stereoTest = false;
+    bool renderBenchmark = false;
     bool volumeTransfer = false;
     bool volumeMip = false;
     bool volumeClip = false;
@@ -126,6 +128,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         std::pair{"force_opaque", &LaunchOptions::forceOpaque},
         std::pair{"simulate_passthrough_failure", &LaunchOptions::simulatePassthroughFailure},
         std::pair{"stereo_test", &LaunchOptions::stereoTest},
+        std::pair{"render_benchmark", &LaunchOptions::renderBenchmark},
         std::pair{"volume_transfer", &LaunchOptions::volumeTransfer},
         std::pair{"volume_mip", &LaunchOptions::volumeMip},
         std::pair{"volume_clip", &LaunchOptions::volumeClip},
@@ -404,7 +407,8 @@ public:
     XrApp& operator=(const XrApp&) = delete;
 
     void initialize(const std::function<void()>& pollStartupEvents);
-    void updateViewerMode(JNIEnv* env, DicomInbox& inbox);
+    void openRequestedPair(JNIEnv* env, DicomInbox& inbox);
+    void updateViewerMode(JNIEnv* env);
     bool pollEvents();
     ViewerInput pollViewerActions();
     void openRequestedDicom(JNIEnv* env, const DicomInbox& inbox);
@@ -497,7 +501,6 @@ private:
     bool userPresent_ = true;
     bool controllerInputArmed_ = false;
     bool viewerPickerRequested_ = false;
-    bool viewerPairRequested_ = false;
     bool focused_ = false;
     bool running_ = false;
     bool firstFrame_ = true;
@@ -581,10 +584,10 @@ void XrApp::initializeInstance() {
         if (refreshRateAvailable_) {
             enabled.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
         }
-        runtimeMetricsAvailable_ = available(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
-        if (runtimeMetricsAvailable_) {
-            enabled.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
-        }
+    }
+    runtimeMetricsAvailable_ = options_.renderBenchmark && available(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
+    if (runtimeMetricsAvailable_) {
+        enabled.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
     }
     if (options_.viewerEnabled()) {
         touchPlusAvailable_ = available(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
@@ -752,7 +755,9 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
             }
         }
     }
-    if (!options_.stereoTest) {
+    if (options_.renderBenchmark) {
+        __android_log_print(ANDROID_LOG_INFO, logTag, "Render benchmark enabled: render_scale_percent=%d",
+                            options_.renderScalePercent);
         initializeMetrics();
     }
 }
@@ -1251,28 +1256,30 @@ void XrApp::openRequestedDicom(JNIEnv* env, const DicomInbox& inbox) {
     }
 }
 
-void XrApp::updateViewerMode(JNIEnv* env, DicomInbox& inbox) {
+void XrApp::openRequestedPair(JNIEnv* env, DicomInbox& inbox) {
+    if (!options_.ctPackagesEnabled() || !viewerPairRequested.load() || !inbox.canLoadPair()) {
+        return;
+    }
+    viewerPairRequested.store(false);
+    DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
+    if (!startCtPackage(env, activity_->clazz, CtPackageRequest::OpenPair, true)) {
+        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PackageStorageFailed);
+    }
+}
+
+void XrApp::updateViewerMode(JNIEnv* env) {
     const auto request = viewerLaunchRequest.exchange(ViewerLaunchRequest::None);
     auto mode = graphics_.takeViewerModeRequest();
     if (!options_.ctPackagesEnabled()) {
         return;
     }
-    if (request == ViewerLaunchRequest::Pair) {
-        viewerPairRequested_ = true;
-    } else if (request == ViewerLaunchRequest::Mesh) {
+    if (request == ViewerLaunchRequest::Mesh) {
         if (!graphics_.hasLinkedMesh()) {
             loadStandaloneMesh(env, activity_->clazz, graphics_);
         }
         mode = ViewerMode::Mesh;
     } else if (request == ViewerLaunchRequest::Volume) {
         mode = ViewerMode::Volume;
-    }
-    if (viewerPairRequested_ && inbox.canOpenPicker()) {
-        viewerPairRequested_ = false;
-        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
-        if (!startCtPackage(env, activity_->clazz, CtPackageRequest::OpenPair, true)) {
-            DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::PackageStorageFailed);
-        }
     }
     if (mode && (*mode == ViewerMode::Mesh) != graphics_.showingMesh()) {
         cancelViewerInput();
@@ -1443,7 +1450,7 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
         throw std::runtime_error("OpenXR and Vulkan do not share an RGBA8 color attachment format");
     }
     graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager,
-                          options_.sceneMode(), renderOptions);
+                          options_.sceneMode(), renderOptions, options_.renderBenchmark);
     if (options_.viewerEnabled()) {
         __android_log_print(ANDROID_LOG_INFO, logTag,
                             "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d table_clearance_mm=%d",
@@ -1818,8 +1825,8 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     XrFrameState frame{.type = XR_TYPE_FRAME_STATE};
     const XrResult waited = xrWaitFrame(session_, &wait, &frame);
     checkXr(instance_, waited, "xrWaitFrame");
-    const auto cpuWallStart = FrameClock::now();
-    const auto cpuThreadStart = options_.stereoTest ? std::nullopt : threadCpuTime();
+    const auto cpuWallStart = options_.renderBenchmark ? FrameClock::now() : FrameClock::time_point{};
+    const auto cpuThreadStart = options_.renderBenchmark ? threadCpuTime() : std::nullopt;
     const XrFrameBeginInfo begin{.type = XR_TYPE_FRAME_BEGIN_INFO};
     const XrResult begun = xrBeginFrame(session_, &begin);
     checkXr(instance_, begun, "xrBeginFrame");
@@ -1828,7 +1835,7 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
     const bool lossPending = waited == XR_SESSION_LOSS_PENDING || begun == XR_SESSION_LOSS_PENDING;
-    const bool passthrough = passthroughLayer_ != XR_NULL_HANDLE && !graphics_.showingMesh();
+    const bool passthrough = passthroughLayer_ != XR_NULL_HANDLE;
     std::array<XrCompositionLayerProjectionView, eyeCount> views{};
     XrCompositionLayerProjection projection{.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerPassthroughFB background{.type = XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
@@ -1867,7 +1874,7 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     if (lossPending || ended == XR_SESSION_LOSS_PENDING) {
         throw std::runtime_error("The OpenXR runtime ended the session.");
     }
-    if (!options_.stereoTest) {
+    if (options_.renderBenchmark) {
         const auto cpuWallEnd = FrameClock::now();
         const auto cpuThreadEnd = threadCpuTime();
         std::optional<double> cpuThreadMs;
@@ -1896,8 +1903,11 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
 extern "C" JNIEXPORT void JNICALL
 Java_org_dicomnavxr_research_MainActivity_requestViewerMode(JNIEnv*, jobject, jboolean mesh, jboolean pair) {
     using namespace dicomnav::xr;
-    viewerLaunchRequest.store(pair == JNI_TRUE ? ViewerLaunchRequest::Pair :
-                              mesh == JNI_TRUE ? ViewerLaunchRequest::Mesh : ViewerLaunchRequest::Volume);
+    if (pair == JNI_TRUE) {
+        viewerPairRequested.store(true);
+    } else {
+        viewerLaunchRequest.store(mesh == JNI_TRUE ? ViewerLaunchRequest::Mesh : ViewerLaunchRequest::Volume);
+    }
 }
 
 extern "C" void android_main(android_app* app) {
@@ -1975,10 +1985,13 @@ extern "C" void android_main(android_app* app) {
                 ANativeActivity_finish(app->activity);
                 break;
             }
+            if (dicomInbox) {
+                xr.openRequestedPair(env, *dicomInbox);
+            }
             if (xr.running()) {
                 ViewerInput input;
                 if (state.resumed && xr.userPresent() && dicomInbox) {
-                    xr.updateViewerMode(env, *dicomInbox);
+                    xr.updateViewerMode(env);
                     xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
                     if (state.resumed && xr.running() && xr.userPresent()) {
                         input = xr.pollViewerActions();
