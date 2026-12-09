@@ -369,49 +369,84 @@ bool checkWristMenu() {
     return !interaction.update(hands, rightHit, nullptr).button;
 }
 
-bool checkFingerPresets() {
+bool checkMiddlePinchShortcuts() {
     TestScene fixture;
     ViewerHandInteraction interaction;
     ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), handAt(-0.13f, 0, -0.35f)};
     const auto update = [&] { return fixture.update(interaction, hands); };
-    constexpr std::array presets{std::array{HandVesselPreset::Low, HandVesselPreset::Medium, HandVesselPreset::High},
-                                 std::array{HandVesselPreset::Low, HandVesselPreset::Medium, HandVesselPreset::Shaded}};
-    for (std::size_t hand = 0; hand < hands.size(); ++hand) {
-        for (std::size_t finger = 0; finger < hands[hand].otherPinches.size(); ++finger) {
-            hands[hand].otherPinches = {};
-            update();
-            hands[hand].otherPinches[finger] = true;
-            if (update().vesselPreset != presets[hand][finger] || update().vesselPreset) {
-                return false;
-            }
-        }
-        hands[hand].otherPinches = {};
+    const auto middlePinch = [&](std::size_t hand, std::optional<ViewerButton> expected) {
+        update();
+        hands[hand].middlePinching = true;
+        const bool matched = update().button == expected;
+        const bool repeated = update().button.has_value();
+        hands[hand].middlePinching = false;
+        return matched && !repeated;
+    };
+    if (!middlePinch(0, ViewerButton::Vessels) || !middlePinch(0, ViewerButton::Vessels) ||
+        !middlePinch(1, std::nullopt)) {
+        return false;
     }
+
+    fixture.scene.canSwitchView = true;
+    if (!middlePinch(1, ViewerButton::SwitchView) || !middlePinch(0, ViewerButton::Vessels)) {
+        return false;
+    }
+    fixture.scene.vesselPresets = false;
+    if (!middlePinch(0, std::nullopt) || !middlePinch(1, ViewerButton::SwitchView)) {
+        return false;
+    }
+    fixture.scene.vesselPresets = true;
+
     update();
-    hands[0].otherPinches = {true, true, false};
-    if (update().vesselPreset) {
+    hands[0].middlePinching = hands[1].middlePinching = true;
+    if (update().button != ViewerButton::SwitchView || update().button) {
         return false;
     }
-    hands[0].otherPinches[1] = false;
-    if (update().vesselPreset) {
+    hands[0].middlePinching = hands[1].middlePinching = false;
+
+    update();
+    hands[0].ringOrLittlePinching = true;
+    if (update().button) {
         return false;
     }
-    hands[0].otherPinches = {};
+    hands[0].middlePinching = true;
+    if (update().button) {
+        return false;
+    }
+    hands[0].ringOrLittlePinching = false;
+    if (update().button) {
+        return false;
+    }
+    hands[0].middlePinching = false;
+    update();
+    hands[0].pinching = hands[0].middlePinching = true;
+    if (update().button) {
+        return false;
+    }
+    hands[0].pinching = hands[0].middlePinching = false;
+
     update();
     hands[0].pinching = true;
     update();
-    hands[1].otherPinches[0] = true;
-    if (update().vesselPreset) {
+    hands[1].middlePinching = true;
+    if (update().button) {
         return false;
     }
     hands[0].pinching = false;
     const auto aim = hands[1].aim;
     hands[1].aim.reset();
-    hands[1].otherPinches = {};
+    hands[1].middlePinching = false;
     update();
     hands[1].aim = aim;
-    hands[1].otherPinches[2] = true;
-    return !update().vesselPreset;
+    hands[1].middlePinching = true;
+    if (update().button) {
+        return false;
+    }
+    hands[1].middlePinching = false;
+
+    interaction.update(hands, {}, &fixture.scene, true);
+    hands[0].middlePinching = true;
+    return !interaction.update(hands, {}, &fixture.scene, true).button && !update().button;
 }
 
 bool checkMeshControls() {
@@ -434,14 +469,6 @@ bool checkMeshControls() {
     fixture.scene.vesselPresets = false;
     ViewerHandInteraction interaction;
     ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), {}};
-    for (std::size_t finger = 0; finger < hands[0].otherPinches.size(); ++finger) {
-        hands[0].otherPinches = {};
-        fixture.update(interaction, hands);
-        hands[0].otherPinches[finger] = true;
-        if (fixture.update(interaction, hands).vesselPreset) {
-            return false;
-        }
-    }
     const auto switchBounds = viewerButtons[static_cast<std::size_t>(ViewerButton::SwitchView)];
     hands[0] = handAt(switchBounds.centerX, (switchBounds.top + switchBounds.bottom) / 2, -0.35f);
     const auto click = [&] {
@@ -479,8 +506,8 @@ int main() {
         std::cerr << "Wrist menu pose, hits or pinch capture failed\n";
         return 1;
     }
-    if (!checkFingerPresets()) {
-        std::cerr << "Finger preset mapping or pinch capture failed\n";
+    if (!checkMiddlePinchShortcuts()) {
+        std::cerr << "Middle-finger pinch routing or capture failed\n";
         return 1;
     }
     if (!checkMeshControls() || !checkMoveAndBodyRotation(true) || !checkBimanualSceneGrab(true)) {

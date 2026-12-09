@@ -54,6 +54,8 @@ python3 android/verify_apk.py "$apk"
 Send from the local MLX_DCM viewer, then open the transfer when both files
 have arrived. DicomNavXR opens the CT volume first. Select **MESH** in the
 HUD or left wrist menu to inspect the bone surface and **VOLUME** to return.
+With hand tracking active and the wrist menu closed, pinch the left middle
+finger and thumb together to switch views. [Bare-hand controls](../docs/HAND_CONTROLS.md)
 The views share model placement, rotation and zoom. Mesh uses the same
 hand and controller gestures for those actions, with a HUD for mesh
 inspection. The PLY keeps its original DICOM LPS coordinates and triangles.

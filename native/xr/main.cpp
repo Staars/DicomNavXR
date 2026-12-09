@@ -1149,11 +1149,9 @@ ViewerHandInputs XrApp::locateViewerHands(XrTime displayTime) const {
             continue;
         }
         input.pinching = (aim.status & XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB) != 0;
-        input.otherPinches = {
-            (aim.status & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) != 0,
-            (aim.status & XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB) != 0,
-            (aim.status & XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB) != 0,
-        };
+        input.middlePinching = (aim.status & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) != 0;
+        input.ringOrLittlePinching = (aim.status & (XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB |
+                                                   XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB)) != 0;
         if ((aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) != 0) {
             if (const auto matrix = trackedPose(aim.aimPose)) {
                 input.aim = Transform<LocalSpace, ViewerAimSpace>{*matrix};

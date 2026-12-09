@@ -623,18 +623,13 @@ bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const Vi
         const auto& pivot = hasPair() ? volume_->localFromVolume : model->localFromVolume;
         scene.emplace(ViewerHandScene{*placement.localFromTable, placement.rotation, placement.zoom,
                                       pivot, model->volumeFromLocal, model->extentMetres,
-                                      voi, !showingMesh()});
+                                      voi, !showingMesh(), hud.canSwitchView});
     }
     const auto update = viewerHandInteraction_.update(hands, targets, scene ? &*scene : nullptr,
                                                        localFromWristMenu_.has_value());
     voiFrameStyle_ = update.voiFrameStyle;
     if (update.placementChanged) {
         updateViewerModelPose(*model, placement);
-    }
-    if (update.vesselPreset) {
-        const auto preset = static_cast<std::size_t>(*update.vesselPreset);
-        static_assert(static_cast<std::size_t>(HandVesselPreset::Shaded) + 1 == viewerVesselPresets.size());
-        viewerVesselPreset_ = viewerVesselPreset_ == preset ? 0 : preset;
     }
     if (!update.button) {
         return false;

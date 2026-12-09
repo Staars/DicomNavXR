@@ -13,16 +13,15 @@ struct ViewerHandInput {
     std::optional<Transform<LocalSpace, ViewerAimSpace>> aim;
     std::optional<Transform<LocalSpace, HandPalmSpace>> palm;
     std::optional<std::array<float, 3>> wristInLocalMetres;
-    std::array<bool, 3> otherPinches{};  // Middle, ring, little.
+    bool middlePinching = false;
+    bool ringOrLittlePinching = false;
 
     bool open() const {
-        return pinching && !*pinching && std::ranges::find(otherPinches, true) == otherPinches.end();
+        return pinching && !*pinching && !middlePinching && !ringOrLittlePinching;
     }
 };
 
 using ViewerHandInputs = std::array<ViewerHandInput, 2>;
-
-enum class HandVesselPreset : std::size_t { Low = 1, Medium, High, Shaded };
 
 struct ViewerHandTarget {
     std::optional<ViewerButtonHit> button;
@@ -39,13 +38,13 @@ struct ViewerHandScene {
     const std::array<float, 4>& extentMetres;
     ViewerVoi* voi;
     bool vesselPresets = true;
+    bool canSwitchView = false;
 };
 
 struct ViewerHandUpdate {
     std::optional<ViewerButton> button;
     VoiFrameStyle voiFrameStyle = VoiFrameStyle::Idle;
     bool placementChanged = false;
-    std::optional<HandVesselPreset> vesselPreset;
 };
 
 class ViewerHandInteraction {
@@ -57,7 +56,7 @@ public:
             wristMenuVisible_ = wristMenuVisible;
         }
         std::array<bool, 2> pressed{};
-        std::optional<HandVesselPreset> vesselPreset;
+        std::array<bool, 2> middlePressed{};
         for (std::size_t hand = 0; hand < hands.size(); ++hand) {
             const auto& input = hands[hand];
             if (!input.aim || !input.pinching) {
@@ -65,17 +64,8 @@ public:
             } else if (input.open()) {
                 armed_[hand] = true;
             } else if (std::exchange(armed_[hand], false)) {
-                const auto otherCount = std::ranges::count(input.otherPinches, true);
-                pressed[hand] = *input.pinching && otherCount == 0;
-                if (scene && scene->vesselPresets && !vesselPreset && !*input.pinching && otherCount == 1) {
-                    if (input.otherPinches[0]) {
-                        vesselPreset = HandVesselPreset::Low;
-                    } else if (input.otherPinches[1]) {
-                        vesselPreset = HandVesselPreset::Medium;
-                    } else {
-                        vesselPreset = hand == 0 ? HandVesselPreset::High : HandVesselPreset::Shaded;
-                    }
-                }
+                pressed[hand] = *input.pinching && !input.middlePinching && !input.ringOrLittlePinching;
+                middlePressed[hand] = input.middlePinching && !*input.pinching && !input.ringOrLittlePinching;
             }
         }
 
@@ -139,8 +129,13 @@ public:
             }
         }
         if (!grab_) {
-            if (vesselPreset && !volumePinch_[0] && !volumePinch_[1]) {
-                return {.vesselPreset = vesselPreset};
+            if (!volumePinch_[0] && !volumePinch_[1]) {
+                if (middlePressed[1] && scene->canSwitchView) {
+                    return {.button = ViewerButton::SwitchView};
+                }
+                if (middlePressed[0] && scene->vesselPresets) {
+                    return {.button = ViewerButton::Vessels};
+                }
             }
             for (std::size_t hand = 0; hand < hands.size(); ++hand) {
                 if (armed_[hand] && !targets[hand].button && targets[hand].voiDistance) {

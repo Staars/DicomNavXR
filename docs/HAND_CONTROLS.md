@@ -28,16 +28,14 @@ zoom gestures. The HUD retains **RESET**, **MOVE**, zoom, rotation and HUD
 visibility controls. Select **VOLUME** to return at the same placement,
 orientation and scale. HU and VOI controls are available in Volume.
 
-### Direct HU selection
+### Middle-finger shortcuts
 
-With the wrist menu closed and the aim ray visible, briefly pinch the specified finger against the thumb to select an HU window. Repeating the same pinch disables the active window and restores the original display mode. The viewer ignores ambiguous pinches.
+With the wrist menu closed and the aim ray visible, pinch the middle finger
+and thumb together. Open the hand between pinches.
 
-| Finger to thumb | Intensity window |
-| --- | --- |
-| Left or right middle finger | 120–500 HU |
-| Left or right ring finger | 180–650 HU |
-| Right little finger | 250–1200 HU |
-| Left little finger | 300+ HU, shaded |
+- **Right hand** cycles the Volume display through the default mode,
+  120–500 HU, 180–650 HU, 250–1200 HU and shaded 300+ HU.
+- **Left hand** switches between Volume and Mesh after a paired transfer.
 
 ## OpenXR integration and interruptions
 
@@ -51,7 +49,7 @@ With the wrist menu closed and the aim ray visible, briefly pinch the specified 
 | --- | --- |
 | Host with synthetic poses | Hold a pinch and move from the HUD to the VOI to verify that it generates one click. Verify that a one-hand grab keeps the VOI within the grid. Test the transition to a two-hand pose for jumps, then check rotation, midpoint displacement and both zoom limits. A held pinch remains inactive on tracking reacquisition. Further cases cover the wrist menu's activation delay, hit tests and clicks as well as unambiguous and ambiguous finger pinches. |
 | Android build | Build native arm64 with the pinned OpenXR loader and check the merged manifest for the intended hand-tracking declarations and offline operation without network permission. Record this result separately from host and device tests. |
-| Quest 3 worn with an asymmetric synthetic phantom | Use the VOI to locate a known branch on each side, then rotate, move and zoom the phantom with both hands. While seated, target the same branch with one hand. Hide the HUD, grab through its former position and reopen it at the wrist. With the controllers set aside, test reset and all four direct HU windows. Check initial placement, grid bounds and menu hits in both eyes. |
+| Quest 3 worn with an asymmetric synthetic phantom | Use the VOI to locate a known branch on each side, then rotate, move and zoom the phantom with both hands. While seated, target the same branch with one hand. Hide the HUD, grab through its former position and reopen it at the wrist. With the controllers set aside, test reset, the full right-hand HU cycle and switching both ways with the left hand on a synthetic pair. Check initial placement, grid bounds and menu hits in both eyes. |
 | Interruptions with the phantom | Occlude a hand during a grab, cross the hands, open the system menu and return. Verify that the scene stays in place when tracking resumes with a held pinch. Record misclicks, unexpected HUD openings, aborted grabs, time until input resumes and frame times compared with the controller run. |
 
 Record the build, runtime, input source and task in the test notes. A local synthetic phantom is sufficient for these tests.
