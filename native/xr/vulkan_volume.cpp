@@ -16,6 +16,7 @@ namespace dicomnav::xr {
 namespace {
 
 constexpr VkFormat volumeFormat = VK_FORMAT_R16_SINT;
+constexpr VkFormat brickFormat = VK_FORMAT_R16G16_SINT;
 constexpr VkImageUsageFlags volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkImageSubresourceRange volumeSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 constexpr std::int32_t minimumSample = std::numeric_limits<std::int16_t>::min();
@@ -61,14 +62,15 @@ struct StagingBuffer {
 VulkanRenderer::Volume::~Volume() {
     vkDestroyBuffer(device, uniformBuffer, nullptr);
     vkFreeMemory(device, uniformMemory, nullptr);
-    for (const auto& texture : {voxels, brickMaxima}) {
+    for (const auto& texture : {voxels, bricks}) {
         vkDestroyImageView(device, texture.view, nullptr);
         vkDestroyImage(device, texture.image, nullptr);
         vkFreeMemory(device, texture.memory, nullptr);
     }
 }
 
-void VulkanRenderer::createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform) {
+VulkanRenderer::VolumeUniform VulkanRenderer::createVolumeUniform(Volume& volume,
+                                                                 dicomnav::DicomHuTransform huTransform) {
     // Anchor the shader conversion at the sample nearest 0 HU to avoid
     // subtracting large rounded values near the display windows.
     const auto zero = firstMatchingSample(huTransform, 0, true);
@@ -116,6 +118,7 @@ void VulkanRenderer::createVolumeUniform(Volume& volume, dicomnav::DicomHuTransf
     checkVk(vkMapMemory(device_, volume.uniformMemory, 0, sizeof(VolumeUniform), 0, &mapped), "vkMapMemory (volume uniform)");
     std::memcpy(mapped, &uniform, sizeof(uniform));
     vkUnmapMemory(device_, volume.uniformMemory);
+    return uniform;
 }
 
 void VulkanRenderer::createVolumeTextures(Volume& volume, dicomnav::Extent3u dimensions) {
@@ -141,17 +144,26 @@ void VulkanRenderer::createVolumeTextures(Volume& volume, dicomnav::Extent3u dim
     }
 
     const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
+    VkImageFormatProperties brickProperties{};
+    checkVk(vkGetPhysicalDeviceImageFormatProperties(physicalDevice_, brickFormat, VK_IMAGE_TYPE_3D,
+                                                    VK_IMAGE_TILING_OPTIMAL, volumeUsage, 0, &brickProperties),
+            "R16G16_SINT 3D sampled/transfer-destination image support");
+    if (bx > brickProperties.maxExtent.width || by > brickProperties.maxExtent.height ||
+        bz > brickProperties.maxExtent.depth || uint64_t{bx} * by * bz * sizeof(MipBrick) > brickProperties.maxResourceSize) {
+        throw std::runtime_error("Requested brick grid exceeds the Vulkan 3D image format limits");
+    }
     createVolumeTexture(volume, extent, imageProperties.maxResourceSize, false);
-    createVolumeTexture(volume, {bx, by, bz}, imageProperties.maxResourceSize, true);
+    createVolumeTexture(volume, {bx, by, bz}, brickProperties.maxResourceSize, true);
 }
 
 void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
                                          VkDeviceSize maxResourceSize, bool bricks) {
-    auto& texture = bricks ? volume.brickMaxima : volume.voxels;
+    auto& texture = bricks ? volume.bricks : volume.voxels;
+    const VkFormat format = bricks ? brickFormat : volumeFormat;
     const VkImageCreateInfo image{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_3D,
-        .format = volumeFormat,
+        .format = format,
         .extent = extent,
         .mipLevels = 1,
         .arrayLayers = 1,
@@ -187,19 +199,25 @@ void VulkanRenderer::createVolumeTexture(Volume& volume, VkExtent3D extent,
     }
     checkVk(vkAllocateMemory(device_, &memory, nullptr, &texture.memory), "vkAllocateMemory (volume texture)");
     checkVk(vkBindImageMemory(device_, texture.image, texture.memory, 0), "vkBindImageMemory (volume texture)");
-    texture.view = createImageView(texture.image, volumeFormat, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
+    texture.view = createImageView(texture.image, format, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
 }
 
 void VulkanRenderer::uploadVolume(Volume& volume, dicomnav::Extent3u dimensions,
-                                  std::span<const int16_t> voxels,
+                                  std::span<const int16_t> voxels, const VolumeUniform& uniform,
                                   const std::function<void(int)>& reportProgress) {
     const auto start = std::chrono::steady_clock::now();
     const auto [width, height, depth] = dimensions;
     const std::size_t sliceVoxels = static_cast<std::size_t>(width) * height;
     const VkDeviceSize sliceBytes = sliceVoxels * sizeof(int16_t);
     const auto [bx, by, bz] = MipBricks::extentFor(dimensions);
-    MipBricks bricks(dimensions);
-    const VkDeviceSize brickBytes = bricks.maxima().size_bytes();
+    std::array<StoredSampleWindow, viewerVesselPresets.size()> windows{};
+    for (std::size_t i = 1; i < windows.size(); ++i) {
+        if (!viewerVesselPresets[i].shaded) {
+            windows[i] = {uniform.vesselPresets[i][0], uniform.vesselPresets[i][1]};
+        }
+    }
+    MipBricks bricks(dimensions, windows);
+    const VkDeviceSize brickBytes = bricks.data().size_bytes();
     const VkDeviceSize totalBytes = sliceBytes * depth + brickBytes;
     constexpr VkDeviceSize stagingTargetBytes = 16 * 1024 * 1024;
     const auto batchDepth = static_cast<uint32_t>(
@@ -269,20 +287,20 @@ void VulkanRenderer::uploadVolume(Volume& volume, dicomnav::Extent3u dimensions,
         submitCommands();
         reportProgress(static_cast<int>(100.0 * (sliceBytes * z) / totalBytes));
     }
-    std::ranges::copy(bricks.maxima(), mapped);
+    std::memcpy(staging.mapped, bricks.data().data(), brickBytes);
     beginCommands();
     transition.srcAccessMask = 0;
     transition.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     transition.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     transition.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    transition.image = volume.brickMaxima.image;
+    transition.image = volume.bricks.image;
     vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &transition);
     const VkBufferImageCopy brickCopy{
         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
         .imageExtent = {bx, by, bz},
     };
-    vkCmdCopyBufferToImage(commands_, staging.buffer, volume.brickMaxima.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    vkCmdCopyBufferToImage(commands_, staging.buffer, volume.bricks.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            1, &brickCopy);
     transition.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     transition.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -343,7 +361,7 @@ void VulkanRenderer::createVolumeDescriptors() {
 void VulkanRenderer::writeVolumeDescriptors(const Volume& volume) {
     const std::array images{
         VkDescriptorImageInfo{volumeSampler_, volume.voxels.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        VkDescriptorImageInfo{volumeSampler_, volume.brickMaxima.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        VkDescriptorImageInfo{volumeSampler_, volume.bricks.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
     std::array<VkWriteDescriptorSet, 3> updates{};
     for (uint32_t i = 0; i < images.size(); ++i) {

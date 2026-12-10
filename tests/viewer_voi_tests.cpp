@@ -392,9 +392,10 @@ bool checkEnvelopeVisibility() {
         return surface.visibility(vertices, point, zoom);
     };
     if (visibility({0.1f, 0.1f, 0.1f}) != 0.0f || visibility({0.0f, 0.1f, 0.1f}) != 0.0f ||
-        visibility({0.9f, 0.9f, 0.9f}) != 1.0f || visibility({-0.20f, 0.3f, 0.3f}) != 1.0f ||
-        !near(visibility({-0.08f, 0.3f, 0.3f}), 0.5f) ||
-        !near(visibility({-0.04f, 0.3f, 0.3f}, 2.0f), 0.5f)) {
+        visibility({0.9f, 0.9f, 0.9f}) != 1.0f || visibility({-0.25f, 0.3f, 0.3f}) != 1.0f ||
+        !near(visibility({-0.08f, 0.3f, 0.3f}), 7.0f / 27.0f) ||
+        !near(visibility({-0.12f, 0.3f, 0.3f}), 0.5f) ||
+        !near(visibility({-0.06f, 0.3f, 0.3f}, 2.0f), 0.5f)) {
         return false;
     }
 
@@ -407,7 +408,7 @@ bool checkEnvelopeVisibility() {
     const HybridEnvelopeSurface capped(box);
     return capped.visibility(box, {0.5f, 0.5f, 0.5f}, 1.0f) == 0.0f &&
            capped.visibility(box, {1.0f, 0.5f, 0.5f}, 1.0f) == 0.0f &&
-           near(capped.visibility(box, {1.08f, 0.5f, 0.5f}, 1.0f), 0.5f);
+           near(capped.visibility(box, {1.12f, 0.5f, 0.5f}, 1.0f), 0.5f);
 }
 
 bool checkPackage(const std::filesystem::path& directory, unsigned long resolution) {

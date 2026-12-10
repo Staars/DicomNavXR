@@ -61,6 +61,15 @@ hand and controller gestures for those actions, with a HUD for mesh
 inspection. The PLY keeps its original DICOM LPS coordinates and triangles.
 [Hand controls](../docs/HAND_CONTROLS.md)
 
+### Place a local CT on a tabletop
+
+Open the volume in a normal launch on Quest 3 with passthrough and hand
+tracking. With a tabletop saved through Quest **Space Setup**, select
+**PLACE ON TABLE** from the left wrist menu and grant optional spatial
+data access if prompted. Confirmation uses the table pose once, then
+returns to the regular manual controls with the CT in its new position.
+[Placement controls](../docs/HAND_CONTROLS.md#place-on-table) · [Meta Space Setup](https://www.meta.com/en-gb/help/quest/853707093070890/)
+
 ## Quest tests after installation approval
 
 ```bash
@@ -325,6 +334,29 @@ project_dir="$PWD"
 (cd /absolute/path/dcmtk-3.7.0 &&
   cmake -P "$project_dir/native/core/dcmtk_no_emulator.cmake")
 ```
+
+### Launch the synthetic hybrid table trial
+
+Build the debug trial with `-PwithDicom=true -PwithCtTrial=true`. Use a
+Quest 3 with passthrough and hand tracking enabled. Save the test room
+and at least one tabletop in Quest **Space Setup** before entering the
+viewer. [Meta Space Setup](https://www.meta.com/en-gb/help/quest/853707093070890/)
+
+After installation approval, stage the generated hybrid fixture over USB.
+The import command requires an empty destination and preserves an existing
+`no_backup/ct-hybrid` package.
+
+```bash
+python3 tools/make_dicom_fixture.py build/ct-hybrid --hybrid
+COPYFILE_DISABLE=1 tar -C build/ct-hybrid -cf - . | adb shell -T \
+  'run-as org.dicomnavxr.research sh -c "set -e; umask 077; mkdir -p no_backup; test ! -e no_backup/ct-hybrid; mkdir no_backup/ct-hybrid.incoming; tar -xf - -C no_backup/ct-hybrid.incoming; mv -T no_backup/ct-hybrid.incoming no_backup/ct-hybrid"'
+adb shell am start -S -W -a android.intent.action.MAIN -c com.oculus.intent.category.VR \
+  -n org.dicomnavxr.research/.MainActivity --ez load_staged_hybrid true --ei render_scale_percent 100
+```
+
+When the headset displays **HYBRID**, open the left wrist menu and choose
+**PLACE ON TABLE**. The verified synthetic fixture supports tabletop
+tracking after confirmation for this trial. [Placement controls and manual fallback](../docs/HAND_CONTROLS.md#place-on-table) · [Quest acceptance tests](../docs/VALIDATION.md#place-on-table-quest-acceptance)
 
 ## M4 · Camera probe on Quest 3
 

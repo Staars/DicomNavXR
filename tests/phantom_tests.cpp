@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,7 +22,7 @@ using Pixel = std::uint8_t;
 bool check_brick_maxima() {
     // Different partial extents exercise all three axes and X-fastest packing.
     constexpr dicomnav::Extent3u dimensions{9, 10, 11};
-    dicomnav::xr::MipBricks bricks(dimensions);
+    dicomnav::xr::MipBricks bricks(dimensions, std::array<dicomnav::xr::StoredSampleWindow, 0>{});
     std::array<Hu, dimensions.x * dimensions.y> slice{};
     for (std::uint32_t z = 0; z < dimensions.z; ++z) {
         slice.fill(-1000);
@@ -35,8 +36,54 @@ bool check_brick_maxima() {
         bricks.includeSlice(z, slice);
     }
     constexpr std::array<Hu, 8> expected{-900, -850, -800, -750, -800, -750, -700, -650};
-    if (!std::ranges::equal(bricks.maxima(), expected)) {
+    if (!std::ranges::equal(bricks.data(), expected, {}, &dicomnav::xr::MipBrick::maximum)) {
         std::cerr << "Incorrect signed-HU brick maxima or partial brick ordering\n";
+        return false;
+    }
+    return true;
+}
+
+bool check_brick_vessel_masks() {
+    using dicomnav::xr::StoredSampleWindow;
+    constexpr dicomnav::Extent3u dimensions{17, 9, 9};
+    constexpr auto lowest = std::numeric_limits<Hu>::min();
+    constexpr auto highest = std::numeric_limits<Hu>::max();
+    constexpr std::array windows{
+        StoredSampleWindow{}, StoredSampleWindow{121, 499}, StoredSampleWindow{181, 649},
+        StoredSampleWindow{251, 1199}, StoredSampleWindow{highest + 1, highest},
+        StoredSampleWindow{lowest, lowest},
+    };
+    dicomnav::xr::MipBricks bricks(dimensions, windows);
+    std::array<Hu, dimensions.x * dimensions.y> slice{};
+    for (std::uint32_t z = 0; z < dimensions.z; ++z) {
+        slice.fill(-1000);
+        if (z == 0) {
+            // Both sides of all three bounded presets, with no sample in any of them.
+            slice[0] = 0;
+            slice[1] = 1300;
+            slice[8] = 120;
+            slice[16] = 251;
+            slice[8 * dimensions.x] = 500;
+            slice[8 * dimensions.x + 8] = 650;
+            slice[8 * dimensions.x + 16] = 1200;
+        } else if (z == 7) {
+            slice[8] = 121;
+        } else if (z == 8) {
+            slice[0] = lowest;
+            slice[8] = 180;
+            slice[16] = 650;
+            slice[dimensions.x + 16] = 499;
+            slice[8 * dimensions.x] = 250;
+            slice[8 * dimensions.x + 8] = highest;
+            slice[8 * dimensions.x + 16] = 1199;
+        }
+        bricks.includeSlice(z, slice);
+    }
+    constexpr std::array<Hu, 12> masks{0, 2, 14, 12, 8, 0, 32, 2, 14, 6, 0, 8};
+    constexpr std::array<Hu, 12> maxima{1300, 121, 251, 500, 650, 1200, -1000, 180, 650, 250, highest, 1199};
+    if (!std::ranges::equal(bricks.data(), masks, {}, &dicomnav::xr::MipBrick::vesselMask) ||
+        !std::ranges::equal(bricks.data(), maxima, {}, &dicomnav::xr::MipBrick::maximum)) {
+        std::cerr << "Incorrect exact vessel mask, signed maximum, or partial brick ordering\n";
         return false;
     }
     return true;
@@ -234,5 +281,5 @@ int main(int argc, const char* argv[]) {
         std::cerr << "Usage: phantom_tests [--references DIRECTORY]\n";
         return 2;
     }
-    return check_geometry_and_voxels() && check_preview() && check_brick_maxima() ? 0 : 1;
+    return check_geometry_and_voxels() && check_preview() && check_brick_maxima() && check_brick_vessel_masks() ? 0 : 1;
 }

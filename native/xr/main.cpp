@@ -1,5 +1,6 @@
 #include "dicom_bridge.hpp"
 #include "mesh_bridge.hpp"
+#include "room_tables.hpp"
 #include "scene.hpp"
 #include "vulkan_renderer.hpp"
 
@@ -305,7 +306,11 @@ struct FrameMetrics {
     XrDuration previousPeriod = 0;
     TimingSamples cpuWall;
     TimingSamples cpuThread;
-    TimingSamples gpu;
+    TimingSamples cpuRecord;
+    TimingSamples cpuSubmitWait;
+    TimingSamples cpuFenceWait;
+    TimingSamples gpuFrame;
+    std::array<TimingSamples, eyeCount> gpuEyes;
     uint32_t rendered = 0;
     uint32_t paused = 0;
     uint32_t noRender = 0;
@@ -315,7 +320,7 @@ struct FrameMetrics {
 
     bool observe(FrameClock::time_point now, const XrFrameState& frame, bool resumed, bool submitted,
                  bool frameDiscarded, double wallMs, std::optional<double> threadMs,
-                 std::optional<double> gpuMs) {
+                 const DrawCpuTiming& drawCpuTiming, const StereoDrawTiming& drawGpuTiming) {
         if (runStart == FrameClock::time_point{}) {
             runStart = lastReport = now;
         }
@@ -332,8 +337,16 @@ struct FrameMetrics {
             if (threadMs) {
                 cpuThread.add(*threadMs);
             }
-            if (gpuMs) {
-                gpu.add(*gpuMs);
+            cpuRecord.add(drawCpuTiming.recordMs);
+            cpuSubmitWait.add(drawCpuTiming.submitWaitMs);
+            cpuFenceWait.add(drawCpuTiming.fenceWaitMs);
+            if (drawGpuTiming.frameGpuMs) {
+                gpuFrame.add(*drawGpuTiming.frameGpuMs);
+            }
+            for (std::size_t eye = 0; eye < eyeCount; ++eye) {
+                if (drawGpuTiming.eyeGpuMs[eye]) {
+                    gpuEyes[eye].add(*drawGpuTiming.eyeGpuMs[eye]);
+                }
             }
         }
         if (resumed && frame.shouldRender && frame.predictedDisplayPeriod > 0) {
@@ -359,11 +372,14 @@ struct FrameMetrics {
             "M2 frame elapsed_s=%.1f period_ms=%.3f rendered=%u paused=%u no_render=%u invalid_views=%u "
             "xr_discarded=%u predicted_gaps=%" PRIu64 " cpu_wall_mean_ms=%.3f cpu_wall_max_ms=%.3f "
             "cpu_thread_samples=%u cpu_thread_mean_ms=%.3f cpu_thread_max_ms=%.3f "
-            "gpu_samples=%u gpu_mean_ms=%.3f gpu_max_ms=%.3f",
+            "cpu_record_mean_ms=%.3f cpu_submit_wait_mean_ms=%.3f cpu_fence_wait_mean_ms=%.3f "
+            "gpu_frame_samples=%u gpu_frame_mean_ms=%.3f gpu_frame_max_ms=%.3f "
+            "gpu_left_mean_ms=%.3f gpu_right_mean_ms=%.3f",
             std::chrono::duration<double>(now - runStart).count(), frame.predictedDisplayPeriod / 1e6,
             rendered, paused, noRender, invalidViews, discarded, predictedGaps,
             cpuWall.mean(), cpuWall.max(), cpuThread.count, cpuThread.mean(), cpuThread.max(),
-            gpu.count, gpu.mean(), gpu.max());
+            cpuRecord.mean(), cpuSubmitWait.mean(), cpuFenceWait.mean(), gpuFrame.count, gpuFrame.mean(), gpuFrame.max(),
+            gpuEyes[0].mean(), gpuEyes[1].mean());
         *this = {
             .runStart = runStart,
             .lastReport = now,
@@ -393,6 +409,7 @@ struct ViewerInput {
 };
 
 enum class ViewerInputSource { None, Controllers, Hands };
+enum class RoomDataPermission : jint { Denied, Pending, Granted };
 
 struct ViewerControllerBindings {
     std::vector<XrActionSuggestedBinding> touch;
@@ -401,7 +418,8 @@ struct ViewerControllerBindings {
 
 class XrApp {
 public:
-    XrApp(ANativeActivity* activity, LaunchOptions options) : activity_(activity), options_(options) {}
+    XrApp(ANativeActivity* activity, JNIEnv* env, LaunchOptions options)
+        : activity_(activity), env_(env), options_(options) {}
     ~XrApp();
     XrApp(const XrApp&) = delete;
     XrApp& operator=(const XrApp&) = delete;
@@ -429,22 +447,26 @@ private:
     void updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrDuration displayPeriod,
                                  DicomInbox* inbox, const ViewerInput& input);
     void cancelViewerInput();
+    RoomDataPermission roomDataPermission(bool request) const;
+    void updateRoomTables(XrTime displayTime, bool passthrough, const std::optional<XrPosef>& head);
     void reportViewerInteractionProfiles() const;
     void createSwapchains(const std::vector<XrViewConfigurationView>& config,
                           const std::function<void()>& pollStartupEvents);
     XrSpace createSpace(XrReferenceSpaceType type) const;
     void initializePassthrough();
+    void togglePassthrough();
     void destroyPassthrough() noexcept;
     void disablePassthrough(const char* reason) noexcept;
     void onPassthroughEvent(XrPassthroughStateChangedFlagsFB flags, const char* source);
     void initializeMetrics();
     void configureRefreshRate();
     void reportMetrics();
-    std::optional<double> renderEye(std::size_t eye, const XrView& view, const XrPosef& head,
-                                    bool passthrough);
+    StereoDrawTiming renderStereo(const std::array<XrView, eyeCount>& views, const XrPosef& head,
+                                  bool passthrough, DrawCpuTiming* cpuTiming);
     bool renderProjection(const XrFrameState& frame, bool passthrough,
                           std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
-                          std::optional<double>& gpuMs, DicomInbox* inbox, const ViewerInput& input);
+                          StereoDrawTiming& gpuTiming, DrawCpuTiming* cpuTiming,
+                          DicomInbox* inbox, const ViewerInput& input);
 
     struct ViewerController {
         XrPath hand = XR_NULL_PATH;
@@ -454,6 +476,7 @@ private:
     };
 
     ANativeActivity* activity_;
+    JNIEnv* env_;
     LaunchOptions options_;
     XrInstance instance_ = XR_NULL_HANDLE;
     XrSystemId system_ = XR_NULL_SYSTEM_ID;
@@ -461,6 +484,10 @@ private:
     XrSpace localSpace_ = XR_NULL_HANDLE;
     XrSpace headSpace_ = XR_NULL_HANDLE;
     std::deque<XrEventDataReferenceSpaceChangePending> pendingLocalChanges_;
+    RoomTables roomTables_;
+    jmethodID roomDataPermissionMethod_ = nullptr;
+    std::optional<FrameClock::time_point> roomPermissionDeadline_;
+    bool roomPermissionDenied_ = false;
     XrActionSet dicomActions_ = XR_NULL_HANDLE;
     XrAction dicomPicker_ = XR_NULL_HANDLE;
     XrAction tableMove_ = XR_NULL_HANDLE;
@@ -485,6 +512,8 @@ private:
     XrPassthroughLayerFB passthroughLayer_ = XR_NULL_HANDLE;
     PFN_xrDestroyPassthroughFB destroyFeature_ = nullptr;
     PFN_xrDestroyPassthroughLayerFB destroyLayer_ = nullptr;
+    PFN_xrPassthroughStartFB startPassthrough_ = nullptr;
+    PFN_xrPassthroughPauseFB pausePassthrough_ = nullptr;
     PFN_xrGetDisplayRefreshRateFB getDisplayRefreshRate_ = nullptr;
     PFN_xrQueryPerformanceMetricsCounterMETA queryPerformanceCounter_ = nullptr;
     XrPath compositorDrops_ = XR_NULL_PATH;
@@ -492,10 +521,13 @@ private:
     FrameMetrics metrics_;
     uint32_t passthroughFrames_ = 0;
     bool passthroughAllowed_ = false;
+    bool passthroughEnabled_ = true;
+    bool passthroughToggleRequested_ = false;
     bool refreshRateAvailable_ = false;
     bool runtimeMetricsAvailable_ = false;
     bool touchPlusAvailable_ = false;
     bool handTrackingAvailable_ = false;
+    bool roomTablesAvailable_ = false;
     bool handDataSourceAvailable_ = false;
     bool userPresenceAvailable_ = false;
     bool userPresent_ = true;
@@ -503,6 +535,7 @@ private:
     bool viewerPickerRequested_ = false;
     bool focused_ = false;
     bool running_ = false;
+    bool exitRequested_ = false;
     bool firstFrame_ = true;
 };
 
@@ -513,6 +546,7 @@ XrApp::~XrApp() {
     destroyPassthrough();
     graphics_.destroyEyeTargets();
     if (session_ != XR_NULL_HANDLE) {
+        roomTables_.stop();
         destroyViewerHands();
         for (XrSwapchain swapchain : swapchains_) {
             if (swapchain != XR_NULL_HANDLE) {
@@ -618,6 +652,12 @@ void XrApp::initializeInstance() {
             enabled.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
         }
     }
+    const auto handExtensionCount = enabled.size();
+    roomTablesAvailable_ = !DICOMNAV_CAMERA_PROBE_ENABLED && handTrackingAvailable_ && passthroughAllowed_ &&
+        std::ranges::all_of(roomTableExtensions, available);
+    if (roomTablesAvailable_) {
+        enabled.insert(enabled.end(), roomTableExtensions.begin(), roomTableExtensions.end());
+    }
     for (const auto& extension : extensions) {
         __android_log_print(ANDROID_LOG_INFO, logTag, "OpenXR extension available: %s v%u",
                             extension.extensionName, extension.extensionVersion);
@@ -637,9 +677,17 @@ void XrApp::initializeInstance() {
     info.enabledExtensionCount = static_cast<uint32_t>(enabled.size());
     info.enabledExtensionNames = enabled.data();
     auto result = xrCreateInstance(&info, &instance_);
+    if (result == XR_ERROR_EXTENSION_NOT_PRESENT && roomTablesAvailable_) {
+        roomTablesAvailable_ = false;
+        enabled.resize(handExtensionCount);
+        info.enabledExtensionCount = static_cast<uint32_t>(enabled.size());
+        info.enabledExtensionNames = enabled.data();
+        result = xrCreateInstance(&info, &instance_);
+    }
     if (result == XR_ERROR_API_VERSION_UNSUPPORTED && handTrackingAvailable_) {
         handTrackingAvailable_ = false;
         handDataSourceAvailable_ = false;
+        roomTablesAvailable_ = false;
         enabled.resize(controllerExtensionCount);
         info.applicationInfo.apiVersion = controllerApiVersion;
         info.enabledExtensionCount = static_cast<uint32_t>(enabled.size());
@@ -739,6 +787,16 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
     checkXr(instance_, xrCreateSession(instance_, &info, &session_), "xrCreateSession");
     localSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_LOCAL);
     headSpace_ = createSpace(XR_REFERENCE_SPACE_TYPE_VIEW);
+    if (roomTablesAvailable_) {
+        const jclass activityClass = env_->GetObjectClass(activity_->clazz);
+        if (activityClass) {
+            roomDataPermissionMethod_ = env_->GetMethodID(activityClass, "roomDataPermission", "(Z)I");
+            env_->DeleteLocalRef(activityClass);
+        }
+        if (!clearJavaException(env_) && roomDataPermissionMethod_) {
+            roomTables_.initialize(instance_, session_);
+        }
+    }
     createSwapchains(views, pollStartupEvents);
     if (options_.viewerEnabled()) {
         initializeViewerHands();
@@ -1150,8 +1208,8 @@ ViewerHandInputs XrApp::locateViewerHands(XrTime displayTime) const {
         }
         input.pinching = (aim.status & XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB) != 0;
         input.middlePinching = (aim.status & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) != 0;
-        input.ringOrLittlePinching = (aim.status & (XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB |
-                                                   XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB)) != 0;
+        input.ringPinching = (aim.status & XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB) != 0;
+        input.littlePinching = (aim.status & XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB) != 0;
         if ((aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) != 0) {
             if (const auto matrix = trackedPose(aim.aimPose)) {
                 input.aim = Transform<LocalSpace, ViewerAimSpace>{*matrix};
@@ -1307,8 +1365,10 @@ void XrApp::updateViewerInteraction(const XrPosef& head, XrTime displayTime, XrD
     }
     const bool pickerAvailable = !graphics_.showingMesh() && inbox && inbox->canOpenPicker();
     if (source == ViewerInputSource::Hands) {
-        viewerPickerRequested_ = graphics_.adjustViewerHands(head, hands, pickerAvailable,
-                                                             std::chrono::nanoseconds{displayTime});
+        const auto requests = graphics_.adjustViewerHands(head, hands, pickerAvailable,
+                                                          std::chrono::nanoseconds{displayTime});
+        viewerPickerRequested_ = requests.openPicker;
+        passthroughToggleRequested_ = requests.togglePassthrough;
     } else if (source == ViewerInputSource::Controllers) {
         const auto down = [](const XrActionStateBoolean& action) { return action.isActive && action.currentState; };
         const auto pressed = [&down](const XrActionStateBoolean& action) {
@@ -1352,6 +1412,57 @@ void XrApp::cancelViewerInput() {
     viewerPickerRequested_ = false;
 }
 
+RoomDataPermission XrApp::roomDataPermission(bool request) const {
+    const auto status = env_->CallIntMethod(activity_->clazz, roomDataPermissionMethod_, jboolean{request});
+    return clearJavaException(env_) ? RoomDataPermission::Denied : static_cast<RoomDataPermission>(status);
+}
+
+void XrApp::updateRoomTables(XrTime displayTime, bool passthrough, const std::optional<XrPosef>& head) {
+    const auto request = graphics_.takeRoomTableRequest();
+    const bool eligible = graphics_.roomTableEligible();
+    if (request == RoomTableRequest::Stop || !eligible || !passthroughAllowed_) {
+        if (roomTables_.available() && roomTables_.status() != RoomTableStatus::Idle) {
+            roomTables_.stop();
+        }
+        roomPermissionDeadline_.reset();
+        roomPermissionDenied_ = false;
+    }
+    if (!roomTables_.available() || !passthrough) {
+        graphics_.setRoomTables(RoomTableStatus::Unsupported, {});
+        return;
+    }
+    if (request == RoomTableRequest::Start && eligible) {
+        roomTables_.stop();
+        roomPermissionDeadline_.reset();
+        roomPermissionDenied_ = false;
+        switch (roomDataPermission(true)) {
+            case RoomDataPermission::Granted:
+                roomTables_.start();
+                break;
+            case RoomDataPermission::Pending:
+                roomPermissionDeadline_ = FrameClock::now() + std::chrono::minutes{2};
+                break;
+            case RoomDataPermission::Denied:
+                roomPermissionDenied_ = true;
+                break;
+        }
+    } else if (roomPermissionDeadline_ && focused_) {
+        const auto permission = roomDataPermission(false);
+        if (permission != RoomDataPermission::Pending || FrameClock::now() >= *roomPermissionDeadline_) {
+            roomPermissionDeadline_.reset();
+            if (permission == RoomDataPermission::Granted) {
+                roomTables_.start();
+            } else {
+                roomPermissionDenied_ = true;
+            }
+        }
+    }
+    roomTables_.update(localSpace_, displayTime, head && focused_ ? std::optional{localFromHead(*head)} : std::nullopt);
+    const auto status = roomPermissionDeadline_ ? RoomTableStatus::Permission : roomPermissionDenied_ ?
+        RoomTableStatus::PermissionDenied : roomTables_.status();
+    graphics_.setRoomTables(status, roomTables_.tables());
+}
+
 void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
                               const std::function<bool()>& pollUploadEvents) {
     auto [status, progressPercent, pending] = inbox.take();
@@ -1389,7 +1500,11 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
             };
         }
         graphics_.setDicomVolume(pending->volume, reportUpload, pending->tissueBounds, pending->trialRoi,
-                                 pending->envelope, commit, pending->mesh ? &*pending->mesh : nullptr);
+                                 pending->envelope, commit, pending->mesh ? &*pending->mesh : nullptr,
+                                 options_.loadStagedHybrid && !pending->package);
+        roomTables_.stop();
+        roomPermissionDeadline_.reset();
+        roomPermissionDenied_ = false;
         metrics_ = {};
         inbox.finishUpload(true);
     } catch (const std::exception& error) {
@@ -1507,9 +1622,11 @@ void XrApp::initializePassthrough() {
         const auto createLayer = xrFunction<PFN_xrCreatePassthroughLayerFB>(instance_, "xrCreatePassthroughLayerFB");
         destroyFeature_ = xrFunction<PFN_xrDestroyPassthroughFB>(instance_, "xrDestroyPassthroughFB");
         destroyLayer_ = xrFunction<PFN_xrDestroyPassthroughLayerFB>(instance_, "xrDestroyPassthroughLayerFB");
+        startPassthrough_ = xrFunction<PFN_xrPassthroughStartFB>(instance_, "xrPassthroughStartFB");
+        pausePassthrough_ = xrFunction<PFN_xrPassthroughPauseFB>(instance_, "xrPassthroughPauseFB");
 
         XrPassthroughCreateInfoFB feature{.type = XR_TYPE_PASSTHROUGH_CREATE_INFO_FB};
-        feature.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+        feature.flags = passthroughEnabled_ ? XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB : 0;
         checkXr(instance_, createFeature(session_, &feature, &passthrough_), "xrCreatePassthroughFB");
         XrPassthroughLayerCreateInfoFB layer{.type = XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB};
         layer.passthrough = passthrough_;
@@ -1519,6 +1636,19 @@ void XrApp::initializePassthrough() {
     } catch (const std::exception& error) {
         disablePassthrough(error.what());
     }
+}
+
+void XrApp::togglePassthrough() {
+    if (passthrough_ == XR_NULL_HANDLE || passthroughLayer_ == XR_NULL_HANDLE) {
+        return;
+    }
+    const auto result = passthroughEnabled_ ? pausePassthrough_(passthrough_) : startPassthrough_(passthrough_);
+    if (XR_FAILED(result)) {
+        __android_log_print(ANDROID_LOG_WARN, logTag, "Passthrough toggle failed: %s", xrError(instance_, result).c_str());
+        return;
+    }
+    passthroughEnabled_ = !passthroughEnabled_;
+    __android_log_print(ANDROID_LOG_INFO, logTag, "Passthrough view %s", passthroughEnabled_ ? "enabled" : "disabled");
 }
 
 void XrApp::destroyPassthrough() noexcept {
@@ -1628,6 +1758,7 @@ bool XrApp::pollEvents() {
             return true;
         }
         checkXr(instance_, result, "xrPollEvent");
+        roomTables_.handleEvent(event);
         switch (event.type) {
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
                 throw std::runtime_error("The OpenXR runtime ended.");
@@ -1717,41 +1848,55 @@ bool XrApp::pollEvents() {
     }
 }
 
-std::optional<double> XrApp::renderEye(std::size_t eye, const XrView& view, const XrPosef& head,
-                                      bool passthrough) {
-    const XrSwapchain swapchain = swapchains_[eye];
+StereoDrawTiming XrApp::renderStereo(const std::array<XrView, eyeCount>& views, const XrPosef& head,
+                                    bool passthrough, DrawCpuTiming* cpuTiming) {
     const XrSwapchainImageAcquireInfo acquire{.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    uint32_t index = 0;
-    checkXr(instance_, xrAcquireSwapchainImage(swapchain, &acquire, &index), "xrAcquireSwapchainImage");
-    XrSwapchainImageWaitInfo wait{.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-    wait.timeout = XR_INFINITE_DURATION;
-    XrResult result;
-    do {
-        result = xrWaitSwapchainImage(swapchain, &wait);
-    } while (result == XR_TIMEOUT_EXPIRED);
-    checkXr(instance_, result, "xrWaitSwapchainImage");
+    const XrSwapchainImageWaitInfo wait{
+        .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+        .timeout = XR_INFINITE_DURATION,
+    };
     const XrSwapchainImageReleaseInfo release{.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    std::optional<double> gpuMs;
+    std::array<uint32_t, eyeCount> imageIndices{};
+    std::size_t readyCount = 0;
+    std::size_t releaseIndex = 0;
+    const auto releaseNext = [&] { return xrReleaseSwapchainImage(swapchains_[releaseIndex++], &release); };
     try {
-        if (result == XR_SESSION_LOSS_PENDING) {
-            throw std::runtime_error("OpenXR reported session loss while waiting for a stereo image");
+        for (std::size_t eye = 0; eye < eyeCount; ++eye) {
+            const XrSwapchain swapchain = swapchains_[eye];
+            const XrResult acquired = xrAcquireSwapchainImage(swapchain, &acquire, &imageIndices[eye]);
+            checkXr(instance_, acquired, "xrAcquireSwapchainImage");
+            XrResult waited;
+            do {
+                waited = xrWaitSwapchainImage(swapchain, &wait);
+            } while (waited == XR_TIMEOUT_EXPIRED);
+            checkXr(instance_, waited, "xrWaitSwapchainImage");
+            ++readyCount;
+            if (acquired == XR_SESSION_LOSS_PENDING || waited == XR_SESSION_LOSS_PENDING) {
+                throw std::runtime_error("OpenXR reported session loss before rendering stereo images");
+            }
         }
-        gpuMs = graphics_.draw(eye, index, view, head, passthrough);
+        const auto timing = graphics_.drawStereo(imageIndices, views, head, passthrough, cpuTiming);
+        while (releaseIndex < readyCount) {
+            const XrResult released = releaseNext();
+            checkXr(instance_, released, "xrReleaseSwapchainImage");
+            if (released == XR_SESSION_LOSS_PENDING) {
+                throw std::runtime_error("OpenXR reported session loss while releasing a stereo image");
+            }
+        }
+        return timing;
     } catch (...) {
-        xrReleaseSwapchainImage(swapchain, &release);
+        // A swapchain image can be released only after a successful wait on that swapchain.
+        while (releaseIndex < readyCount) {
+            releaseNext();
+        }
         throw;
     }
-    result = xrReleaseSwapchainImage(swapchain, &release);
-    checkXr(instance_, result, "xrReleaseSwapchainImage");
-    if (result == XR_SESSION_LOSS_PENDING) {
-        throw std::runtime_error("OpenXR reported session loss while releasing a stereo image");
-    }
-    return gpuMs;
 }
 
 bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
                              std::array<XrCompositionLayerProjectionView, eyeCount>& projectionViews,
-                             std::optional<double>& gpuMs, DicomInbox* inbox, const ViewerInput& input) {
+                             StereoDrawTiming& gpuTiming, DrawCpuTiming* cpuTiming, DicomInbox* inbox,
+                             const ViewerInput& input) {
     const XrTime displayTime = frame.predictedDisplayTime;
     while (!pendingLocalChanges_.empty() && displayTime >= pendingLocalChanges_.front().changeTime) {
         const auto& change = pendingLocalChanges_.front();
@@ -1780,10 +1925,15 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
     constexpr XrSpaceLocationFlags validHead =
         XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((head.locationFlags & validHead) != validHead) {
+        updateRoomTables(displayTime, passthrough, std::nullopt);
         return false;
     }
     constexpr auto trackedHead = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-    if ((head.locationFlags & trackedHead) == trackedHead) {
+    constexpr auto trackedViews = XR_VIEW_STATE_POSITION_TRACKED_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+    const bool tracked = (head.locationFlags & trackedHead) == trackedHead;
+    updateRoomTables(displayTime, passthrough, tracked && (viewState.viewStateFlags & trackedViews) == trackedViews ?
+        std::optional{head.pose} : std::nullopt);
+    if (tracked) {
         if (graphics_.locateViewerTable(head.pose)) {
             if (inbox) {
                 inbox->finishPlacement();
@@ -1796,12 +1946,8 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
     }
     graphics_.updateViewerPresentation(views, head.pose);
 
-    double gpuTotal = 0;
-    bool allTimestamps = true;
+    gpuTiming = renderStereo(views, head.pose, passthrough, cpuTiming);
     for (std::size_t eye = 0; eye < eyeCount; ++eye) {
-        const auto eyeGpuMs = renderEye(eye, views[eye], head.pose, passthrough);
-        allTimestamps &= eyeGpuMs.has_value();
-        gpuTotal += eyeGpuMs.value_or(0.0);
         auto& projection = projectionViews[eye];
         projection.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
         projection.pose = views[eye].pose;
@@ -1809,13 +1955,13 @@ bool XrApp::renderProjection(const XrFrameState& frame, bool passthrough,
         projection.subImage.swapchain = swapchains_[eye];
         projection.subImage.imageRect.extent = sizes_[eye];
     }
-    if (allTimestamps) {
-        gpuMs = gpuTotal;
-    }
     return true;
 }
 
 void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& input) {
+    if (std::exchange(passthroughToggleRequested_, false)) {
+        togglePassthrough();
+    }
     if (!canPresent) {
         cancelViewerInput();
     }
@@ -1833,16 +1979,18 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
     const bool lossPending = waited == XR_SESSION_LOSS_PENDING || begun == XR_SESSION_LOSS_PENDING;
-    const bool passthrough = passthroughLayer_ != XR_NULL_HANDLE;
+    const bool passthrough = passthroughEnabled_ && passthroughLayer_ != XR_NULL_HANDLE;
     std::array<XrCompositionLayerProjectionView, eyeCount> views{};
     XrCompositionLayerProjection projection{.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerPassthroughFB background{.type = XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
     std::array<const XrCompositionLayerBaseHeader*, 2> layers{};
-    std::optional<double> gpuMs;
+    StereoDrawTiming drawGpuTiming{};
+    DrawCpuTiming drawCpuTiming{};
     try {
         // XR_FRAME_DISCARDED refers to the previous frame. This frame has begun.
         if (!lossPending && canPresent && frame.shouldRender &&
-            renderProjection(frame, passthrough, views, gpuMs, inbox, input)) {
+            renderProjection(frame, passthrough, views, drawGpuTiming,
+                             options_.renderBenchmark ? &drawCpuTiming : nullptr, inbox, input)) {
             projection.space = localSpace_;
             projection.viewCount = static_cast<uint32_t>(views.size());
             projection.views = views.data();
@@ -1872,6 +2020,15 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
     if (lossPending || ended == XR_SESSION_LOSS_PENDING) {
         throw std::runtime_error("The OpenXR runtime ended the session.");
     }
+    if (graphics_.takeViewerQuitRequest() && !exitRequested_) {
+        exitRequested_ = true;
+        const auto result = xrRequestExitSession(session_);
+        if (XR_FAILED(result)) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "xrRequestExitSession failed: %s",
+                                xrError(instance_, result).c_str());
+            ANativeActivity_finish(activity_);
+        }
+    }
     if (options_.renderBenchmark) {
         const auto cpuWallEnd = FrameClock::now();
         const auto cpuThreadEnd = threadCpuTime();
@@ -1880,7 +2037,8 @@ void XrApp::renderFrame(bool canPresent, DicomInbox* inbox, const ViewerInput& i
             cpuThreadMs = (*cpuThreadEnd - *cpuThreadStart).count();
         }
         if (metrics_.observe(cpuWallEnd, frame, canPresent, end.layerCount != 0, begun == XR_FRAME_DISCARDED,
-                             Milliseconds(cpuWallEnd - cpuWallStart).count(), cpuThreadMs, gpuMs)) {
+                             Milliseconds(cpuWallEnd - cpuWallStart).count(), cpuThreadMs,
+                             drawCpuTiming, drawGpuTiming)) {
             reportMetrics();
         }
     }
@@ -1933,7 +2091,7 @@ extern "C" void android_main(android_app* app) {
         };
         pollStartupEvents();
         const auto options = readLaunchOptions(env, app->activity->clazz);
-        XrApp xr(app->activity, options);
+        XrApp xr(app->activity, env, options);
         xr.initialize(pollStartupEvents);
         std::optional<DicomInbox> dicomInbox;
         if (options.viewerEnabled()) {

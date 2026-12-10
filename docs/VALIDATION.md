@@ -460,6 +460,28 @@ viewer checks the envelope and crop against this grid and uses the full
 envelope to place the virtual table. In `HYBRID ROI` mode, the CT window
 can move only within the available native crop.
 
+## Place on Table Quest acceptance
+
+Open a synthetic CT package via the [normal transfer and launch](../android/README.md#paired-ct-and-mesh-view)
+for the manual viewer cases. Use the [staged synthetic hybrid fixture](../android/README.md#launch-the-synthetic-hybrid-table-trial)
+for the tracked attachment case. Save a Quest tabletop large enough for
+the phantom and, if available, a second tabletop smaller than its
+footprint. Record the headset build, runtime, APK and each device result.
+[Left wrist placement controls](HAND_CONTROLS.md#place-on-table)
+
+| Case | Expected outcome |
+| --- | --- |
+| Saved room and optional permission | Open a local synthetic volume on a normal launch. Choose **PLACE ON TABLE**, grant spatial data access, and aim down at a saved tabletop. Its outline follows the physical tabletop in both eyes as you change viewpoint. Point off the table and verify that a pinch there cannot select it. |
+| Missing or unusable floor | With a locally saved tabletop still locatable, test with a missing or ambiguous room floor. Aim at the tabletop and verify that its outline and footprint appear. Move the aim between targets and check that placement requires a tabletop pinch followed by a separate **CONFIRM** pinch. |
+| One-time placement | Start from the default 1× manual view. Check the preview footprint, head end and long-axis alignment. Select the tabletop and separately confirm. Inspect the CT from both sides and move, rotate and zoom it using the regular controls. If tabletop tracking becomes unavailable, the CT remains in the manual viewer. |
+| Reverse and overhang | Use **REVERSE** before confirming to swap the phantom's head and foot ends. Try a tabletop smaller than the phantom's footprint and check for the amber overhang indication. Repeat at a different manual zoom. The preview and confirmed display retain the chosen zoom at both sizes. |
+| Manual fallback | Return to **MANUAL** during preview and repeat with **B**. Verify that the prior placement returns. Verify that manual placement remains usable with spatial data denied, with no usable tabletop and with passthrough disabled. |
+| Tracked synthetic attachment | Launch the staged fixture, select a table and confirm. Check that the phantom follows its tabletop anchor. Interrupt tracking and verify that the phantom is hidden until tracking returns. Select **MANUAL** and verify that the prior pose and manual controls return. |
+| Offline cold start | With the tabletop and synthetic CT already saved, turn off Wi-Fi and cold-start over USB. Repeat selection, confirmation and manual placement. Check the viewer APK's merged manifest for the Scene permission and the absence of `android.permission.INTERNET`. |
+
+Keep room geometry and spatial identifiers out of validation records. The
+Quest results for these cases remain pending until run in the headset.
+
 ## M4 · Camera2 probe device acceptance
 
 The target device is the Meta Quest 3 with incremental build

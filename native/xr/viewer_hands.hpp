@@ -14,10 +14,11 @@ struct ViewerHandInput {
     std::optional<Transform<LocalSpace, HandPalmSpace>> palm;
     std::optional<std::array<float, 3>> wristInLocalMetres;
     bool middlePinching = false;
-    bool ringOrLittlePinching = false;
+    bool ringPinching = false;
+    bool littlePinching = false;
 
     bool open() const {
-        return pinching && !*pinching && !middlePinching && !ringOrLittlePinching;
+        return pinching && !*pinching && !middlePinching && !ringPinching && !littlePinching;
     }
 };
 
@@ -26,6 +27,7 @@ using ViewerHandInputs = std::array<ViewerHandInput, 2>;
 struct ViewerHandTarget {
     std::optional<ViewerButtonHit> button;
     std::optional<float> voiDistance;
+    std::optional<float> roomTableDistance;
     std::optional<float> volumeDistance;
 };
 
@@ -45,10 +47,39 @@ struct ViewerHandUpdate {
     std::optional<ViewerButton> button;
     VoiFrameStyle voiFrameStyle = VoiFrameStyle::Idle;
     bool placementChanged = false;
+    bool roomTableSelected = false;
+};
+
+struct ViewerHandShortcuts {
+    bool toggleHud = false;
+    bool toggleSkin = false;
+    bool togglePassthrough = false;
 };
 
 class ViewerHandInteraction {
 public:
+    ViewerHandShortcuts updateShortcuts(const ViewerHandInputs& hands) {
+        std::array<bool, 2> littlePressed{};
+        bool togglePassthrough = false;
+        for (std::size_t hand = 0; hand < hands.size(); ++hand) {
+            const auto& input = hands[hand];
+            if (!input.pinching || (!input.aim && !input.palm)) {
+                shortcutArmed_[hand] = false;
+            } else if (input.open()) {
+                shortcutArmed_[hand] = true;
+            } else if (std::exchange(shortcutArmed_[hand], false) && !*input.pinching && !input.middlePinching) {
+                littlePressed[hand] = input.littlePinching && !input.ringPinching;
+                if (hand == 1) {
+                    togglePassthrough = input.ringPinching && !input.littlePinching;
+                }
+            }
+        }
+        if (togglePassthrough) {
+            return {.togglePassthrough = true};
+        }
+        return {.toggleHud = littlePressed[0], .toggleSkin = littlePressed[1]};
+    }
+
     ViewerHandUpdate update(const ViewerHandInputs& hands, const std::array<ViewerHandTarget, 2>& targets,
                             ViewerHandScene* scene, bool wristMenuVisible = false) {
         if (wristMenuVisible != wristMenuVisible_) {
@@ -64,14 +95,18 @@ public:
             } else if (input.open()) {
                 armed_[hand] = true;
             } else if (std::exchange(armed_[hand], false)) {
-                pressed[hand] = *input.pinching && !input.middlePinching && !input.ringOrLittlePinching;
-                middlePressed[hand] = input.middlePinching && !*input.pinching && !input.ringOrLittlePinching;
+                const bool otherPinch = input.ringPinching || input.littlePinching;
+                pressed[hand] = *input.pinching && !input.middlePinching && !otherPinch;
+                middlePressed[hand] = input.middlePinching && !*input.pinching && !otherPinch;
             }
         }
 
         if (wristMenuVisible) {
             return pressed[0] && targets[0].button ? ViewerHandUpdate{.button = targets[0].button->button}
                                                    : ViewerHandUpdate{};
+        }
+        if (pressed[0] && targets[0].roomTableDistance) {
+            return {.roomTableSelected = true};
         }
         const auto holding = [&hands](std::size_t hand) {
             return hands[hand].palm && hands[hand].pinching.value_or(false);
@@ -227,6 +262,7 @@ private:
     }
 
     std::array<bool, 2> armed_{};
+    std::array<bool, 2> shortcutArmed_{};
     std::array<bool, 2> volumePinch_{};
     std::optional<Grab> grab_;
     std::optional<SceneGrab> sceneGrab_;
@@ -280,18 +316,30 @@ inline constexpr std::array<ViewerButtonBounds, viewerButtons.size()> viewerWris
     ViewerButtonBounds{-0.126f, 0.118f,  0.066f,  0.028f},  // Skin
     ViewerButtonBounds{ 0.000f, 0.118f,  0.022f, -0.016f},  // HU
     ViewerButtonBounds{ 0.126f, 0.118f,  0.066f,  0.028f},  // Move
-    ViewerButtonBounds{-0.126f, 0.118f,  0.022f, -0.016f},  // Zoom out
-    ViewerButtonBounds{ 0.126f, 0.118f,  0.022f, -0.016f},  // Zoom in
     ViewerButtonBounds{ 0.126f, 0.118f,  0.110f,  0.072f},  // Hide HUD
-    ViewerButtonBounds{-0.126f, 0.118f, -0.022f, -0.060f},  // Rotate X
-    ViewerButtonBounds{ 0.000f, 0.118f, -0.022f, -0.060f},  // Rotate Y
-    ViewerButtonBounds{ 0.126f, 0.118f, -0.022f, -0.060f},  // Rotate Z
     ViewerButtonBounds{ 0.000f, 0.118f,  0.110f,  0.072f},  // Picker
     ViewerButtonBounds{ 0.126f, 0.118f,  0.110f,  0.072f},  // Open HUD
     ViewerButtonBounds{ 0.000f, 0.118f, -0.066f, -0.104f},  // Switch view
+    ViewerButtonBounds{ 0.000f, 0.168f, -0.115f, -0.153f},  // Place on table
+    ViewerButtonBounds{-0.126f, 0.118f,  0.110f,  0.072f},  // Reverse
+    ViewerButtonBounds{ 0.000f, 0.118f,  0.110f,  0.072f},  // Confirm
+    ViewerButtonBounds{ 0.126f, 0.118f,  0.110f,  0.072f},  // Manual
+    ViewerButtonBounds{},  // Quit uses the main HUD.
 };
 
 inline bool viewerWristShows(const ViewerHud& hud, ViewerButton button) {
+    if (button == ViewerButton::Quit) {
+        return false;
+    }
+    if (hud.choosingTable || hud.attachedToTable) {
+        return button == ViewerButton::ManualPlacement ||
+            (hud.canConfirmTable && (button == ViewerButton::ReverseOnTable || button == ViewerButton::ConfirmOnTable)) ||
+            (hud.attachedToTable && (button == ViewerButton::Skin || button == ViewerButton::Vessels) &&
+             hud.shows(button));
+    }
+    if (button == ViewerButton::PlaceOnTable) {
+        return hud.canPlaceOnTable;
+    }
     if (button == ViewerButton::Hide || button == ViewerButton::OpenHud) {
         return button == (hud.visible ? ViewerButton::Hide : ViewerButton::OpenHud);
     }
@@ -336,8 +384,10 @@ public:
             return std::nullopt;
         }
         const std::array right{back[2] / heading, 0.0f, -back[0] / heading};
-        for (auto& coordinate : back) {
-            coordinate /= distance;
+        constexpr float depthOffsetMetres = 0.05f;
+        for (std::size_t axis = 0; axis < back.size(); ++axis) {
+            back[axis] /= distance;
+            origin[axis] -= depthOffsetMetres * back[axis];
         }
         const std::array up{back[1] * right[2], back[2] * right[0] - back[0] * right[2], -back[1] * right[0]};
         visible_ = true;
@@ -351,23 +401,5 @@ private:
     std::optional<std::chrono::nanoseconds> turnedAt_;
     bool visible_ = false;
 };
-
-inline ViewerRotation viewerHandRotationStep(const TableDraw& table, const ViewerRotation& rotation,
-                                             std::size_t axis) {
-    constexpr float radians = std::numbers::pi_v<float> / 12;
-    const auto& basis = table.tableFromVolume.matrix;
-    const std::array direction{basis[axis * 4], basis[axis * 4 + 1], basis[axis * 4 + 2]};
-    const float length = std::hypot(direction[0], direction[1], direction[2]);
-    const float x = direction[0] / length, y = direction[1] / length, z = direction[2] / length;
-    const float c = std::cos(radians), s = std::sin(radians), t = 1 - c;
-    const ViewerRotation step{{
-        c + t * x * x, t * x * y + s * z, t * x * z - s * y, 0,
-        t * x * y - s * z, c + t * y * y, t * y * z + s * x, 0,
-        t * x * z + s * y, t * y * z - s * x, c + t * z * z, 0,
-        0, 0, 0, 1,
-    }};
-    // Post-multiply so the step uses the current CT raster axis.
-    return multiply(rotation, step);
-}
 
 }  // namespace dicomnav::xr

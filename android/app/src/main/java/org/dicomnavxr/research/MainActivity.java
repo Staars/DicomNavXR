@@ -26,6 +26,8 @@ public final class MainActivity extends NativeActivity {
     private static final String STANDALONE_MESH = "standalone_mesh";
     private static final String PAIRED_PACKAGE = "paired_package";
     private static final int PICK_DICOM_FOLDER = 1;
+    private static final int REQUEST_ROOM_DATA = 2;
+    private static final String ROOM_DATA_PERMISSION = "com.oculus.permission.USE_SCENE";
     // These values match DicomImportStatus in dicom_bridge.hpp.
     private static final int DICOM_IDLE = 0;
     private static final int DICOM_SELECTING = 1;
@@ -61,6 +63,7 @@ public final class MainActivity extends NativeActivity {
 
     private AlertDialog startupErrorDialog;
     private boolean pickerOpen;
+    private volatile boolean roomDataRequestPending;
     private CancellationSignal dicomImport;
 
     @Override
@@ -89,6 +92,36 @@ public final class MainActivity extends NativeActivity {
     }
 
     private native void requestViewerMode(boolean mesh, boolean pair);
+
+    // Called by the OpenXR thread. Status values match RoomDataPermission in main.cpp.
+    private int roomDataPermission(boolean request) {
+        if (checkSelfPermission(ROOM_DATA_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+            return 2;
+        }
+        if (request && !roomDataRequestPending) {
+            roomDataRequestPending = true;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    roomDataRequestPending = false;
+                    return;
+                }
+                try {
+                    requestPermissions(new String[]{ROOM_DATA_PERMISSION}, REQUEST_ROOM_DATA);
+                } catch (IllegalStateException | SecurityException error) {
+                    roomDataRequestPending = false;
+                }
+            });
+        }
+        return roomDataRequestPending ? 1 : 0;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_ROOM_DATA) {
+            roomDataRequestPending = false;
+        }
+    }
 
     // Called by the OpenXR thread when the Mesh view opens.
     private String[] selectMeshPackage(int origin) throws IOException {

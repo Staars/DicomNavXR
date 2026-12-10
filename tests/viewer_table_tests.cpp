@@ -1,4 +1,5 @@
 #include "dicom_reduction.hpp"
+#include "viewer_room_table.hpp"
 #include "viewer_table.hpp"
 
 #include <cmath>
@@ -261,6 +262,83 @@ bool checkDicomTable() {
     return !sparseBounds && sparse.minimum[3] == 0.0f && near(sparse.tableFromVolume.matrix[14], 0);
 }
 
+bool checkRoomFloor() {
+    const std::array<std::array<float, 2>, 6> floor{{
+        {0, 0}, {3, 0}, {3, 1}, {1, 1}, {1, 3}, {0, 3},
+    }};
+    return roomFloorContains(floor, 0.5f, 2.0f) && roomFloorContains(floor, 1.5f, 0.5f) &&
+           !roomFloorContains(floor, 2.0f, 2.0f) && !roomFloorContains(floor, 1.0f, 2.0f) &&
+           !roomFloorContains(floor, 0.0f, 0.0f) && !roomFloorContains(floor, -0.5f, 0.5f) &&
+           !roomFloorContains(floor, std::numeric_limits<float>::quiet_NaN(), 1.0f);
+}
+
+bool checkRoomTable() {
+    const RoomTable table{
+        .id = 7,
+        .localFromSurface = {{1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 2, 0.8f, -3, 1}},
+        .bounds = {{-0.7f, -0.9f}, {1.3f, -0.1f}},
+    };
+    const Transform<LocalSpace, HeadSpace> head{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 1.6f, -2.5f, 1}};
+    const TableDraw draw{.maximum = {0, -0.005f, 0, 0}};
+    const RoomTableFootprint footprint{0.6f, 1.5f};
+    const auto preview = roomTablePreview(table, head, draw.maximum[1], footprint, false, 1.2f);
+    const auto reversed = roomTablePreview(table, head, draw.maximum[1], footprint, true, 1.2f);
+    const auto oversized = roomTablePreview(table, head, draw.maximum[1], footprint, false, 1.5f);
+    const auto& pose = preview.localFromTable.matrix;
+    const auto& reverse = reversed.localFromTable.matrix;
+    if (preview.overhang || reversed.overhang || !oversized.overhang || !near(oversized.length, 2.25) ||
+        !near(preview.width, 0.72) || !near(preview.length, 1.8) ||
+        !near(pose[2], -1) || !near(pose[5], 1) || !near(pose[8], 1) ||
+        !near(pose[12], 2.3) || !near(pose[13], 0.806) || !near(pose[14], -2.5) ||
+        !near(reverse[2], 1) || !near(reverse[5], 1) || !near(reverse[8], -1) ||
+        !std::equal(pose.begin() + 12, pose.end(), reverse.begin() + 12)) {
+        return false;
+    }
+
+    auto moved = table;
+    moved.localFromSurface.matrix[12] += 0.1f;
+    const auto refreshed = multiply(moved.localFromSurface, preview.surfaceFromTable).matrix;
+    if (!near(refreshed[12], pose[12] + 0.1f) || !near(refreshed[8], pose[8])) {
+        return false;
+    }
+    moved.bounds = {{-0.4f, -1.0f}, {0.4f, 1.0f}};
+    auto otherHead = head;
+    otherHead.matrix[14] = -3.5f;
+    const auto alternateAxis = roomTablePreview(moved, otherHead, draw.maximum[1], footprint, false, 1.0f);
+    if (!near(alternateAxis.localFromTable.matrix[0], -1) ||
+        !near(alternateAxis.localFromTable.matrix[10], -1)) {
+        return false;
+    }
+
+    auto tilted = table;
+    tilted.localFromSurface.matrix = {1, 0, 0, 0, 0, 0.6f, -0.8f, 0,
+                                      0, 0.8f, 0.6f, 0, 2, 0.8f, -3, 1};
+    constexpr float zoom = 1.6f;
+    const auto tiltedPreview = roomTablePreview(tilted, head, draw.maximum[1], footprint, false, zoom);
+    const auto surfaceFromDisplay = multiply(inverseRigid(tilted.localFromSurface),
+        viewerDisplayTable(tiltedPreview.localFromTable, zoom)).matrix;
+    const float couchTop = surfaceFromDisplay[14] + surfaceFromDisplay[6] * draw.maximum[1];
+    if (!near(couchTop, 0.0f) || !near(surfaceFromDisplay[14], -zoom * draw.maximum[1])) {
+        return false;
+    }
+
+    auto aim = Transform<LocalSpace, ViewerAimSpace>{table.localFromSurface.matrix};
+    aim.matrix[12] = pose[12];
+    aim.matrix[13] = 1.8f;
+    aim.matrix[14] = pose[14];
+    const auto hit = roomTableAimDistance(table, aim);
+    if (!hit || !near(*hit, 1.0)) {
+        return false;
+    }
+    aim.matrix[12] = 3.4f;
+    if (roomTableAimDistance(table, aim)) {
+        return false;
+    }
+    aim.matrix[12] = pose[12];
+    aim.matrix[13] = 0.7f;
+    return !roomTableAimDistance(table, aim);
+}
+
 }  // namespace
 
 int main() {
@@ -282,6 +360,10 @@ int main() {
     }
     if (!checkDicomTable()) {
         std::cerr << "Invalid asymmetric DICOM table contact or LPS mapping\n";
+        return 1;
+    }
+    if (!checkRoomFloor() || !checkRoomTable()) {
+        std::cerr << "Invalid room floor containment, tabletop aiming or room placement\n";
         return 1;
     }
     return 0;

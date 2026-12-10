@@ -207,7 +207,7 @@ float HybridEnvelopeSurface::visibility(std::span<const Point> vertices, const P
         !std::ranges::all_of(head, [](float position) { return std::isfinite(position); })) {
         return 0.0f;
     }
-    constexpr float fadeDistanceMetres = 0.16f;
+    constexpr float fadeDistanceMetres = 0.24f;
     const float fadeDistanceInVolume = fadeDistanceMetres / zoom;
     float nearestSquared = fadeDistanceInVolume * fadeDistanceInVolume;
     bool inside = false;

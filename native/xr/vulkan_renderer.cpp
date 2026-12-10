@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -30,6 +31,10 @@ static_assert(sizeof(MeshDraw) == 96);
 
 struct SliceSpace {};
 struct LpsOffsetSpace {};
+
+constexpr uint32_t timestampsPerEye = 2;
+using DrawClock = std::chrono::steady_clock;
+using Milliseconds = std::chrono::duration<double, std::milli>;
 
 struct VolumeDraw {
     ColumnMajorMatrix clipFromModel;
@@ -52,6 +57,9 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
                      bool hands = true, bool wrist = false) {
     const auto index = static_cast<std::size_t>(button);
     const auto bounds = wrist ? viewerWristButtons[index] : viewerButtons[index];
+    if (bounds.width <= 0.0f) {
+        return;
+    }
     const float z = wrist ? viewerWristMenuZ : viewerButtonsZ;
     const auto border = hovered ? std::array{1.0f, 0.80f, 0.26f} :
         selected ? std::array{0.25f, 0.80f, 1.0f} : std::array{0.25f, 0.35f, 0.46f};
@@ -69,15 +77,15 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
             case ViewerButton::Skin: return selected ? "SKIN ON" : "SKIN OFF";
             case ViewerButton::Vessels: return {};
             case ViewerButton::Move: return "MOVE";
-            case ViewerButton::ZoomOut: return "-";
-            case ViewerButton::ZoomIn: return "+";
             case ViewerButton::Hide: return "HUD OFF";
-            case ViewerButton::RotateX: return "ROTATE X";
-            case ViewerButton::RotateY: return "ROTATE Y";
-            case ViewerButton::RotateZ: return "ROTATE Z";
             case ViewerButton::Picker: return loadCaption;
             case ViewerButton::OpenHud: return "HUD ON";
             case ViewerButton::SwitchView: return meshView ? "VOLUME" : "MESH";
+            case ViewerButton::PlaceOnTable: return "PLACE ON TABLE";
+            case ViewerButton::ReverseOnTable: return "REVERSE";
+            case ViewerButton::ConfirmOnTable: return "CONFIRM";
+            case ViewerButton::ManualPlacement: return "MANUAL";
+            case ViewerButton::Quit: return "QUIT";
         }
         return {};
     }();
@@ -391,7 +399,7 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
             const VkQueryPoolCreateInfo queries{
                 .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
                 .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                .queryCount = 2,
+                .queryCount = timestampsPerEye * eyeCount,
             };
             checkVk(vkCreateQueryPool(device_, &queries, nullptr, &timestampQueries_),
                     "vkCreateQueryPool (timestamps)");
@@ -405,6 +413,7 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
 
 void VulkanRenderer::setDicomImportStatus(DicomImportStatus status, int progressPercent) {
     if (!showingMesh() && dicomImportInProgress(status)) {
+        leaveRoomTable();
         cancelViewerInteraction();
     }
     if (status == dicomImportStatus_ && progressPercent == dicomProgressPercent_) {
@@ -463,7 +472,7 @@ bool VulkanRenderer::locateViewerTable(const XrPosef& headInLocalSpace) {
         meshPlacement_.localFromTable = viewerTablePose(head, mesh_->table, mesh_->extentMetres, meshPlacement_.zoom);
         updateViewerModelPose(*mesh_, meshPlacement_);
     }
-    if (!volume_ || volumePlacement_.localFromTable) {
+    if (!volume_ || volumePlacement_.localFromTable || placementBeforeRoom_) {
         return false;
     }
     volumePlacement_.localFromTable = viewerTablePose(head, volume_->table, volume_->extentMetres,
@@ -492,7 +501,102 @@ ViewerHud VulkanRenderer::viewerHud() const {
         .menuHandleVisible = viewerHandMenuVisible_,
         .meshView = showingMesh(),
         .canSwitchView = hasPair(),
+        .canPlaceOnTable = placed && roomTableEligible() && roomTableStatus_ != RoomTableStatus::Unsupported,
+        .choosingTable = placementBeforeRoom_ && (!roomTableSelection_ || !roomTableSelection_->confirmed),
+        .canConfirmTable = roomTableSelection_ && !roomTableSelection_->confirmed && roomTableVisual_,
+        .attachedToTable = roomTableSelection_ && roomTableSelection_->confirmed,
     };
+}
+
+bool VulkanRenderer::roomTableEligible() const {
+    return sceneMode_ == SceneMode::DicomViewer && !showingMesh() && volume_ && volume_->roomFootprint;
+}
+
+void VulkanRenderer::setRoomTables(RoomTableStatus status, std::span<const RoomTable> tables) {
+    roomTableStatus_ = status;
+    if (!placementBeforeRoom_) {
+        return;
+    }
+    roomTables_.assign(tables.begin(), tables.end());
+    refreshRoomTable();
+}
+
+void VulkanRenderer::showRoomTable(const RoomTable& table, RoomTablePreview preview) {
+    preview.localFromTable = multiply(table.localFromSurface, preview.surfaceFromTable);
+    if (volume_->roomPhantom) {
+        volumePlacement_ = {preview.localFromTable, viewerDefaultRotation, placementBeforeRoom_->zoom, true};
+        updateViewerModelPose(*volume_, volumePlacement_);
+    }
+    roomTableVisual_ = RoomTableVisual{table, preview};
+}
+
+void VulkanRenderer::refreshRoomTable() {
+    const bool hadPlacement = volumePlacement_.localFromTable.has_value();
+    roomTableVisual_.reset();
+    volumePlacement_.localFromTable.reset();
+    if (roomTableSelection_ && roomTableStatus_ == RoomTableStatus::Ready) {
+        const auto& selection = *roomTableSelection_;
+        const auto table = std::ranges::find(roomTables_, selection.id, &RoomTable::id);
+        if (table != roomTables_.end()) {
+            showRoomTable(*table, selection.orientations[selection.reversed]);
+        }
+    }
+    if (hadPlacement && !volumePlacement_.localFromTable && roomTableSelection_) {
+        cancelViewerInteraction();
+    }
+}
+
+void VulkanRenderer::leaveRoomTable(bool keepPlacement) {
+    if (!placementBeforeRoom_) {
+        return;
+    }
+    if (!keepPlacement) {
+        volumePlacement_ = *placementBeforeRoom_;
+    }
+    placementBeforeRoom_.reset();
+    roomTableSelection_.reset();
+    roomTableVisual_.reset();
+    roomTables_.clear();
+    roomTableRequest_ = RoomTableRequest::Stop;
+    if (volume_) {
+        updateViewerModelPose(*volume_, volumePlacement_);
+    }
+    cancelViewerInteraction();
+}
+
+std::optional<VulkanRenderer::RoomFeedback> VulkanRenderer::roomFeedback() const {
+    if (!placementBeforeRoom_) {
+        return std::nullopt;
+    }
+    if (roomTableSelection_ && roomTableStatus_ != RoomTableStatus::Unsupported) {
+        if (!roomTableVisual_) {
+            return RoomFeedback::TrackingLost;
+        }
+        if (roomTableSelection_->confirmed) {
+            return std::nullopt;
+        }
+    }
+    switch (roomTableStatus_) {
+        case RoomTableStatus::Unsupported: return RoomFeedback::Passthrough;
+        case RoomTableStatus::Idle:
+        case RoomTableStatus::Loading: return RoomFeedback::Loading;
+        case RoomTableStatus::Permission: return RoomFeedback::Permission;
+        case RoomTableStatus::PermissionDenied: return RoomFeedback::PermissionDenied;
+        case RoomTableStatus::NoRoom: return RoomFeedback::NoRoom;
+        case RoomTableStatus::RoomUnclear: return RoomFeedback::RoomUnclear;
+        case RoomTableStatus::NoTables: return RoomFeedback::NoTables;
+        case RoomTableStatus::Failed: return RoomFeedback::Failed;
+        case RoomTableStatus::TableUntracked: return RoomFeedback::TrackingLost;
+        case RoomTableStatus::Ready:
+            if (!roomTableVisual_) {
+                return RoomFeedback::AimAtTable;
+            }
+            if (roomTableVisual_->preview.overhang) {
+                return RoomFeedback::Overhang;
+            }
+            return roomTableSelection_ ? RoomFeedback::Confirm : RoomFeedback::PickTable;
+    }
+    return std::nullopt;
 }
 
 void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input,
@@ -502,6 +606,10 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
         return;
     }
     const auto head = localFromHead(headInLocalSpace);
+    if (placementBeforeRoom_ && resetPlacement) {
+        leaveRoomTable();
+        return;
+    }
     const auto headFromLocal = inverseRigid(head);
     auto& placement = viewerPlacement();
     auto* model = viewerModel();
@@ -523,11 +631,11 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
             selected = click;
         }
     }
-    if (selected == ViewerButton::SwitchView) {
+    if (selected == ViewerButton::SwitchView || selected == ViewerButton::Quit) {
         applyViewerButton(*selected, head);
         return;
     }
-    if (!placement.localFromTable || !model) {
+    if (hud.choosingTable || !placement.localFromTable || !model) {
         return;
     }
     if (resetPlacement) {
@@ -544,7 +652,7 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     if (selected && applyViewerButton(*selected, head)) {
         return;
     }
-    if (viewerVolumeGrab_.update(controllers, *placement.localFromTable, placement.rotation)) {
+    if (!placementBeforeRoom_ && viewerVolumeGrab_.update(controllers, *placement.localFromTable, placement.rotation)) {
         viewerVoiGrab_ = {};
         voiFrameStyle_ = VoiFrameStyle::Idle;
         updateViewerModelPose(*model, placement);
@@ -564,6 +672,9 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
             return;
         }
     }
+    if (placementBeforeRoom_) {
+        return;
+    }
     const float zoom = adjustViewerZoom(placement.zoom, input.zoomY, framePeriod);
     const bool poseChanged = adjustViewerTable(*placement.localFromTable, head, input, framePeriod);
     if (poseChanged || zoom != placement.zoom) {
@@ -572,14 +683,25 @@ void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTab
     }
 }
 
-bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands,
-                                       bool pickerAvailable, std::chrono::nanoseconds displayTime) {
-    if (sceneMode_ != SceneMode::DicomViewer || (!showingMesh() && dicomImportInProgress(dicomImportStatus_))) {
-        return false;
+ViewerHandRequests VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands,
+                                                     bool pickerAvailable, std::chrono::nanoseconds displayTime) {
+    if (sceneMode_ != SceneMode::DicomViewer) {
+        return {};
+    }
+    const auto shortcuts = viewerHandInteraction_.updateShortcuts(hands);
+    if (shortcuts.togglePassthrough) {
+        cancelViewerInteraction();
+        return {.togglePassthrough = true};
+    }
+    if (!showingMesh() && dicomImportInProgress(dicomImportStatus_)) {
+        return {};
     }
     const auto head = localFromHead(headInLocalSpace);
     const auto headFromLocal = inverseRigid(head);
     viewerPickerAvailable_ = pickerAvailable;
+    if (shortcuts.toggleHud) {
+        toggleViewerHud();
+    }
     localFromWristMenu_ = viewerWristMenuGesture_.update(hands[1], head, displayTime, viewerHandInteraction_.grabbing());
     if (!viewerHudVisible() && !localFromWristMenu_) {
         auto legacyHands = hands;
@@ -592,10 +714,14 @@ bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const Vi
         viewerHandMenuVisible_ = false;
     }
     const auto hud = viewerHud();
+    if (shortcuts.toggleSkin && hud.skinAvailable) {
+        applyViewerButton(ViewerButton::Skin, head);
+    }
     auto& placement = viewerPlacement();
     auto* model = viewerModel();
     auto* voi = activeVoi();
     std::array<ViewerHandTarget, 2> targets{};
+    const RoomTable* aimedTable = nullptr;
     viewerAims_ = {};
     for (std::size_t hand = 0; hand < hands.size(); ++hand) {
         const auto& aim = hands[hand].aim;
@@ -603,23 +729,38 @@ bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const Vi
             continue;
         }
         auto& target = targets[hand];
-        target.button = localFromWristMenu_
-            ? viewerWristButtonHit(multiply(inverseRigid(*localFromWristMenu_), *aim), hud)
-            : viewerButtonHit(multiply(headFromLocal, *aim), hud);
-        if (hud.volumePlaced && !localFromWristMenu_ && !target.button) {
+        if (localFromWristMenu_) {
+            target.button = viewerWristButtonHit(multiply(inverseRigid(*localFromWristMenu_), *aim), hud);
+        } else {
+            target.button = viewerButtonHit(multiply(headFromLocal, *aim), hud);
+        }
+        if (hud.choosingTable && hand == 0 && !localFromWristMenu_ && !target.button && !roomTableSelection_ &&
+            roomTableStatus_ == RoomTableStatus::Ready) {
+            for (const auto& table : roomTables_) {
+                if (const auto distance = roomTableAimDistance(table, *aim);
+                    distance && *distance < target.roomTableDistance.value_or(viewerAimRangeMetres)) {
+                    target.roomTableDistance = distance;
+                    aimedTable = &table;
+                }
+            }
+        }
+        if (!hud.choosingTable && hud.volumePlaced && !localFromWristMenu_ && !target.button) {
             const auto volumeFromAim = multiply(model->volumeFromLocal, *aim);
-            target.volumeDistance = viewerBoundsAimDistance(volumeFromAim, model->extentMetres, {});
+            if (!placementBeforeRoom_) {
+                target.volumeDistance = viewerBoundsAimDistance(volumeFromAim, model->extentMetres, {});
+            }
             if (voi) {
                 target.voiDistance = voi->aimDistance(volumeFromAim, model->extentMetres);
             }
         }
-        const auto distance = target.button ? std::optional{target.button->distanceMetres}
-            : target.voiDistance ? target.voiDistance : target.volumeDistance;
+        const auto distance = target.button ? std::optional{target.button->distanceMetres} :
+            target.roomTableDistance ? target.roomTableDistance :
+            target.voiDistance ? target.voiDistance : target.volumeDistance;
         viewerAims_[hand] = ViewerAim{*aim, target.button, distance};
     }
 
     std::optional<ViewerHandScene> scene;
-    if (hud.volumePlaced) {
+    if (hud.volumePlaced && !hud.choosingTable) {
         const auto& pivot = hasPair() ? volume_->localFromVolume : model->localFromVolume;
         scene.emplace(ViewerHandScene{*placement.localFromTable, placement.rotation, placement.zoom,
                                       pivot, model->volumeFromLocal, model->extentMetres,
@@ -631,12 +772,23 @@ bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const Vi
     if (update.placementChanged) {
         updateViewerModelPose(*model, placement);
     }
+    if (aimedTable) {
+        const auto preview = [&](bool reversed) {
+            return roomTablePreview(*aimedTable, head, volume_->roomSupportY, *volume_->roomFootprint,
+                                    reversed, placementBeforeRoom_->zoom);
+        };
+        auto normal = preview(false);
+        if (update.roomTableSelected) {
+            roomTableSelection_ = RoomTableSelection{aimedTable->id, {normal, preview(true)}};
+        }
+        showRoomTable(*aimedTable, normal);
+    }
     if (!update.button) {
-        return false;
+        return {};
     }
     switch (*update.button) {
         case ViewerButton::Picker:
-            return true;
+            return {.openPicker = true};
         case ViewerButton::Hide:
             viewerHandInteraction_ = {};
             [[fallthrough]];
@@ -651,32 +803,47 @@ bool VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalSpace, const Vi
         case ViewerButton::Vessels:
             viewerVesselPreset_ = (viewerVesselPreset_ + 1) % viewerVesselPresets.size();
             break;
-        case ViewerButton::ZoomOut:
-        case ViewerButton::ZoomIn: {
-            const float step = *update.button == ViewerButton::ZoomIn ? 1.0f : -1.0f;
-            placement.zoom = std::clamp((std::round(placement.zoom * 10) + step) / 10,
-                                        viewerMinimumZoom, viewerMaximumZoom);
-            updateViewerModelPose(*model, placement);
-            break;
-        }
-        case ViewerButton::RotateX:
-        case ViewerButton::RotateY:
-        case ViewerButton::RotateZ: {
-            const auto axis = static_cast<std::size_t>(*update.button) - static_cast<std::size_t>(ViewerButton::RotateX);
-            const auto& table = hasPair() ? volume_->table : model->table;
-            placement.rotation = viewerHandRotationStep(table, placement.rotation, axis);
-            updateViewerModelPose(*model, placement);
-            break;
-        }
         default:
             applyViewerButton(*update.button, head);
             break;
     }
-    return false;
+    return {};
 }
 
 bool VulkanRenderer::applyViewerButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head) {
     switch (button) {
+        case ViewerButton::Quit:
+            viewerQuitRequested_ = true;
+            cancelViewerInteraction();
+            return true;
+        case ViewerButton::PlaceOnTable:
+            placementBeforeRoom_ = volumePlacement_;
+            volumePlacement_.localFromTable.reset();
+            roomTableRequest_ = RoomTableRequest::Start;
+            cancelViewerInteraction();
+            return true;
+        case ViewerButton::ReverseOnTable:
+            if (roomTableSelection_ && roomTableVisual_) {
+                roomTableSelection_->reversed = !roomTableSelection_->reversed;
+                refreshRoomTable();
+            }
+            return true;
+        case ViewerButton::ConfirmOnTable:
+            if (roomTableSelection_ && roomTableVisual_) {
+                if (volume_->roomPhantom) {
+                    roomTableSelection_->confirmed = true;
+                    cancelViewerInteraction();
+                } else {
+                    // Adopt the confirmed pose in LOCAL and release the room anchors.
+                    volumePlacement_ = {roomTableVisual_->preview.localFromTable, viewerDefaultRotation,
+                                        placementBeforeRoom_->zoom, true};
+                    leaveRoomTable(true);
+                }
+            }
+            return true;
+        case ViewerButton::ManualPlacement:
+            leaveRoomTable();
+            return true;
         case ViewerButton::SwitchView:
             viewerModeRequest_ = showingMesh() ? ViewerMode::Volume : ViewerMode::Mesh;
             return true;
@@ -741,13 +908,27 @@ void VulkanRenderer::cancelViewerInteraction() {
 
 void VulkanRenderer::changeViewerLocalSpace(std::optional<XrPosef> localInPreviousSpace) {
     cancelViewerInteraction();
-    if (!localInPreviousSpace) {
+    if (placementBeforeRoom_) {
+        roomTableVisual_.reset();
+        roomTables_.clear();
         volumePlacement_.localFromTable.reset();
+    }
+    if (!localInPreviousSpace) {
+        if (placementBeforeRoom_) {
+            placementBeforeRoom_->localFromTable.reset();
+            placementBeforeRoom_->placedOnPhysicalTable = false;
+        }
+        volumePlacement_.localFromTable.reset();
+        volumePlacement_.placedOnPhysicalTable = false;
         meshPlacement_.localFromTable.reset();
         return;
     }
     const Transform<LocalSpace, LocalSpace> previousFromLocal{detail::matrixFromPose(*localInPreviousSpace)};
     const auto localFromPrevious = inverseRigid(previousFromLocal);
+    if (placementBeforeRoom_ && placementBeforeRoom_->localFromTable) {
+        auto& manual = placementBeforeRoom_->localFromTable;
+        manual = multiply(localFromPrevious, *manual);
+    }
     if (mesh_ && meshPlacement_.localFromTable) {
         meshPlacement_.localFromTable = multiply(localFromPrevious, *meshPlacement_.localFromTable);
         updateViewerModelPose(*mesh_, meshPlacement_);
@@ -805,6 +986,7 @@ void VulkanRenderer::setViewerMode(ViewerMode mode) {
     if (mode == ViewerMode::Mesh && !meshGeometry_) {
         setMeshViewStatus(meshViewStatus_);
     }
+    leaveRoomTable();
     viewerMode_ = mode;
     cancelViewerInteraction();
     __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer mode: %s", showingMesh() ? "Mesh" : "Volume");
@@ -842,7 +1024,7 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
                                    const std::optional<TissueBounds>& tissueBounds, bool trialRoi,
                                    const std::optional<HybridEnvelope>& envelope,
                                    const std::function<void()>& commit,
-                                   const MeshInspectionGeometry* pairedMesh) {
+                                   const MeshInspectionGeometry* pairedMesh, bool roomPhantom) {
     const auto& [width, height, depth] = source.geometry.dimensions;
     const auto& spacing = source.geometry.spacing;
     const auto bytes = dicomnav::volume_bytes(width, height, depth, sizeof(int16_t));
@@ -905,10 +1087,29 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
     }
     if (viewer) {
         candidate->table = makeViewerTable(source.geometry, tableBounds, volumeOptions_.tableClearanceMetres);
+        const auto& basis = candidate->table.tableFromVolume.matrix;
+        const auto rasterSpan = [&](std::size_t row) {
+            return std::abs(basis[row]) * candidate->extentMetres[0] +
+                std::abs(basis[row + 4]) * candidate->extentMetres[1] +
+                std::abs(basis[row + 8]) * candidate->extentMetres[2];
+        };
+        const auto width = tableBounds ?
+            static_cast<float>((tableBounds->maximum.x - tableBounds->minimum.x) / millimetresPerMetre) :
+            rasterSpan(0);
+        const auto length = tableBounds ?
+            static_cast<float>((tableBounds->maximum.z - tableBounds->minimum.z) / millimetresPerMetre) :
+            rasterSpan(2);
+        const auto supportY = tableBounds ? candidate->table.maximum[1] : basis[13] - 0.5f * rasterSpan(1);
+        if (std::isfinite(width) && width > 0.0f && std::isfinite(length) && length > 0.0f &&
+            std::isfinite(supportY)) {
+            candidate->roomFootprint = RoomTableFootprint{width, length};
+            candidate->roomSupportY = supportY;
+            candidate->roomPhantom = roomPhantom && envelope && envelope->synthetic && tableBounds;
+        }
     }
-    createVolumeUniform(*candidate, source.hu_transform);
+    const auto uniform = createVolumeUniform(*candidate, source.hu_transform);
     createVolumeTextures(*candidate, source.geometry.dimensions);
-    uploadVolume(*candidate, source.geometry.dimensions, source.hu, reportProgress);
+    uploadVolume(*candidate, source.geometry.dimensions, source.hu, uniform, reportProgress);
     const auto status = viewer ? DicomImportStatus::AwaitingPlacement : DicomImportStatus::Idle;
     auto geometry = createGeometry(candidate.get(), status);
     std::unique_ptr<Mesh> meshCandidate;
@@ -922,6 +1123,7 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
         commit();
     }
     // All copies and previous draws use the same queue and complete before submitCommands returns.
+    leaveRoomTable();
     writeVolumeDescriptors(*candidate);
     if (pairedMesh || hasPair()) {
         setViewerMode(ViewerMode::Volume);
@@ -1014,7 +1216,7 @@ void VulkanRenderer::createPipeline(const ShaderReader& readShader) {
 }
 
 VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,
-                                                  PipelineKind kind) {
+                                                  PipelineKind kind, bool vesselBrickSkipping) {
     const auto destroyShader = [this](VkShaderModule shader) {
         vkDestroyShaderModule(device_, shader, nullptr);
     };
@@ -1031,17 +1233,18 @@ VkPipeline VulkanRenderer::createGraphicsPipeline(const ShaderReader& readShader
                                envelopePipeline ? "shaders/envelope.frag.spv" : "shaders/stereo.frag.spv";
     const Shader vertex(createShaderModule(device_, readShader(vertexPath), vertexPath), destroyShader);
     const Shader fragment(createShaderModule(device_, readShader(fragmentPath), fragmentPath), destroyShader);
-    const std::array<uint32_t, 6> volumeConstants{
+    const std::array<uint32_t, 7> volumeConstants{
         mipBrickEdge, volumeOptions_.transfer || vessels, volumeOptions_.clipOffsetMetres.has_value(),
-        sceneMode_ == SceneMode::DicomViewer, vessels, shadedVessels,
+        sceneMode_ == SceneMode::DicomViewer, vessels, shadedVessels, vesselBrickSkipping,
     };
-    const std::array<VkSpecializationMapEntry, 6> volumeEntries{{
+    const std::array<VkSpecializationMapEntry, 7> volumeEntries{{
         {0, 0, sizeof(uint32_t)},
         {1, 4, sizeof(VkBool32)},
         {2, 8, sizeof(VkBool32)},
         {3, 12, sizeof(VkBool32)},
         {5, 16, sizeof(VkBool32)},
         {6, 20, sizeof(VkBool32)},
+        {7, 24, sizeof(VkBool32)},
     }};
     const VkSpecializationInfo volumeSpecialization{
         static_cast<uint32_t>(volumeEntries.size()), volumeEntries.data(),
@@ -1257,6 +1460,39 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         appendRange(geometry->aimPoint, [&] {
             addBox(vertices, {-0.005f, -0.005f, -0.005f}, {0.005f, 0.005f, 0.005f}, {1.0f, 0.80f, 0.26f});
         });
+        if (volume && volume->roomFootprint) {
+            constexpr std::array<std::string_view, static_cast<std::size_t>(RoomFeedback::Count)> labels{
+                "LOADING SAVED ROOM", "ALLOW SPATIAL DATA", "SPATIAL DATA DENIED", "NO SAVED ROOM",
+                "CURRENT ROOM UNCLEAR", "NO MAPPED TABLE", "ROOM QUERY FAILED", "POINT AT TABLETOP",
+                "PINCH TO SELECT TABLE", "WRIST MENU REVERSE OR CONFIRM", "TABLE OVERHANG",
+                "TABLE TRACKING LOST", "TABLE PLACEMENT NEEDS PASSTHROUGH",
+            };
+            for (std::size_t i = 0; i < labels.size(); ++i) {
+                appendRange(geometry->roomStatus[i], [&] {
+                    constexpr float pixel = 0.005f;
+                    const float width = (4 * labels[i].size() + 3) * pixel;
+                    addRectangle(vertices, -width / 2, -0.118f, width, 0.041f, viewerButtonsZ,
+                                 {0.018f, 0.022f, 0.038f});
+                    addStatusLine(vertices, labels[i], -0.126f, {1.0f, 0.83f, 0.28f}, 0,
+                                  viewerButtonsZ + 0.002f, pixel);
+                });
+            }
+            constexpr std::array colors{std::array{0.20f, 0.74f, 0.94f},
+                                        std::array{0.48f, 0.96f, 0.77f},
+                                        std::array{1.0f, 0.73f, 0.26f}};
+            for (std::size_t i = 0; i < colors.size(); ++i) {
+                appendRange(geometry->roomOutlines[i], [&] {
+                    constexpr float stroke = 0.008f;
+                    addRectangle(vertices, -0.5f, 0.5f, 1.0f, stroke, 0.0f, colors[i]);
+                    addRectangle(vertices, -0.5f, -0.5f + stroke, 1.0f, stroke, 0.0f, colors[i]);
+                    addRectangle(vertices, -0.5f, 0.5f - stroke, stroke, 1.0f - 2 * stroke, 0.0f, colors[i]);
+                    addRectangle(vertices, 0.5f - stroke, 0.5f - stroke, stroke, 1.0f - 2 * stroke, 0.0f, colors[i]);
+                });
+            }
+            appendRange(geometry->roomHeadMarker, [&] {
+                addRectangle(vertices, -0.12f, 0.5f, 0.24f, 0.035f, 0.0f, {0.95f, 0.96f, 1.0f});
+            });
+        }
         if (!meshView) {
             for (const bool hands : {false, true}) {
                 for (std::size_t preset = 0; preset < viewerVesselPresets.size(); ++preset) {
@@ -1415,14 +1651,18 @@ void VulkanRenderer::beginCommands() {
     checkVk(vkBeginCommandBuffer(commands_, &begin), "vkBeginCommandBuffer");
 }
 
-void VulkanRenderer::submitCommands() {
+void VulkanRenderer::submitCommands(DrawCpuTiming* cpuTiming) {
     checkVk(vkEndCommandBuffer(commands_), "vkEndCommandBuffer");
     checkVk(vkResetFences(device_, 1, &renderFinished_), "vkResetFences");
     VkSubmitInfo submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &commands_;
     checkVk(vkQueueSubmit(queue_, 1, &submit, renderFinished_), "vkQueueSubmit");
+    const auto waitStart = cpuTiming ? DrawClock::now() : DrawClock::time_point{};
     checkVk(vkWaitForFences(device_, 1, &renderFinished_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    if (cpuTiming) {
+        cpuTiming->fenceWaitMs = Milliseconds(DrawClock::now() - waitStart).count();
+    }
 }
 
 void VulkanRenderer::updateViewerPresentation(const std::array<XrView, eyeCount>& viewsInLocalSpace,
@@ -1440,7 +1680,8 @@ void VulkanRenderer::updateViewerPresentation(const std::array<XrView, eyeCount>
         viewerSkinVisibility_ = volume_->envelopeSurface->visibility(volume_->envelopeVertices,
             {volumeFromHead[12], volumeFromHead[13], volumeFromHead[14]}, placement.zoom);
     }
-    if (!viewerHudVisible() || (!showingMesh() && dicomImportInProgress(dicomImportStatus_))) {
+    if (placementBeforeRoom_ || !viewerHudVisible() ||
+        (!showingMesh() && dicomImportInProgress(dicomImportStatus_))) {
         return;
     }
     std::array<Transform<ClipSpace, LocalSpace>, eyeCount> clipFromLocal{};
@@ -1448,26 +1689,117 @@ void VulkanRenderer::updateViewerPresentation(const std::array<XrView, eyeCount>
         const auto& view = viewsInLocalSpace[index];
         clipFromLocal[index] = multiply(clipFromEye(view.fov), inverseRigid(localFromEye(view)));
     }
+    auto displayTable = viewerRotatedTable(model->table, placement.rotation);
+    if (placement.placedOnPhysicalTable) {
+        displayTable.minimum[3] = 0.0f;
+    }
     headFromDirectionArrow_ = viewerDirectionArrow(clipFromLocal, head, model->localFromVolume, model->extentMetres,
                                                   viewerDisplayTable(*placement.localFromTable, placement.zoom),
-                                                  viewerRotatedTable(model->table, placement.rotation));
+                                                  displayTable);
 }
 
-std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageIndex,
-                                          const XrView& viewInLocalSpace,
-                                          const XrPosef& headInLocalSpace, bool passthrough) {
-    const Eye& eye = eyes_.at(index);
-    const Target& target = eye.targets.at(imageIndex);
+void VulkanRenderer::drawRoomTable(const Geometry& geometry,
+                                   const Transform<ClipSpace, LocalSpace>& clipFromLocal) {
+    const auto& [table, preview] = *roomTableVisual_;
+    const auto& [minimum, maximum] = table.bounds;
+    const auto width = maximum[0] - minimum[0];
+    const auto length = maximum[1] - minimum[1];
+    const Transform<RoomTableSpace, RoomTableSpace> surfaceFromOutline{{
+        width, 0, 0, 0, 0, length, 0, 0, 0, 0, 1, 0,
+        (minimum[0] + maximum[0]) / 2, (minimum[1] + maximum[1]) / 2, 0.004f, 1,
+    }};
+    const Transform<TableSpace, RoomTableSpace> tableFromFootprint{{
+        preview.width, 0, 0, 0, 0, 0, -preview.length, 0, 0, 1, 0, 0,
+        0, volume_->roomSupportY * placementBeforeRoom_->zoom + 0.008f, 0, 1,
+    }};
+    const auto drawRange = [&](const auto& clipFromOutline, Geometry::Range range) {
+        vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                           sizeof(ColumnMajorMatrix), clipFromOutline.matrix.data());
+        vkCmdDraw(commands_, range.count, 1, range.first, 0);
+    };
+    drawRange(multiply(multiply(clipFromLocal, table.localFromSurface), surfaceFromOutline),
+              geometry.roomOutlines[0]);
+    const auto clipFromFootprint = multiply(multiply(clipFromLocal, preview.localFromTable), tableFromFootprint);
+    drawRange(clipFromFootprint, geometry.roomOutlines[preview.overhang ? 2 : 1]);
+    drawRange(clipFromFootprint, geometry.roomHeadMarker);
+}
+
+std::optional<double> VulkanRenderer::draw(std::size_t eye, uint32_t imageIndex, const XrView& viewInLocalSpace,
+                                          const XrPosef& headInLocalSpace, bool passthrough,
+                                          DrawCpuTiming* cpuTiming) {
+    const DrawView view{eye, imageIndex, viewInLocalSpace};
+    return drawViews(std::span{&view, 1}, headInLocalSpace, passthrough, cpuTiming).eyeGpuMs[0];
+}
+
+StereoDrawTiming VulkanRenderer::drawStereo(const std::array<uint32_t, eyeCount>& imageIndices,
+                                           const std::array<XrView, eyeCount>& viewsInLocalSpace,
+                                           const XrPosef& headInLocalSpace, bool passthrough,
+                                           DrawCpuTiming* cpuTiming) {
+    const std::array views{
+        DrawView{0, imageIndices[0], viewsInLocalSpace[0]},
+        DrawView{1, imageIndices[1], viewsInLocalSpace[1]},
+    };
+    return drawViews(views, headInLocalSpace, passthrough, cpuTiming);
+}
+
+StereoDrawTiming VulkanRenderer::drawViews(std::span<const DrawView> views, const XrPosef& headInLocalSpace,
+                                          bool passthrough, DrawCpuTiming* cpuTiming) {
+    const auto recordStart = cpuTiming ? DrawClock::now() : DrawClock::time_point{};
+    const auto viewCount = static_cast<uint32_t>(views.size());
+    const auto queryCount = timestampsPerEye * viewCount;
+    beginCommands();
+    if (timestampQueries_ != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(commands_, timestampQueries_, 0, queryCount);
+    }
+    for (uint32_t viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+        recordEye(views[viewIndex], headInLocalSpace, passthrough, timestampsPerEye * viewIndex);
+    }
+    const auto submitStart = cpuTiming ? DrawClock::now() : DrawClock::time_point{};
+    submitCommands(cpuTiming);
+    if (cpuTiming) {
+        const auto completed = DrawClock::now();
+        cpuTiming->recordMs = Milliseconds(submitStart - recordStart).count();
+        cpuTiming->submitWaitMs = Milliseconds(completed - submitStart).count();
+    }
+
+    StereoDrawTiming timing{};
+    if (timestampQueries_ == VK_NULL_HANDLE) {
+        return timing;
+    }
+    std::array<uint64_t, timestampsPerEye * eyeCount> timestamps{};
+    const VkResult result = vkGetQueryPoolResults(device_, timestampQueries_, 0, queryCount,
+                                                  queryCount * sizeof(uint64_t), timestamps.data(),
+                                                  sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+    if (result == VK_NOT_READY) {
+        return timing;
+    }
+    checkVk(result, "vkGetQueryPoolResults");
+    const uint64_t validMask = UINT64_MAX >> (64 - timestampBits_);
+    const auto elapsedMs = [&](uint32_t first, uint32_t last) {
+        const uint64_t elapsedTicks = (timestamps[last] - timestamps[first]) & validMask;
+        return static_cast<double>(elapsedTicks) * timestampPeriodNs_ / 1e6;
+    };
+    for (uint32_t viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+        const uint32_t firstQuery = timestampsPerEye * viewIndex;
+        timing.eyeGpuMs[viewIndex] = elapsedMs(firstQuery, firstQuery + 1);
+    }
+    timing.frameGpuMs = elapsedMs(0, queryCount - 1);
+    return timing;
+}
+
+void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough,
+                               uint32_t firstQuery) {
+    const Eye& eye = eyes_.at(view.eye);
+    const Target& target = eye.targets.at(view.imageIndex);
+    const auto& viewInLocalSpace = view.viewInLocalSpace;
     const Transform<EyeSpace, LocalSpace> eyeFromLocal = inverseRigid(localFromEye(viewInLocalSpace));
     const Transform<ClipSpace, LocalSpace> clipFromLocal =
         multiply(clipFromEye(viewInLocalSpace.fov), eyeFromLocal);
     const Transform<ClipSpace, HeadSpace> clipFromHead =
         multiply(clipFromLocal, localFromHead(headInLocalSpace));
 
-    beginCommands();
     if (timestampQueries_ != VK_NULL_HANDLE) {
-        vkCmdResetQueryPool(commands_, timestampQueries_, 0, 2);
-        vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampQueries_, 0);
+        vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampQueries_, firstQuery);
     }
     std::array<VkClearValue, 2> clear{};
     clear[0].color = passthrough ? VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}}
@@ -1499,8 +1831,14 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                            sizeof(ColumnMajorMatrix), clipFromScene.data());
         vkCmdDraw(commands_, geometry.sceneVertices, 1, 0, 0);
     };
-    const bool volumePlaced = !showMesh && volumePlacement_.localFromTable.has_value();
-    const bool hideTable = volumePlacement_.rotation.matrix != viewerDefaultRotation.matrix;
+    const bool volumePlaced = !showMesh && (!placementBeforeRoom_ || passthrough) &&
+        volumePlacement_.localFromTable.has_value();
+    const bool hideTable = volumePlacement_.placedOnPhysicalTable ||
+        volumePlacement_.rotation.matrix != viewerDefaultRotation.matrix;
+    if (passthrough && roomTableVisual_ && (!roomTableSelection_ || !roomTableSelection_->confirmed)) {
+        bindGeometry();
+        drawRoomTable(geometry, clipFromLocal);
+    }
     if (showViewer && volumePlaced && !hideTable && geometry.sceneVertices != 0) {
         bindGeometry();
         drawScene(multiply(clipFromLocal,
@@ -1573,13 +1911,20 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
     }
 
     const auto hud = viewerHud();
+    const auto tableFeedback = roomFeedback();
     const bool showHud = !showViewer || hud.visible;
     const bool showViewerControls = showViewer && (showMesh || !dicomImportInProgress(dicomImportStatus_));
-    if (showHud || (showViewerControls && hud.hands)) {
+    if (showHud || (showViewerControls && hud.hands) || tableFeedback) {
         bindGeometry();
         const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
         const VkClearRect statusArea{area, 0, 1};
         vkCmdClearAttachments(commands_, 1, &statusDepth, 1, &statusArea);
+    }
+    if (tableFeedback) {
+        vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                           sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
+        const auto status = geometry.roomStatus[static_cast<std::size_t>(*tableFeedback)];
+        vkCmdDraw(commands_, status.count, 1, status.first, 0);
     }
     if (showHud) {
         vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
@@ -1618,7 +1963,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                 : geometry.buttons[index][2 * selected + hovered];
             vkCmdDraw(commands_, range.count, 1, range.first, 0);
         }
-        if (showHud && hud.volumePlaced) {
+        if (showHud && hud.volumePlaced && !hud.choosingTable) {
             if (!showMesh) {
                 if (!hud.hands) {
                     const auto base = geometry.buttons[static_cast<std::size_t>(ViewerButton::Vessels)][0];
@@ -1644,7 +1989,7 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
                     vkCmdDraw(commands_, range.count, 1, range.first, 0);
                 }
             }
-            if (volumePlaced) {
+            if (volumePlaced && viewerWristShows(hud, ViewerButton::Vessels)) {
                 const auto range = geometry.wristVesselLabels[viewerVesselPreset_];
                 vkCmdDraw(commands_, range.count, 1, range.first, 0);
             }
@@ -1687,22 +2032,8 @@ std::optional<double> VulkanRenderer::draw(std::size_t index, uint32_t imageInde
 
     vkCmdEndRenderPass(commands_);
     if (timestampQueries_ != VK_NULL_HANDLE) {
-        vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampQueries_, 1);
+        vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampQueries_, firstQuery + 1);
     }
-    submitCommands();
-    if (timestampQueries_ == VK_NULL_HANDLE) {
-        return std::nullopt;
-    }
-    uint64_t timestamps[2]{};
-    const VkResult result = vkGetQueryPoolResults(device_, timestampQueries_, 0, 2, sizeof(timestamps),
-                                                  timestamps, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-    if (result == VK_NOT_READY) {
-        return std::nullopt;
-    }
-    checkVk(result, "vkGetQueryPoolResults");
-    const uint64_t validMask = UINT64_MAX >> (64 - timestampBits_);
-    const uint64_t elapsedTicks = (timestamps[1] - timestamps[0]) & validMask;
-    return static_cast<double>(elapsedTicks) * timestampPeriodNs_ / 1e6;
 }
 
 }  // namespace dicomnav::xr

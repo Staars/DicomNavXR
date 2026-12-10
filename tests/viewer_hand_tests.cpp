@@ -60,6 +60,13 @@ bool checkHudCapture() {
     ViewerHandInteraction interaction;
     ViewerHud hud{.hands = true, .volumePlaced = true, .skinAvailable = true, .voiAvailable = true,
                   .pickerAvailable = true};
+    for (const auto& [x, y] : {std::array{-0.127f, -0.05f}, std::array{0.127f, -0.05f},
+                                std::array{-0.262f, -0.136f}, std::array{0.0f, -0.136f},
+                                std::array{0.262f, -0.136f}}) {
+        if (fixture.target(handAt(x, y, -0.35f), hud).button) {
+            return false;
+        }
+    }
     ViewerHandInputs hands{handAt(0, 0.025f, -0.35f), {}};
     const auto frame = [&] {
         return interaction.update(hands, {fixture.target(hands[0], hud), {}}, &fixture.scene);
@@ -304,11 +311,24 @@ bool checkWristMenu() {
         return false;
     }
     const auto menu = gesture.update(left, head, 450ms, false);
-    if (!menu || !near(menu->matrix[12], -0.2f) || !near(menu->matrix[13], -0.115f)) {
+    const auto atMenuDepth = [&left](const ColumnMajorMatrix& pose) {
+        const auto [x, y, z] = *left.wristInLocalMetres;
+        return near(pose[12] + 0.05f * pose[8], x) && near(pose[13] + 0.05f * pose[9], y + 0.085f) &&
+            near(pose[14] + 0.05f * pose[10], z) &&
+            near(std::hypot(pose[12], pose[13], pose[14]), std::hypot(x, y + 0.085f, z) + 0.05f);
+    };
+    if (!menu || !atMenuDepth(menu->matrix)) {
         return false;
     }
     ViewerHud hud{.visible = false, .hands = true, .volumePlaced = true, .skinAvailable = true,
                   .voiAvailable = true, .pickerAvailable = true, .canSwitchView = true};
+    for (const auto& [x, y] : {std::array{-0.126f, 0.003f}, std::array{0.126f, 0.003f},
+                                std::array{-0.126f, -0.041f}, std::array{0.0f, -0.041f},
+                                std::array{0.126f, -0.041f}}) {
+        if (viewerWristButtonHit(translation<WristMenuSpace, ViewerAimSpace>(x, y, 0.25f), hud)) {
+            return false;
+        }
+    }
     const auto hit = [&hud, &menu](ViewerButton button) {
         const auto bounds = viewerWristButtons[static_cast<std::size_t>(button)];
         const auto menuFromAim = translation<WristMenuSpace, ViewerAimSpace>(
@@ -316,7 +336,7 @@ bool checkWristMenu() {
         const auto localFromAim = multiply(*menu, menuFromAim);
         return viewerWristButtonHit(multiply(inverseRigid(*menu), localFromAim), hud);
     };
-    for (std::size_t index = 0; index < viewerWristButtons.size(); ++index) {
+    for (std::size_t index = 0; index < static_cast<std::size_t>(ViewerButton::PlaceOnTable); ++index) {
         const auto button = static_cast<ViewerButton>(index);
         const auto selection = hit(button);
         const auto expected = button == ViewerButton::Hide ? ViewerButton::OpenHud : button;
@@ -335,7 +355,7 @@ bool checkWristMenu() {
     }
     left.wristInLocalMetres->at(0) += 0.1f;
     const auto moved = gesture.update(left, head, 500ms, false);
-    if (!moved || !near(moved->matrix[12], -0.1f) || gesture.update(left, head, 550ms, true) ||
+    if (!moved || !atMenuDepth(moved->matrix) || gesture.update(left, head, 550ms, true) ||
         gesture.update(left, head, 800ms, false)) {
         return false;
     }
@@ -405,7 +425,7 @@ bool checkMiddlePinchShortcuts() {
     hands[0].middlePinching = hands[1].middlePinching = false;
 
     update();
-    hands[0].ringOrLittlePinching = true;
+    hands[0].ringPinching = true;
     if (update().button) {
         return false;
     }
@@ -413,7 +433,7 @@ bool checkMiddlePinchShortcuts() {
     if (update().button) {
         return false;
     }
-    hands[0].ringOrLittlePinching = false;
+    hands[0].ringPinching = false;
     if (update().button) {
         return false;
     }
@@ -449,6 +469,197 @@ bool checkMiddlePinchShortcuts() {
     return !interaction.update(hands, {}, &fixture.scene, true).button && !update().button;
 }
 
+bool checkRoomPlacementCapture() {
+    ViewerHud hud{.hands = true, .volumePlaced = true, .canPlaceOnTable = true};
+    const auto hit = [&hud](ViewerButton button) {
+        const auto bounds = viewerWristButtons[static_cast<std::size_t>(button)];
+        return viewerWristButtonHit(translation<WristMenuSpace, ViewerAimSpace>(
+            bounds.centerX, (bounds.top + bounds.bottom) * 0.5f, 0.25f), hud);
+    };
+    const auto place = hit(ViewerButton::PlaceOnTable);
+    if (hud.shows(ViewerButton::PlaceOnTable) || !place || place->button != ViewerButton::PlaceOnTable) {
+        return false;
+    }
+    hud.choosingTable = true;
+    if (viewerWristShows(hud, ViewerButton::ConfirmOnTable) ||
+        !viewerWristShows(hud, ViewerButton::ManualPlacement)) {
+        return false;
+    }
+    hud.canConfirmTable = true;
+    if (!viewerWristShows(hud, ViewerButton::ConfirmOnTable) ||
+        !viewerWristShows(hud, ViewerButton::ReverseOnTable)) {
+        return false;
+    }
+
+    ViewerHandInteraction interaction;
+    ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), handAt(-0.13f, 0, -0.35f)};
+    const std::array roomTargets{ViewerHandTarget{.roomTableDistance = 0.75f}, ViewerHandTarget{}};
+    interaction.update(hands, roomTargets, nullptr);
+    hands[0].pinching = true;
+    if (!interaction.update(hands, roomTargets, nullptr).roomTableSelected ||
+        interaction.update(hands, roomTargets, nullptr).roomTableSelected) {
+        return false;
+    }
+    const std::array confirmTargets{
+        ViewerHandTarget{.button = ViewerButtonHit{ViewerButton::ConfirmOnTable, 0.3f}}, ViewerHandTarget{}};
+    if (interaction.update(hands, confirmTargets, nullptr, true).button) {
+        return false;
+    }
+    hands[0].pinching = false;
+    interaction.update(hands, confirmTargets, nullptr, true);
+    hands[0].pinching = true;
+    return interaction.update(hands, confirmTargets, nullptr, true).button == ViewerButton::ConfirmOnTable &&
+        !interaction.update(hands, confirmTargets, nullptr, true).button;
+}
+
+bool checkLittlePinchShortcuts() {
+    ViewerHandInteraction interaction;
+    ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), handAt(-0.13f, 0, -0.35f)};
+    for (auto& hand : hands) {
+        hand.aim.reset();
+    }
+    const auto update = [&](bool hud, bool skin) {
+        const auto shortcuts = interaction.updateShortcuts(hands);
+        return shortcuts.toggleHud == hud && shortcuts.toggleSkin == skin && !shortcuts.togglePassthrough;
+    };
+    hands[0].littlePinching = true;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[0].littlePinching = false;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[0].littlePinching = true;
+    if (!update(true, false) || !update(false, false)) {
+        return false;
+    }
+    hands[0].littlePinching = false;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[0].littlePinching = hands[1].littlePinching = true;
+    if (!update(true, true) || !update(false, false)) {
+        return false;
+    }
+    hands[1].littlePinching = false;
+    update(false, false);
+    hands[1].ringPinching = hands[1].littlePinching = true;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[1].ringPinching = false;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[1].littlePinching = false;
+    update(false, false);
+    const auto palm = std::exchange(hands[1].palm, std::nullopt);
+    update(false, false);
+    hands[1].palm = palm;
+    hands[1].littlePinching = true;
+    if (!update(false, false)) {
+        return false;
+    }
+    hands[1].littlePinching = false;
+    update(false, false);
+    hands[1].littlePinching = true;
+    return update(false, true);
+}
+
+bool checkPassthroughPinchShortcut() {
+    ViewerHandInteraction interaction;
+    ViewerHandInputs hands{handAt(0.13f, 0, -0.35f), handAt(-0.13f, 0, -0.35f)};
+    hands[1].aim.reset();
+    const auto update = [&](bool toggle) {
+        const auto shortcuts = interaction.updateShortcuts(hands);
+        return shortcuts.togglePassthrough == toggle && !shortcuts.toggleHud && !shortcuts.toggleSkin;
+    };
+
+    hands[1].ringPinching = true;
+    if (!update(false)) {
+        return false;
+    }
+    hands[1].ringPinching = false;
+    update(false);
+    hands[0].ringPinching = true;
+    if (!update(false)) {
+        return false;
+    }
+    hands[0].ringPinching = false;
+    update(false);
+    hands[0].littlePinching = true;
+    hands[1].ringPinching = true;
+    if (!update(true) || !update(false)) {
+        return false;
+    }
+    hands[0].littlePinching = false;
+    hands[1].ringPinching = false;
+    update(false);
+    hands[1].ringPinching = true;
+    if (!update(true) || !update(false)) {
+        return false;
+    }
+
+    hands[1].ringPinching = false;
+    update(false);
+    hands[1].ringPinching = hands[1].middlePinching = true;
+    if (!update(false)) {
+        return false;
+    }
+    hands[1].middlePinching = false;
+    if (!update(false)) {
+        return false;
+    }
+    hands[1].ringPinching = false;
+    update(false);
+    hands[1].ringPinching = true;
+    hands[1].pinching = true;
+    if (!update(false)) {
+        return false;
+    }
+    hands[1].ringPinching = false;
+    hands[1].pinching = false;
+    update(false);
+    const auto palm = std::exchange(hands[1].palm, std::nullopt);
+    update(false);
+    hands[1].palm = palm;
+    hands[1].ringPinching = true;
+    return update(false);
+}
+
+bool checkQuitHud() {
+    const ViewerHud handsHud{.hands = true};
+    const ViewerHud controllerHud{};
+    const auto box = viewerButtons[static_cast<std::size_t>(ViewerButton::Quit)];
+    ViewerHandInputs hands{handAt(box.centerX, (box.top + box.bottom) / 2, -0.4f), {}};
+    const Transform<HeadSpace, ViewerAimSpace> headFromAim{hands[0].aim->matrix};
+    const auto handHit = viewerButtonHit(headFromAim, handsHud);
+    const auto controllerHit = viewerButtonHit(headFromAim, controllerHud);
+    if (!handHit || handHit->button != ViewerButton::Quit ||
+        !controllerHit || controllerHit->button != ViewerButton::Quit ||
+        viewerWristShows(handsHud, ViewerButton::Quit) ||
+        viewerButtonHit(headFromAim, ViewerHud{.visible = false, .hands = true})) {
+        return false;
+    }
+
+    ViewerHandInteraction interaction;
+    const std::array<ViewerHandTarget, 2> targets{{{.button = handHit}, {}}};
+    if (interaction.update(hands, targets, nullptr).button) {
+        return false;
+    }
+    hands[0].pinching = true;
+    if (interaction.update(hands, targets, nullptr).button != ViewerButton::Quit ||
+        interaction.update(hands, targets, nullptr).button) {
+        return false;
+    }
+
+    ViewerButtonTrigger trigger;
+    return !trigger.update(0.0f, controllerHit) &&
+           trigger.update(1.0f, controllerHit) == ViewerButton::Quit &&
+           !trigger.update(1.0f, controllerHit);
+}
+
 bool checkMeshControls() {
     const ViewerHud hud{.hands = true, .volumePlaced = true, .skinAvailable = true, .voiAvailable = true,
                         .pickerAvailable = true, .meshView = true, .canSwitchView = true};
@@ -458,8 +669,7 @@ bool checkMeshControls() {
             return false;
         }
     }
-    for (const auto button : {ViewerButton::SwitchView, ViewerButton::Move, ViewerButton::ZoomIn,
-                              ViewerButton::RotateY, ViewerButton::Reset}) {
+    for (const auto button : {ViewerButton::SwitchView, ViewerButton::Move, ViewerButton::Reset}) {
         if (!hud.shows(button) || !viewerWristShows(hud, button)) {
             return false;
         }
@@ -506,8 +716,24 @@ int main() {
         std::cerr << "Wrist menu pose, hits or pinch capture failed\n";
         return 1;
     }
+    if (!checkRoomPlacementCapture()) {
+        std::cerr << "Table selection or wrist confirmation capture failed\n";
+        return 1;
+    }
     if (!checkMiddlePinchShortcuts()) {
         std::cerr << "Middle-finger pinch routing or capture failed\n";
+        return 1;
+    }
+    if (!checkLittlePinchShortcuts()) {
+        std::cerr << "Little-finger pinch routing or capture failed\n";
+        return 1;
+    }
+    if (!checkPassthroughPinchShortcut()) {
+        std::cerr << "Passthrough pinch routing or capture failed\n";
+        return 1;
+    }
+    if (!checkQuitHud()) {
+        std::cerr << "Quit main HUD visibility or capture failed\n";
         return 1;
     }
     if (!checkMeshControls() || !checkMoveAndBodyRotation(true) || !checkBimanualSceneGrab(true)) {

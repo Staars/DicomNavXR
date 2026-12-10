@@ -1,7 +1,7 @@
 #version 450
 
 layout(set = 0, binding = 0) uniform isampler3D phantom;
-layout(set = 0, binding = 1) uniform isampler3D brickMaxima;
+layout(set = 0, binding = 1) uniform isampler3D brickSummaries; // Signed maximum, bounded vessel preset mask.
 layout(std140, set = 0, binding = 2) uniform VolumeUniform {
     mat4 tableFromVolume;
     vec4 minimum;
@@ -20,6 +20,7 @@ layout(constant_id = 2) const bool useClipping = false;
 layout(constant_id = 3) const bool useTable = false;
 layout(constant_id = 5) const bool vesselsOnly = false;
 layout(constant_id = 6) const bool shadedVessels = false;
+layout(constant_id = 7) const bool vesselBrickSkipping = true;
 
 layout(push_constant) uniform VolumeDraw {
     mat4 clipFromModel;
@@ -267,6 +268,7 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
     RayResult result = RayResult(volume.displayLimits.x - 1, 0.0, vec4(0), vesselAmbient);
     ivec4 window = vesselsOnly ? volume.vesselPresets[draw.vesselPreset] : ivec4(volume.displayLimits.yz, 0, 0);
     float rayLengthMm = useTransfer ? length(eyeMetres - exitMetres) * 1000.0 : 0.0;
+    int vesselBit = 1 << draw.vesselPreset;
     if (segmentNear > rayFar) {
         ivec3 brick = cellJustBelow(ray, segmentNear, brickEdge, dimensions);
         while (segmentNear > rayFar) {
@@ -274,9 +276,12 @@ vec4 rayColor(ivec3 dimensions, out float depth) {
             float crossing = lastCrossing(crossings);
             float segmentFar = max(crossing, rayFar);
             if (segmentNear > segmentFar) {
-                int upperSample = texelFetch(brickMaxima, brick, 0).r;
+                ivec2 summary = texelFetch(brickSummaries, brick, 0).rg;
+                int upperSample = summary.x;
                 int threshold = useTransfer ? window.x - 1 : result.maximumSample;
-                if (upperSample > threshold) {
+                bool scan = vesselsOnly && !shadedVessels && vesselBrickSkipping ?
+                    (summary.y & vesselBit) != 0 : upperSample > threshold;
+                if (scan) {
                     scanBrick(ray, dimensions, segmentNear, segmentFar, upperSample, window, rayLengthMm, result);
                     if (useTransfer && result.premultiplied.a >= opaqueEnough) {
                         break;

@@ -73,6 +73,93 @@ void printTiming(const char* name, std::vector<double>& times) {
               << ' ' << name << "_max_ms=" << times.back();
 }
 
+constexpr dicomnav::Extent3u vesselFixtureDimensions{384, 320, 448};
+constexpr std::size_t benchmarkVesselPreset = 3;
+
+dicomnav::DicomVolume syntheticVesselVolume() {
+    const auto [width, height, depth] = vesselFixtureDimensions;
+    const dicomnav::DicomSeriesGeometry geometry{vesselFixtureDimensions, {1, 1, 1}, {0, 0, 0},
+                                                  {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    dicomnav::DicomVolume volume{geometry, std::vector<int16_t>(std::size_t{width} * height * depth, -1000)};
+    const auto square = [](int coordinate) { return coordinate * coordinate; };
+    for (uint32_t slice = 0; slice < depth; ++slice) {
+        const int z = static_cast<int>(slice) - static_cast<int>(depth / 2);
+        for (uint32_t row = 0; row < height; ++row) {
+            const int y = static_cast<int>(row) - static_cast<int>(height / 2);
+            const int crossSection = square(5 * y) + square(3 * z);
+            const bool denseRegion = square(4 * (std::abs(y) - 62)) + square(z) < square(164);
+            for (uint32_t column = 0; column < width; ++column) {
+                const int x = static_cast<int>(column) - static_cast<int>(width / 2);
+                if (square(4 * x) + crossSection >= square(660)) {
+                    continue;
+                }
+                int16_t hu = 40;
+                // Interleave below-window tissue and above-window inclusions within bricks.
+                if (denseRegion && std::abs(x) < 144 && (column + 2 * row + slice) % 7 == 0) {
+                    hu = 1400;
+                }
+                // The tubes cross some inclusion bricks and run through their neighbors.
+                const bool trunk = std::abs(z) < 170 && square(x) + square(y) < square(12);
+                const bool branch = std::abs(z) < 120 && square(x + z / 3) + square(y - z / 2) < square(8);
+                const bool side = std::abs(x) < 105 && square(y - 38) + square(z + x) < square(7);
+                if (trunk || branch || side) {
+                    hu = 350;
+                }
+                volume.hu[(std::size_t{slice} * height + row) * width + column] = hu;
+            }
+        }
+    }
+    return volume;
+}
+
+enum class StereoSubmission { PerEye, Batched };
+
+struct PairTiming {
+    std::array<double, eyeCount> eyeGpuMs{};
+    std::optional<double> frameGpuMs;
+    DrawCpuTiming cpu{};
+    double wallMs = 0;
+};
+
+struct PairSamples {
+    explicit PairSamples(uint32_t capacity) {
+        for (auto* values : {&leftGpu, &rightGpu, &stereoGpuSum, &stereoGpuFrame, &cpuRecord,
+                            &cpuSubmitWait, &cpuFenceWait, &wall}) {
+            values->reserve(capacity);
+        }
+    }
+
+    void add(const PairTiming& timing) {
+        leftGpu.push_back(timing.eyeGpuMs[0]);
+        rightGpu.push_back(timing.eyeGpuMs[1]);
+        stereoGpuSum.push_back(timing.eyeGpuMs[0] + timing.eyeGpuMs[1]);
+        if (timing.frameGpuMs) {
+            stereoGpuFrame.push_back(*timing.frameGpuMs);
+        }
+        cpuRecord.push_back(timing.cpu.recordMs);
+        cpuSubmitWait.push_back(timing.cpu.submitWaitMs);
+        cpuFenceWait.push_back(timing.cpu.fenceWaitMs);
+        wall.push_back(timing.wallMs);
+    }
+
+    void print(bool includeCpu) {
+        printTiming("left_gpu", leftGpu);
+        printTiming("right_gpu", rightGpu);
+        printTiming("stereo_gpu_sum", stereoGpuSum);
+        printTiming("stereo_wall", wall);
+        if (!stereoGpuFrame.empty()) {
+            printTiming("stereo_gpu_frame", stereoGpuFrame);
+        }
+        if (includeCpu) {
+            printTiming("stereo_cpu_record", cpuRecord);
+            printTiming("stereo_cpu_submit_wait", cpuSubmitWait);
+            printTiming("stereo_cpu_fence_wait", cpuFenceWait);
+        }
+    }
+
+    std::vector<double> leftGpu, rightGpu, stereoGpuSum, stereoGpuFrame, cpuRecord, cpuSubmitWait, cpuFenceWait, wall;
+};
+
 }  // namespace
 
 class OffscreenCtBenchmark {
@@ -86,6 +173,7 @@ public:
             return;
         }
         renderer_.destroyEyeTargets();
+        vkDestroyPipeline(device, alternateVesselPipeline_, nullptr);
         for (const auto& target : colors_) {
             vkDestroyImage(device, target.image, nullptr);
             vkFreeMemory(device, target.memory, nullptr);
@@ -156,28 +244,92 @@ public:
         for (uint32_t i = 0; i < warmupPairs; ++i) {
             drawPair();
         }
-        std::vector<double> left, right, stereo, wall;
-        for (auto* times : {&left, &right, &stereo, &wall}) {
-            times->reserve(samples);
-        }
+        PairSamples measurements(samples);
         for (uint32_t i = 0; i < samples; ++i) {
-            const auto start = Clock::now();
-            const auto [leftMs, rightMs] = drawPair();
-            wall.push_back(millisecondsSince(start));
-            left.push_back(leftMs);
-            right.push_back(rightMs);
-            stereo.push_back(leftMs + rightMs);
+            measurements.add(drawPair());
         }
         const auto leftImage = readback(0);
         const auto rightImage = readback(1);
         std::cout << "mode=" << name << " stereo_samples=" << samples;
-        printTiming("left_gpu", left);
-        printTiming("right_gpu", right);
-        printTiming("stereo_gpu_sum", stereo);
-        printTiming("stereo_wall", wall);
+        measurements.print(false);
         printReadback("left", leftImage);
         printReadback("right", rightImage);
         std::cout << std::endl;
+    }
+
+    void runBoundedVessels(uint32_t samples) {
+        alternateVesselPipeline_ = renderer_.createGraphicsPipeline(
+            readShader_, renderer_.volumePipelineLayout_, VulkanRenderer::PipelineKind::Vessels, false);
+        renderer_.volumeHudVisible_ = false;
+        renderer_.viewerVesselPreset_ = benchmarkVesselPreset;
+        const auto preset = renderer_.viewerVesselPresets[benchmarkVesselPreset];
+        std::cout << "running=bounded_vessels preset=" << benchmarkVesselPreset
+                  << " low_hu=" << preset.lowHu << " high_hu=" << preset.highHu
+                  << " measurement_order=rotating" << std::endl;
+
+        struct Condition {
+            const char* name;
+            StereoSubmission submission;
+            bool interval;
+            PairSamples measurements;
+        };
+        std::array conditions{
+            Condition{"per_eye_max_only", StereoSubmission::PerEye, false, PairSamples(samples)},
+            Condition{"per_eye_interval", StereoSubmission::PerEye, true, PairSamples(samples)},
+            Condition{"batched_max_only", StereoSubmission::Batched, false, PairSamples(samples)},
+            Condition{"batched_interval", StereoSubmission::Batched, true, PairSamples(samples)},
+        };
+        const auto drawConditions = [&](uint32_t iterations, bool measure) {
+            for (uint32_t i = 0; i < iterations; ++i) {
+                for (std::size_t offset = 0; offset < conditions.size(); ++offset) {
+                    auto& condition = conditions[(i + offset) % conditions.size()];
+                    selectVesselPipeline(condition.interval);
+                    const auto timing = drawPair(condition.submission);
+                    if (measure) {
+                        condition.measurements.add(timing);
+                    }
+                }
+            }
+        };
+        drawConditions(warmupPairs, false);
+        drawConditions(samples, true);
+
+        std::optional<std::array<Readback, eyeCount>> reference;
+        for (auto& condition : conditions) {
+            selectVesselPipeline(condition.interval);
+            drawPair(condition.submission);
+            const std::array images{readback(0), readback(1)};
+            if (!reference) {
+                requireVesselPixels(images);
+                if (images[0].hash == images[1].hash) {
+                    throw std::runtime_error("The bounded vessel fixture must show distinct stereo views");
+                }
+                reference = images;
+            } else {
+                requireSameImages(*reference, images);
+            }
+            std::cout << "mode=" << condition.name << " stereo_samples=" << samples
+                      << " submissions_per_pair=" << (condition.submission == StereoSubmission::Batched ? 1 : 2);
+            condition.measurements.print(true);
+            printReadback("left", images[0]);
+            printReadback("right", images[1]);
+            std::cout << std::endl;
+        }
+
+        for (std::size_t index = 1; index < renderer_.viewerVesselPresets.size(); ++index) {
+            if (index == benchmarkVesselPreset || renderer_.viewerVesselPresets[index].shaded) {
+                continue;
+            }
+            renderer_.viewerVesselPreset_ = index;
+            selectVesselPipeline(false);
+            drawPair(StereoSubmission::Batched);
+            const std::array maxOnly{readback(0), readback(1)};
+            requireVesselPixels(maxOnly);
+            selectVesselPipeline(true);
+            drawPair(StereoSubmission::Batched);
+            requireSameImages(maxOnly, {readback(0), readback(1)});
+        }
+        std::cout << "bounded_vessel_readback=passed presets=3 eyes=2\n";
     }
 
     void verifyViewerTable() {
@@ -312,7 +464,30 @@ private:
     struct Readback {
         uint64_t hash;
         std::array<uint8_t, 4> center;
+        bool hasVesselPixel;
     };
+
+    static void requireVesselPixels(const std::array<Readback, eyeCount>& images) {
+        if (!std::ranges::all_of(images, &Readback::hasVesselPixel)) {
+            throw std::runtime_error("The bounded vessel fixture must show warm vessel pixels in both eyes");
+        }
+    }
+
+    static void requireSameImages(const std::array<Readback, eyeCount>& reference,
+                                  const std::array<Readback, eyeCount>& actual) {
+        for (std::size_t i = 0; i < eyeCount; ++i) {
+            if (actual[i].hash != reference[i].hash) {
+                throw std::runtime_error("Bounded vessel rendering changed for eye " + std::to_string(i));
+            }
+        }
+    }
+
+    void selectVesselPipeline(bool interval) {
+        if (interval != vesselIntervalActive_) {
+            std::swap(renderer_.vesselPipeline_, alternateVesselPipeline_);
+            vesselIntervalActive_ = interval;
+        }
+    }
 
     Readback drawTableView(std::size_t eye, float height, float offset) {
         constexpr float halfTurn = 0.707106781f;
@@ -425,18 +600,20 @@ private:
         checkVk(vkBindBufferMemory(device, readback_, readbackMemory_, 0), "vkBindBufferMemory (offscreen readback)");
     }
 
-    std::array<double, eyeCount> drawPair() {
+    PairTiming drawPair(StereoSubmission submission = StereoSubmission::PerEye) {
+        const auto start = Clock::now();
         constexpr XrPosef fixedHead{.orientation = {0, 0, 0, 1}, .position = {-0.41f, 0.06f, 0}};
         constexpr float centerDistanceMetres = 1.45f;
         constexpr float halfFovRadians = 0.65f;
         const XrPosef head = viewerHead_.value_or(fixedHead);
         const auto headOrientation = localFromHead(head).matrix;
         const float halfFovTangent = std::tan(halfFovRadians);
-        std::array<double, eyeCount> timings{};
-        for (std::size_t i = 0; i < timings.size(); ++i) {
+        std::array<XrView, eyeCount> views{};
+        for (std::size_t i = 0; i < views.size(); ++i) {
             const float offsetMetres = i == 0 ? -0.032f : 0.032f;
             const float shift = viewerHead_ ? 0.0f : offsetMetres / centerDistanceMetres;
-            XrView view{
+            auto& view = views[i];
+            view = {
                 .type = XR_TYPE_VIEW,
                 .pose = head,
                 .fov = {std::atan(-halfFovTangent - shift), std::atan(halfFovTangent - shift),
@@ -445,13 +622,32 @@ private:
             view.pose.position.x += headOrientation[0] * offsetMetres;
             view.pose.position.y += headOrientation[1] * offsetMetres;
             view.pose.position.z += headOrientation[2] * offsetMetres;
-            const auto elapsed = renderer_.draw(i, 0, view, head, viewerHead_.has_value());
+        }
+        const auto requirePositive = [](const std::optional<double>& elapsed) {
             if (!elapsed || !std::isfinite(*elapsed) || *elapsed <= 0) {
                 throw std::runtime_error("Vulkan renderer did not return a positive GPU timing");
             }
-            timings[i] = *elapsed;
+            return *elapsed;
+        };
+        PairTiming timing;
+        const bool passthrough = viewerHead_.has_value();
+        if (submission == StereoSubmission::Batched) {
+            const auto elapsed = renderer_.drawStereo({}, views, head, passthrough, &timing.cpu);
+            for (std::size_t i = 0; i < views.size(); ++i) {
+                timing.eyeGpuMs[i] = requirePositive(elapsed.eyeGpuMs[i]);
+            }
+            timing.frameGpuMs = requirePositive(elapsed.frameGpuMs);
+        } else {
+            for (std::size_t i = 0; i < views.size(); ++i) {
+                DrawCpuTiming cpu{};
+                timing.eyeGpuMs[i] = requirePositive(renderer_.draw(i, 0, views[i], head, passthrough, &cpu));
+                timing.cpu.recordMs += cpu.recordMs;
+                timing.cpu.submitWaitMs += cpu.submitWaitMs;
+                timing.cpu.fenceWaitMs += cpu.fenceWaitMs;
+            }
         }
-        return timings;
+        timing.wallMs = millisecondsSince(start);
+        return timing;
     }
 
     VkDeviceSize imageBytes() const {
@@ -496,6 +692,13 @@ private:
         for (const auto byte : std::span(pixels, bytes)) {
             output.hash = (output.hash ^ byte) * 1099511628211ULL;
         }
+        for (VkDeviceSize offset = 0; offset < bytes; offset += 4) {
+            const auto* rgba = pixels + offset;
+            if (rgba[0] > rgba[1] && rgba[1] > rgba[2] && rgba[3] != 0) {
+                output.hasVesselPixel = true;
+                break;
+            }
+        }
         const auto centerPixel = (std::size_t{extent_.height / 2} * extent_.width + extent_.width / 2) * 4;
         std::copy_n(pixels + centerPixel, output.center.size(), output.center.begin());
         vkUnmapMemory(renderer_.device_, readbackMemory_);
@@ -513,11 +716,37 @@ private:
     VkExtent2D extent_;
     std::optional<XrPosef> viewerHead_;
     std::array<ColorTarget, eyeCount> colors_{};
+    VkPipeline alternateVesselPipeline_ = VK_NULL_HANDLE;
+    bool vesselIntervalActive_ = true;
     VkBuffer readback_ = VK_NULL_HANDLE;
     VkDeviceMemory readbackMemory_ = VK_NULL_HANDLE;
 };
 
 int benchmarkMain(int argc, char** argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "--benchmark-bounded-vessels") {
+        if (argc < 3 || argc == 4 || argc > 6) {
+            std::cerr << "Usage: ct_offscreen --benchmark-bounded-vessels <shader-dir> [width height [samples]]\n";
+            return 2;
+        }
+        const VkExtent2D extent = argc >= 5 ? VkExtent2D{positiveInteger(argv[3]), positiveInteger(argv[4])}
+                                            : VkExtent2D{1680, 1760};
+        const uint32_t samples = argc == 6 ? positiveInteger(argv[5]) : 60;
+        const auto [width, height, depth] = vesselFixtureDimensions;
+        std::cout << std::fixed << std::setprecision(3)
+                  << "fixture=synthetic_vessels dicom_dimensions=" << width << 'x' << height << 'x' << depth
+                  << " spacing_mm=1,1,1"
+                  << " eye_extent=" << extent.width << 'x' << extent.height << " color=R8G8B8A8_SRGB"
+                  << " camera_profile=viewer-close warmup_stereo_pairs_per_mode=" << warmupPairs << '\n';
+        OffscreenCtBenchmark benchmark(argv[2], extent);
+        benchmark.initialize(SceneMode::DicomViewer, {.transfer = true});
+        {
+            const auto volume = syntheticVesselVolume();
+            benchmark.upload(volume, sampleTissueBounds(volume));
+        }
+        benchmark.setCloseViewerPose();
+        benchmark.runBoundedVessels(samples);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--verify-viewer-table") {
         OffscreenCtBenchmark benchmark(argv[2], {256, 256});
         benchmark.initialize(SceneMode::DicomViewer, {.transfer = true});
@@ -534,7 +763,8 @@ int benchmarkMain(int argc, char** argv) {
         std::cerr << "Usage: ct_offscreen <synthetic-dicom-dir> <shader-dir>"
                      " [width height [samples [volume_factor=1|2|4|8|16 [viewer-close]]]]\n"
                      "       ct_offscreen --verify-viewer-table <shader-dir>\n"
-                     "       ct_offscreen --verify-shaded-vessels <shader-dir>\n";
+                     "       ct_offscreen --verify-shaded-vessels <shader-dir>\n"
+                     "       ct_offscreen --benchmark-bounded-vessels <shader-dir> [width height [samples]]\n";
         return 2;
     }
     const VkExtent2D extent = argc >= 5 ? VkExtent2D{positiveInteger(argv[3]), positiveInteger(argv[4])}

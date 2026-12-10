@@ -6,6 +6,7 @@
 #include "transform.hpp"
 #include "viewer_direction.hpp"
 #include "viewer_hands.hpp"
+#include "viewer_room_table.hpp"
 #include "viewer_table.hpp"
 #include "viewer_voi.hpp"
 #include "xr_checks.hpp"
@@ -26,10 +27,28 @@ namespace dicomnav::xr {
 
 inline constexpr std::size_t eyeCount = 2;
 
+struct DrawCpuTiming {
+    double recordMs = 0;
+    double submitWaitMs = 0;
+    double fenceWaitMs = 0;
+};
+
+struct StereoDrawTiming {
+    std::array<std::optional<double>, eyeCount> eyeGpuMs;
+    // Both eyes share a queue and their GPU work can overlap.
+    std::optional<double> frameGpuMs;
+};
+
 enum class DicomImportStatus;
 enum class SceneMode { DicomViewer, DicomDisabled, StereoTest, OffscreenBenchmark };
 enum class ViewerMode { Volume, Mesh };
 enum class MeshViewStatus { Empty, Active, Invalid, UploadFailed, StorageFailed };
+enum class RoomTableRequest { None, Start, Stop };
+
+struct ViewerHandRequests {
+    bool openPicker = false;
+    bool togglePassthrough = false;
+};
 
 struct VolumeRenderOptions {
     bool transfer = false;
@@ -55,7 +74,7 @@ public:
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt,
                         const std::function<void()>& commit = {},
-                        const MeshInspectionGeometry* pairedMesh = nullptr);
+                        const MeshInspectionGeometry* pairedMesh = nullptr, bool roomPhantom = false);
     bool hasVolume() const { return static_cast<bool>(volume_); }
     bool hasMesh() const { return static_cast<bool>(mesh_); }
     bool hasLinkedMesh() const { return hasPair(); }
@@ -72,17 +91,24 @@ public:
     bool locateViewerTable(const XrPosef& headInLocalSpace);
     void adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input, ViewerControllerInputs controllers,
                           bool cycleVessels, bool resetPlacement, std::chrono::duration<float> framePeriod);
-    bool adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands, bool pickerAvailable,
-                           std::chrono::nanoseconds displayTime);
+    ViewerHandRequests adjustViewerHands(const XrPosef& headInLocalSpace, const ViewerHandInputs& hands,
+                                         bool pickerAvailable, std::chrono::nanoseconds displayTime);
     void setViewerHandControls(bool enabled) { viewerHandControls_ = enabled; }
     void cancelViewerInteraction();
     void changeViewerLocalSpace(std::optional<XrPosef> localInPreviousSpace);
     void updateViewerPresentation(const std::array<XrView, eyeCount>& viewsInLocalSpace,
                                   const XrPosef& headInLocalSpace);
+    bool roomTableEligible() const;
+    void setRoomTables(RoomTableStatus status, std::span<const RoomTable> tables);
+    RoomTableRequest takeRoomTableRequest() { return std::exchange(roomTableRequest_, RoomTableRequest::None); }
+    bool takeViewerQuitRequest() { return std::exchange(viewerQuitRequested_, false); }
     void createEye(std::size_t eye, VkExtent2D extent,
                    const std::vector<XrSwapchainImageVulkan2KHR>& images);
     std::optional<double> draw(std::size_t eye, uint32_t imageIndex, const XrView& viewInLocalSpace,
-                               const XrPosef& headInLocalSpace, bool passthrough);
+                               const XrPosef& headInLocalSpace, bool passthrough, DrawCpuTiming* cpuTiming = nullptr);
+    StereoDrawTiming drawStereo(const std::array<uint32_t, eyeCount>& imageIndices,
+                                const std::array<XrView, eyeCount>& viewsInLocalSpace,
+                                const XrPosef& headInLocalSpace, bool passthrough, DrawCpuTiming* cpuTiming = nullptr);
     void destroyEyeTargets() noexcept;
 
 private:
@@ -122,6 +148,24 @@ private:
         std::optional<Transform<LocalSpace, TableSpace>> localFromTable;
         ViewerRotation rotation = viewerDefaultRotation;
         float zoom = viewerDefaultZoom;
+        bool placedOnPhysicalTable = false;
+    };
+
+    struct RoomTableSelection {
+        std::size_t id;
+        std::array<RoomTablePreview, 2> orientations;
+        bool reversed = false;
+        bool confirmed = false;
+    };
+
+    struct RoomTableVisual {
+        RoomTable table;
+        RoomTablePreview preview;
+    };
+
+    enum class RoomFeedback {
+        Loading, Permission, PermissionDenied, NoRoom, RoomUnclear, NoTables, Failed,
+        AimAtTable, PickTable, Confirm, Overhang, TrackingLost, Passthrough, Count
     };
 
     struct Volume : ViewerModel {
@@ -132,13 +176,16 @@ private:
 
         VkDevice device;
         VolumeTexture voxels;
-        VolumeTexture brickMaxima;
+        VolumeTexture bricks;
         VkBuffer uniformBuffer = VK_NULL_HANDLE;
         VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
         std::string gridLabel;
         std::optional<ViewerVoi> voi;
         std::vector<std::array<float, 3>> envelopeVertices;
         std::optional<HybridEnvelopeSurface> envelopeSurface;
+        std::optional<RoomTableFootprint> roomFootprint;
+        float roomSupportY = 0.0f;
+        bool roomPhantom = false;
     };
 
     struct VesselPreset {
@@ -187,6 +234,9 @@ private:
         std::array<std::array<Range, viewerVesselPresets.size()>, 2> vesselLabels;
         std::array<Range, viewerVesselPresets.size()> wristVesselLabels;
         std::array<Range, 16> zoomLabels;
+        std::array<Range, static_cast<std::size_t>(RoomFeedback::Count)> roomStatus;
+        std::array<Range, 3> roomOutlines;
+        Range roomHeadMarker;
         Range handStatus;
         Range aimPoint;
     };
@@ -222,6 +272,11 @@ private:
     bool hasPair() const { return volume_ && mesh_ && mesh_->volumeFromMesh; }
     bool viewerHudVisible() const { return showingMesh() ? meshHudVisible_ : volumeHudVisible_; }
     bool applyViewerButton(ViewerButton button, const Transform<LocalSpace, HeadSpace>& head);
+    void leaveRoomTable(bool keepPlacement = false);
+    void refreshRoomTable();
+    void showRoomTable(const RoomTable& table, RoomTablePreview preview);
+    std::optional<RoomFeedback> roomFeedback() const;
+    void drawRoomTable(const Geometry& geometry, const Transform<ClipSpace, LocalSpace>& clipFromLocal);
 
     void selectGraphicsQueue(const VkPhysicalDeviceProperties& deviceProperties);
     void createCommandResources();
@@ -230,7 +285,7 @@ private:
     void createRenderPass();
     void createPipeline(const ShaderReader& readShader);
     VkPipeline createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,
-                                      PipelineKind kind);
+                                      PipelineKind kind, bool vesselBrickSkipping = true);
     std::unique_ptr<Geometry> createGeometry(const Volume* volume, DicomImportStatus status,
                                              int progressPercent = -1, std::optional<MeshViewStatus> meshStatus = {});
     std::unique_ptr<Mesh> prepareMesh(const MeshInspectionGeometry& source);
@@ -241,15 +296,23 @@ private:
     void createVolumeTexture(Volume& volume, VkExtent3D extent, VkDeviceSize maxResourceSize,
                              bool bricks);
     void uploadVolume(Volume& volume, dicomnav::Extent3u dimensions,
-                      std::span<const int16_t> voxels,
+                      std::span<const int16_t> voxels, const VolumeUniform& uniform,
                       const std::function<void(int)>& reportProgress);
     void createVolumeDescriptors();
-    void createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform);
+    VolumeUniform createVolumeUniform(Volume& volume, dicomnav::DicomHuTransform huTransform);
     void writeVolumeDescriptors(const Volume& volume);
     void updateViewerModelPose(ViewerModel& model, const ViewerPlacement& placement) const;
     void resetViewerPlacement(const Transform<LocalSpace, HeadSpace>& head);
+    struct DrawView {
+        std::size_t eye;
+        uint32_t imageIndex;
+        const XrView& viewInLocalSpace;
+    };
+    StereoDrawTiming drawViews(std::span<const DrawView> views, const XrPosef& headInLocalSpace,
+                               bool passthrough, DrawCpuTiming* cpuTiming);
+    void recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough, uint32_t firstQuery);
     void beginCommands();
-    void submitCommands();
+    void submitCommands(DrawCpuTiming* cpuTiming = nullptr);
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect,
                                 VkImageViewType type = VK_IMAGE_VIEW_TYPE_2D) const;
     uint32_t memoryType(uint32_t compatible, VkMemoryPropertyFlags required) const;
@@ -285,6 +348,13 @@ private:
     MeshViewStatus meshViewStatus_ = MeshViewStatus::Empty;
     ViewerPlacement volumePlacement_;
     ViewerPlacement meshPlacement_;
+    RoomTableStatus roomTableStatus_ = RoomTableStatus::Unsupported;
+    RoomTableRequest roomTableRequest_ = RoomTableRequest::None;
+    bool viewerQuitRequested_ = false;
+    std::vector<RoomTable> roomTables_;
+    std::optional<ViewerPlacement> placementBeforeRoom_;
+    std::optional<RoomTableSelection> roomTableSelection_;
+    std::optional<RoomTableVisual> roomTableVisual_;
     VkSampler volumeSampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout volumeSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool volumeDescriptorPool_ = VK_NULL_HANDLE;

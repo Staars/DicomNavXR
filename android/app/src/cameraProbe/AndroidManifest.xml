@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="horizonos.permission.HEADSET_CAMERA" />
+    <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" tools:node="remove" />
+    <uses-permission android:name="com.oculus.permission.USE_SCENE" tools:node="remove" />
     <uses-feature android:name="horizonos.feature.HEADSET_CAMERA" android:required="false" />
 
     <application>

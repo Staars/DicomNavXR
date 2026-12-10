@@ -191,7 +191,7 @@ hybrid mesh. Reset and import restore the shell and startup mode. An index
 of closed shell triangles determines the distance of the head center
 from the surface and whether it is inside, in volume coordinates. Both
 eyes receive the same visibility factor for each frame. The shell reaches
-its normal opacity at a viewing distance of 16 cm, fades steadily toward
+its normal opacity at a viewing distance of 24 cm, fades steadily toward
 the surface and is fully hidden inside. For a cropped hybrid view the
 body shell remains the reference, even if it extends beyond the CT crop.
 Inside the volume or VOI box, the volume ray starts at the near plane and
@@ -209,6 +209,33 @@ The viewer defaults to front-to-back transfer rendering. MIP is available
 as a launch option. The clipping plane is specified in millimeters relative
 to the volume center and follows the local slice normal. See the [Android
 guide](../android/README.md) for launch options and test steps.
+
+### Place on Table
+
+The viewer can place a local CT on a tabletop from Quest's saved Scene
+Model. Passthrough and hand tracking provide the view and selection input.
+The viewer requests `com.oculus.permission.USE_SCENE` when the user opens
+table placement. OpenXR Scene queries system-managed anchors from local
+storage. When one tracked floor boundary contains the head position, the
+viewer looks for tables in that room. If the room or floor is missing,
+unusable or ambiguous, the viewer queries locally saved bounded 2D scene
+anchors. Candidates must be tracked and have the `TABLE` semantic label.
+[Meta Scene API](https://developers.meta.com/vr/documentation/native/android/mobile-scene-api-ref/) · [Meta spatial data permission](https://developers.meta.com/vr/documentation/native/native-spatial-data-perm/) · [Khronos Scene extension](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XR_FB_scene.html)
+
+The viewer locates the tabletop in OpenXR LOCAL space at the predicted
+display time. The preview centers the footprint over the tabletop and
+aligns its head-to-foot direction with the long axis. The overhang
+indication compares the scaled footprint with the tabletop bounds. The user
+aims at and selects the table, can reverse the orientation, and explicitly
+confirms. For ordinary local CT, confirmation applies a single rigid pose
+in XR meters and ends Scene tracking. The regular manual controls resume
+at the new pose, preserving the previous zoom and the original grid in
+DICOM LPS millimeters.
+
+The staged trial enables a tabletop-tracked model only for a verified
+synthetic hybrid fixture. Its preview shows the phantom, and the confirmed
+model follows the tracked tabletop pose. The view hides the model when
+that pose is unavailable. [Placement controls](HAND_CONTROLS.md#place-on-table)
 
 ### Upright VOI placement and shaded HU preset
 

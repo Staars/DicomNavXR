@@ -24,7 +24,8 @@ inline constexpr float viewerGrabThreshold = 0.65f;
 inline constexpr float viewerReleaseThreshold = 0.45f;
 
 enum class ViewerButton : std::size_t {
-    Reset, VoiOnly, Skin, Vessels, Move, ZoomOut, ZoomIn, Hide, RotateX, RotateY, RotateZ, Picker, OpenHud, SwitchView
+    Reset, VoiOnly, Skin, Vessels, Move, Hide, Picker, OpenHud, SwitchView,
+    PlaceOnTable, ReverseOnTable, ConfirmOnTable, ManualPlacement, Quit
 };
 
 struct ViewerButtonBounds {
@@ -40,16 +41,17 @@ inline constexpr std::array viewerButtons{
     ViewerButtonBounds{ 0.246f, 0.288f, 0.132f, 0.060f},
     ViewerButtonBounds{ 0.000f, 0.328f, 0.051f, 0.003f},
     ViewerButtonBounds{-0.290f, 0.200f, -0.014f, -0.086f},
-    ViewerButtonBounds{-0.127f, 0.098f, -0.014f, -0.086f},
-    ViewerButtonBounds{ 0.127f, 0.098f, -0.014f, -0.086f},
     ViewerButtonBounds{ 0.290f, 0.200f, -0.014f, -0.086f},
-    ViewerButtonBounds{-0.262f, 0.220f, -0.100f, -0.172f},
-    ViewerButtonBounds{ 0.000f, 0.220f, -0.100f, -0.172f},
-    ViewerButtonBounds{ 0.262f, 0.220f, -0.100f, -0.172f},
     ViewerButtonBounds{ 0.000f, 0.330f, -0.186f, -0.258f},
     ViewerButtonBounds{ 0.325f, 0.208f, 0.080f, 0.008f},
     ViewerButtonBounds{ 0.315f, 0.220f, -0.186f, -0.258f},
+    ViewerButtonBounds{},
+    ViewerButtonBounds{},
+    ViewerButtonBounds{},
+    ViewerButtonBounds{},
+    ViewerButtonBounds{-0.315f, 0.180f, -0.186f, -0.258f},
 };
+static_assert(viewerButtons.size() == static_cast<std::size_t>(ViewerButton::Quit) + 1);
 inline constexpr float viewerButtonsZ = -0.8f;
 
 struct ViewerButtonHit {
@@ -67,22 +69,37 @@ struct ViewerHud {
     bool menuHandleVisible = false;
     bool meshView = false;
     bool canSwitchView = false;
+    bool canPlaceOnTable = false;
+    bool choosingTable = false;
+    bool canConfirmTable = false;
+    bool attachedToTable = false;
 
     bool shows(ViewerButton button) const {
+        if (choosingTable && button != ViewerButton::Quit) {
+            return false;
+        }
         if (!visible) {
             return hands && menuHandleVisible && button == ViewerButton::OpenHud;
         }
         switch (button) {
+            case ViewerButton::Quit: return true;
             case ViewerButton::OpenHud: return false;
             case ViewerButton::Picker: return hands && pickerAvailable && !meshView;
             case ViewerButton::SwitchView: return canSwitchView;
             case ViewerButton::Hide: return hands && volumePlaced;
-            case ViewerButton::Reset: return volumePlaced;
-            case ViewerButton::VoiOnly: return volumePlaced && voiAvailable && !meshView;
+            case ViewerButton::Reset: return volumePlaced && !choosingTable && !attachedToTable;
+            case ViewerButton::VoiOnly: return volumePlaced && voiAvailable && !meshView &&
+                                               !choosingTable && !attachedToTable;
             case ViewerButton::Skin: return volumePlaced && skinAvailable && !meshView;
             case ViewerButton::Vessels: return hands && volumePlaced && !meshView;
-            default: return hands && volumePlaced;
+            case ViewerButton::Move: return hands && volumePlaced && !choosingTable && !attachedToTable;
+            case ViewerButton::PlaceOnTable:
+            case ViewerButton::ReverseOnTable:
+            case ViewerButton::ConfirmOnTable:
+            case ViewerButton::ManualPlacement:
+                return false;  // Wrist menu only.
         }
+        return false;
     }
 };
 
