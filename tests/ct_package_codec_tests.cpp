@@ -6,7 +6,8 @@
 
 namespace {
 
-bool check_package(const std::filesystem::path& path, dicomnav::DicomHuTransform transform) {
+bool check_package(const std::filesystem::path& path, dicomnav::CtPackageFilter filter,
+                   dicomnav::DicomHuTransform transform) {
     const dicomnav::DicomSeriesGeometry source{
         {9, 11, 6}, {0.5, 0.75, 2.0}, {30.0, -80.0, 12.5},
         {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
@@ -22,7 +23,7 @@ bool check_package(const std::filesystem::path& path, dicomnav::DicomHuTransform
         .vertices = {source.voxel_center_mm(0, 0, 0), source.voxel_center_mm(8, 0, 0),
                      source.voxel_center_mm(0, 10, 0), source.voxel_center_mm(0, 0, 5)},
         .triangles = {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}}};
-    dicomnav::write_ct_package(path, source, crop, 2, hu, envelope, transform);
+    dicomnav::write_ct_package(path, source, crop, 2, filter, hu, envelope, transform);
     std::size_t read_bytes{};
     const auto packet = dicomnav::read_ct_package(path, [&](auto read, auto total) {
         if (read > read_bytes && read <= total && total == hu.size() * sizeof(std::int16_t)) {
@@ -32,7 +33,7 @@ bool check_package(const std::filesystem::path& path, dicomnav::DicomHuTransform
     const auto& g = packet.volume.geometry;
     const auto reduced_center = g.first_voxel_center;
     const auto& received = packet.envelope;
-    if (packet.volume.hu != hu || packet.volume.hu_transform != transform ||
+    if (packet.volume.hu != hu || packet.volume.hu_transform != transform || packet.filter != filter ||
         read_bytes != hu.size() * sizeof(std::int16_t) || packet.reduction_factor != 2 ||
         g.dimensions.x != 3 || g.dimensions.y != 4 || g.dimensions.z != 3 ||
         std::abs(reduced_center.x - 28.21875) > 1e-12 ||
@@ -58,7 +59,11 @@ int main(int argc, char** argv) {
     const std::filesystem::path path(argv[1]);
     bool passed = false;
     try {
-        passed = check_package(path, {}) && check_package(path, {5, -17, 8});
+        using dicomnav::CtPackageFilter;
+        passed = check_package(path, CtPackageFilter::Maximum, {}) &&
+                 check_package(path, CtPackageFilter::Maximum, {5, -17, 8}) &&
+                 check_package(path, CtPackageFilter::Mean, {}) &&
+                 check_package(path, CtPackageFilter::Mean, {5, -17, 8});
     } catch (const std::exception& error) {
         std::cerr << "Synthetic package round trip failed. " << error.what() << '\n';
     }

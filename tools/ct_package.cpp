@@ -22,7 +22,9 @@
 namespace {
 
 namespace fs = std::filesystem;
+using dicomnav::CtPackageFilter;
 using dicomnav::CtVoxelBox;
+using dicomnav::DicomReductionFilter;
 using dicomnav::DicomSeriesGeometry;
 using dicomnav::DicomVolume;
 using dicomnav::Extent3u;
@@ -69,6 +71,7 @@ private:
 struct Options {
     std::uint32_t factor;
     CtVoxelBox crop;
+    CtPackageFilter filter = CtPackageFilter::Mean;
     bool envelope = true;
 };
 
@@ -91,10 +94,19 @@ Extent3u index_triplet(Arguments values) {
 Options options(const DicomSeriesGeometry& geometry, Arguments args) {
     Options result{args.empty() ? 1u : number<std::uint32_t>(args.front()), {{}, geometry.dimensions}};
     if (!dicomnav::valid_dicom_reduction_factor(result.factor)) {
-        throw std::runtime_error("The volume factor must be 1, 2, 4, 8 or 16.");
+        throw std::runtime_error("The volume factor must be 1, 2, 4, 8, 16, 32 or 64.");
     }
     if (!args.empty()) {
         args = args.subspan(1);
+    }
+    if (!args.empty() && std::string_view(args.front()) == "--filter") {
+        const std::string_view filter = args.size() < 2 ? "" : args[1];
+        if (filter == "max") {
+            result.filter = CtPackageFilter::Maximum;
+        } else if (filter != "mean") {
+            throw std::runtime_error("The volume filter must be mean or max.");
+        }
+        args = args.subspan(2);
     }
     if (!args.empty() && std::string_view(args.back()) == "--no-envelope") {
         result.envelope = false;
@@ -151,10 +163,13 @@ void export_package(const fs::path& output, DicomVolume& volume, const Options& 
     const auto cropped = dicomnav::cropped_ct_geometry(source_geometry, request.crop);
     const auto envelope = request.envelope ? dicomnav::roi::make_envelope(volume) : dicomnav::xr::HybridEnvelope{};
     crop_in_place(volume, cropped, request.crop.first);
-    if (request.factor != 1) {
-        volume = dicomnav::reduce_dicom_volume(volume, request.factor, dicomnav::DicomReductionFilter::Maximum);
+    const auto filter = request.factor == 1 ? CtPackageFilter::Native : request.filter;
+    if (filter != CtPackageFilter::Native) {
+        const auto reduction = filter == CtPackageFilter::Maximum ? DicomReductionFilter::Maximum
+                                                                  : DicomReductionFilter::Mean;
+        volume = dicomnav::reduce_dicom_volume(volume, request.factor, reduction);
     }
-    dicomnav::write_ct_package(staged.path(), source_geometry, request.crop, request.factor,
+    dicomnav::write_ct_package(staged.path(), source_geometry, request.crop, request.factor, filter,
                             volume.hu, envelope, volume.hu_transform);
     dicomnav::verify_ct_package(staged.path());
     staged.publish(output);
@@ -227,8 +242,9 @@ int run(Arguments args) {
         export_package(args[1], volume, options(volume.geometry, args.subspan(2)));
     } else {
         std::cerr << "Usage: ct_package <local-series-dir> <new-local-package.lvrct> <factor>"
-                     " [--crop-voxels X0 Y0 Z0 X1 Y1 Z1 | --center-mm SX SY SZ] [--no-envelope]\n"
-                     "       ct_package --inspect <local-series-dir> [<factor> [--crop-voxels X0 Y0 Z0 X1 Y1 Z1]]\n"
+                     " [--filter mean|max] [--crop-voxels X0 Y0 Z0 X1 Y1 Z1 | --center-mm SX SY SZ] [--no-envelope]\n"
+                     "       ct_package --inspect <local-series-dir> [<factor> [--filter mean|max]"
+                     " [--crop-voxels X0 Y0 Z0 X1 Y1 Z1 | --center-mm SX SY SZ]]\n"
                      "       ct_package --preview <local-series-dir> <new-local.raw>\n"
                      "       ct_package --verify <local-package.lvrct>\n";
         return 2;

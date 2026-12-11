@@ -771,7 +771,7 @@ int benchmarkMain(int argc, char** argv) {
                                         : VkExtent2D{1024, 1024};
     const uint32_t samples = argc >= 6 ? positiveInteger(argv[5]) : 60;
     const uint32_t factor = argc >= 7 ? positiveInteger(argv[6]) : 1;
-    if (!dicomnav::valid_dicom_reduction_factor(factor)) {
+    if (!dicomnav::valid_dicom_preview_reduction_factor(factor)) {
         throw std::runtime_error("DICOM reduction factor must be 1, 2, 4, 8 or 16");
     }
     const bool closeViewer = argc == 8 && std::string_view(argv[7]) == "viewer-close";

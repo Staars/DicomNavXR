@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from math import prod
 from pathlib import Path
 from zlib import crc32
 
@@ -61,6 +62,27 @@ def max_bins(hu, source, output):
     )
 
 
+def mean_bins(hu, source, output):
+    def overlaps(size, steps):
+        for start in range(0, size * steps, size):
+            end = start + size
+            yield [(i, min(end, (i + 1) * steps) - max(start, i * steps))
+                   for i in range(start // steps, (end + steps - 1) // steps)]
+
+    width, height, _ = source
+    weight = prod(source)
+    x_bins, y_bins, z_bins = [list(overlaps(size, steps)) for size, steps in zip(source, output)]
+    result = []
+    for zs in z_bins:
+        for ys in y_bins:
+            for xs in x_bins:
+                numerator = sum(hu[(z * height + y) * width + x] * wx * wy * wz
+                                for z, wz in zs for y, wy in ys for x, wx in xs)
+                rounded = (2 * abs(numerator) + weight) // (2 * weight)
+                result.append(-rounded if numerator < 0 else rounded)
+    return tuple(result)
+
+
 def test_export(tool, fixtures, output):
     raw = output / "float32-preview.raw"
     source = fixtures / "regular"
@@ -79,28 +101,49 @@ def test_export(tool, fixtures, output):
 
     first, end, size = (21, 33, 17), (56, 49, 40), (35, 16, 23)
     crop = ("--crop-voxels", *(str(value) for value in (*first, *end)))
-    native, reduced, meshless = [output / f"{name}.lvrct" for name in ("native", "reduced", "meshless")]
+    native, reduced, meshless, maximum = [output / f"{name}.lvrct" for name in
+                                          ("native", "reduced", "meshless", "maximum")]
     run(tool, source, native, "1", *crop)
     run(tool, source, reduced, "2", *crop)
-    run(tool, source, meshless, "2", *crop, "--no-envelope")
+    run(tool, source, meshless, "2", "--filter", "mean", *crop, "--no-envelope")
+    run(tool, source, maximum, "2", "--filter", "max", *crop)
     assert run(tool, "--verify", reduced).strip() == "Local CT package verified."
     run(tool, "--verify", meshless)
+    run(tool, "--verify", maximum)
     native_data, native_header, native_hu, mesh = load_package(native, size)
     output_size = (18, 8, 12)
     reduced_data, reduced_header, reduced_hu, reduced_mesh = load_package(reduced, output_size)
     _, _, meshless_hu, meshless_mesh = load_package(meshless, output_size)
+    _, max_header, max_hu, max_mesh = load_package(maximum, output_size)
     assert native_header[2:13] == (1, 0, 96, 80, 64, *first, *end)
-    assert reduced_header[2:13] == (2, 1, 96, 80, 64, *first, *end)
+    assert reduced_header[2:13] == (2, 2, 96, 80, 64, *first, *end)
+    assert max_header[2:13] == (2, 1, 96, 80, 64, *first, *end)
     assert native_hu == tuple(fixture.phantom_hu(x, y, z) for z in range(first[2], end[2])
                               for y in range(first[1], end[1]) for x in range(first[0], end[0]))
-    assert reduced_hu == max_bins(native_hu, size, output_size) == meshless_hu
-    assert mesh == reduced_mesh and mesh and not meshless_mesh
+    assert reduced_hu == mean_bins(native_hu, size, output_size) == meshless_hu
+    assert max_hu == max_bins(native_hu, size, output_size) and max_hu != reduced_hu
+    assert mesh == reduced_mesh == max_mesh and mesh and not meshless_mesh
     for token in ("DICM", "SYNTHETIC^PHANTOM", "DICOMNAVXR-TEST", fixture.uid("regular")):
         assert token.encode("ascii") not in native_data and token.encode("ascii") not in reduced_data
     inspection = json.loads(run(tool, "--inspect", source, "2", *crop))
+    assert inspection == json.loads(run(tool, "--inspect", source, "2", "--filter", "max", *crop))
     assert inspection["output"]["dimensions"] == list(output_size)
     for index, spacing in enumerate(inspection["output"]["spacing"]):
         assert abs(spacing * output_size[index] - size[index] * expected_geometry["spacing"][index]) < 1e-12
+
+    speed_end, speed_size = (86, 49, 40), (65, 16, 23)
+    speed_crop = ("--crop-voxels", *(str(value) for value in (*first, *speed_end)))
+    speed_hu = tuple(fixture.phantom_hu(x, y, z) for z in range(first[2], speed_end[2])
+                     for y in range(first[1], speed_end[1]) for x in range(first[0], speed_end[0]))
+    for factor, width in ((16, 5), (32, 3), (64, 2)):
+        path = output / f"speed-factor-{factor}.lvrct"
+        run(tool, source, path, str(factor), *speed_crop)
+        run(tool, "--verify", path)
+        dims = (width, 1, (speed_size[2] + factor - 1) // factor)
+        _, header, hu, speed_mesh = load_package(path, dims)
+        assert header[2:13] == (factor, 2, 96, 80, 64, *first, *speed_end)
+        assert header[13:] == native_header[13:]
+        assert hu == mean_bins(speed_hu, speed_size, dims) and speed_mesh == mesh
 
     run(tool, source, native, "1", *crop, rejected=True)
     assert native.read_bytes() == native_data
@@ -111,11 +154,16 @@ def test_export(tool, fixtures, output):
     invalid_crop = output / "invalid-crop.lvrct"
     run(tool, source, invalid_crop, "1", "--crop-voxels", "0", "0", "0", "97", "80", "64", rejected=True)
     assert not invalid_crop.exists()
+    invalid_filter = output / "invalid-filter.lvrct"
+    run(tool, source, invalid_filter, "2", "--filter", "unknown", *crop, rejected=True)
+    assert not invalid_filter.exists()
 
     broken = output / "broken.lvrct"
     for damaged in (reduced_data[:-1], reduced_data + b"\0",
                     reduced_data[:-1] + bytes([reduced_data[-1] ^ 1]),
-                    with_field(reduced_data, 8, "<I", 2), with_field(reduced_data, 44, "<I", 97),
+                    with_field(reduced_data, 8, "<I", 2), with_field(native_data, 16, "<I", 2),
+                    with_field(reduced_data, 16, "<I", 0), with_field(reduced_data, 16, "<I", 3),
+                    with_field(reduced_data, 44, "<I", 97),
                     with_field(reduced_data, 56, "<d", float("nan")),
                     with_field(reduced_data, 176, "<I", 16_385),
                     with_field(reduced_data, len(reduced_data) - 8, "<I", 16_384)):
@@ -150,23 +198,38 @@ def test_affine_export(tool, fixtures, output):
 
     first, end, size = (21, 33, 17), (56, 49, 40), (35, 16, 23)
     crop = ("--crop-voxels", *(str(value) for value in (*first, *end)))
-    native, reduced = output / "fractional-native.lvrct", output / "fractional-reduced.lvrct"
-    run(tool, source, native, "1", *crop)
+    native, reduced, maximum = [output / f"fractional-{name}.lvrct" for name in ("native", "reduced", "maximum")]
+    run(tool, source, native, "1", "--filter", "max", *crop)
     run(tool, source, reduced, "2", *crop)
+    run(tool, source, maximum, "2", "--filter", "max", *crop)
     run(tool, "--verify", native)
     run(tool, "--verify", reduced)
+    run(tool, "--verify", maximum)
     # Signed samples are stored unsigned values minus 32768. Its contribution is in the intercept.
     transform = (20, 647167, 8)
-    _, _, native_codes, mesh = load_package(native, size, transform)
-    reduced_data, _, reduced_codes, reduced_mesh = load_package(reduced, (18, 8, 12), transform)
+    _, native_header, native_codes, mesh = load_package(native, size, transform)
+    output_size = (18, 8, 12)
+    reduced_data, reduced_header, reduced_codes, reduced_mesh = load_package(reduced, output_size, transform)
+    _, max_header, max_codes, max_mesh = load_package(maximum, output_size, transform)
+    assert native_header[2:4] == (1, 0)
+    assert reduced_header[2:4] == (2, 2)
+    assert max_header[2:4] == (2, 1)
     stored = tuple((fixture.phantom_hu(x, y, z) + 1024) // 2
                    for z in range(first[2], end[2]) for y in range(first[1], end[1])
                    for x in range(first[0], end[0]))
     assert native_codes == tuple(sample - 32768 for sample in stored)
     assert tuple(code * transform[0] + transform[1] for code in native_codes) == tuple(
         sample * 20 - 8193 for sample in stored)
-    assert reduced_codes == max_bins(native_codes, size, (18, 8, 12))
-    assert mesh == reduced_mesh and mesh
+    assert reduced_codes == mean_bins(native_codes, size, output_size)
+    assert max_codes == max_bins(native_codes, size, output_size) and max_codes != reduced_codes
+    assert mesh == reduced_mesh == max_mesh and mesh
+
+    wide = output / "fractional-wide-mean.lvrct"
+    run(tool, source, wide, "2", "--crop-voxels", "0", "0", "0", "2", "1", "1", "--no-envelope")
+    _, wide_header, wide_codes, _ = load_package(wide, (1, 1, 1), transform)
+    assert wide_header[2:4] == (2, 2)
+    assert wide_codes == (-1,)  # The mean of the two extreme codes is -0.5.
+    assert (wide_codes[0] * transform[0] + transform[1]) / transform[2] == 80893.375
 
     broken = output / "invalid-affine.lvrct"
     for offset, value in ((0, -1), (8, 2**63 - 1), (16, 0)):

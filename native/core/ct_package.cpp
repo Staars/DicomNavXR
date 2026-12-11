@@ -22,8 +22,6 @@ static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
 constexpr std::array magic{'L', 'V', 'R', 'C', 'T', '\r', '\n', '\x1a'};
 constexpr std::uint32_t integral_hu_version = 1;
 constexpr std::uint32_t affine_hu_version = 2;
-constexpr std::uint32_t filter_native = 0;
-constexpr std::uint32_t filter_maximum = 1;
 constexpr std::uint64_t header_bytes = 184;
 constexpr std::uint64_t affine_hu_bytes = 3 * sizeof(std::int64_t);
 constexpr std::uint64_t checksum_bytes = sizeof(std::uint32_t);
@@ -35,6 +33,7 @@ struct Layout {
     DicomSeriesGeometry source{};
     CtVoxelBox crop{};
     std::uint32_t factor{};
+    CtPackageFilter filter{};
     std::uint32_t vertices{};
     std::uint32_t triangles{};
     DicomHuTransform hu_transform{};
@@ -171,6 +170,11 @@ void write_xyz(Writer& writer, const auto& xyz) {
     writer.array(std::array{xyz.x, xyz.y, xyz.z});
 }
 
+constexpr bool valid_filter(std::uint32_t factor, CtPackageFilter filter) {
+    return factor == 1 ? filter == CtPackageFilter::Native
+                       : filter == CtPackageFilter::Maximum || filter == CtPackageFilter::Mean;
+}
+
 Layout read_layout(Reader& reader) {
     if (reader.array<char, magic.size()>() != magic) {
         throw invalid_package();
@@ -181,7 +185,8 @@ Layout read_layout(Reader& reader) {
     }
     Layout layout;
     layout.factor = reader.scalar<std::uint32_t>();
-    if (reader.scalar<std::uint32_t>() != (layout.factor == 1 ? filter_native : filter_maximum)) {
+    layout.filter = static_cast<CtPackageFilter>(reader.scalar<std::uint32_t>());
+    if (!valid_filter(layout.factor, layout.filter)) {
         throw invalid_package();
     }
     layout.source.dimensions = read_xyz<Extent3u>(reader);
@@ -209,7 +214,7 @@ void write_layout(Writer& writer, const Layout& layout) {
     writer.array(magic);
     writer.scalar(affine_hu ? affine_hu_version : integral_hu_version);
     writer.scalar(layout.factor);
-    writer.scalar(layout.factor == 1 ? filter_native : filter_maximum);
+    writer.scalar(static_cast<std::uint32_t>(layout.filter));
     write_xyz(writer, layout.source.dimensions);
     write_xyz(writer, layout.crop.first);
     write_xyz(writer, layout.crop.past_last);
@@ -326,7 +331,7 @@ CtPackage read_package(const std::filesystem::path& path, bool keep_voxels, cons
         throw invalid_package();
     }
 
-    CtPackage package{{prepared, {}, layout.hu_transform}, {.synthetic = false}, layout.factor};
+    CtPackage package{{prepared, {}, layout.hu_transform}, {.synthetic = false}, layout.factor, layout.filter};
     auto& hu = package.volume.hu;
     const auto samples = static_cast<std::size_t>(hu_bytes / sizeof(std::int16_t));
     hu.resize(keep_voxels ? samples : 0);
@@ -381,13 +386,14 @@ void verify_ct_package(const std::filesystem::path& path) {
 }
 
 void write_ct_package(const std::filesystem::path& path, const DicomSeriesGeometry& source, CtVoxelBox crop,
-                      std::uint32_t factor, std::span<const std::int16_t> hu,
+                      std::uint32_t factor, CtPackageFilter filter, std::span<const std::int16_t> hu,
                       const dicomnav::xr::HybridEnvelope& envelope, DicomHuTransform hu_transform) {
-    if (!valid_dicom_reduction_factor(factor) || envelope.vertices.size() > dicomnav::xr::maxEnvelopeVertices ||
+    if (!valid_dicom_reduction_factor(factor) || !valid_filter(factor, filter) ||
+        envelope.vertices.size() > dicomnav::xr::maxEnvelopeVertices ||
         envelope.triangles.size() > dicomnav::xr::maxEnvelopeTriangles || !hu_transform.valid_for_int16()) {
         throw invalid_package();
     }
-    const Layout layout{source, crop, factor, static_cast<std::uint32_t>(envelope.vertices.size()),
+    const Layout layout{source, crop, factor, filter, static_cast<std::uint32_t>(envelope.vertices.size()),
                         static_cast<std::uint32_t>(envelope.triangles.size()), hu_transform};
     validate_geometry(source);
     const auto cropped = cropped_ct_geometry(source, crop);

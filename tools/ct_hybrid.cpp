@@ -32,7 +32,7 @@ int run(int argc, char** argv) {
     }
     const auto inputs = argv + (refresh ? 2 : 1);
     const auto factor = number<std::uint32_t>(inputs[2]);
-    if (!dicomnav::valid_dicom_reduction_factor(factor)) {
+    if (!dicomnav::valid_dicom_preview_reduction_factor(factor)) {
         throw std::runtime_error("The volume factor must be 1, 2, 4, 8 or 16.");
     }
     if (centered && factor != 1) {

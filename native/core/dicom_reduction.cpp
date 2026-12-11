@@ -82,7 +82,7 @@ std::vector<int16_t> reduce_samples(const DicomVolume& volume, Extent3u target) 
 
 DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, DicomReductionFilter filter) {
     if (!valid_dicom_reduction_factor(factor)) {
-        throw std::invalid_argument("DICOM reduction factor must be 1, 2, 4, 8 or 16");
+        throw std::invalid_argument("DICOM reduction factor must be 1, 2, 4, 8, 16, 32 or 64");
     }
     const auto [width, height, depth] = volume.geometry.dimensions;
     const auto bytes = volume_bytes(width, height, depth, sizeof(int16_t));
@@ -92,11 +92,10 @@ DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, Dico
     if (factor == 1) {
         return volume;
     }
-    if (volume.hu_transform != DicomHuTransform{} && filter != DicomReductionFilter::Maximum) {
-        throw std::invalid_argument("Affine CT samples support exact maximum reduction only.");
-    }
     auto geometry = reduced_dicom_geometry(volume.geometry, factor);
     const auto target = geometry.dimensions;
+    // The affine HU transform has a shared positive slope. Both reduction
+    // filters can operate on stored codes and keep that transform.
     auto samples = filter == DicomReductionFilter::Maximum
         ? reduce_samples<DicomReductionFilter::Maximum>(volume, target)
         : reduce_samples<DicomReductionFilter::Mean>(volume, target);

@@ -81,8 +81,11 @@ The Mac uses `ct_package` for preview and export. Both commands use the
 same strict DCMTK importer. The preview supplies a local Float32 HU grid
 and corresponding LPS geometry to the research interface. Export restricts
 the grid to the optional half-open source ROI. Factor 1 preserves all HU
-in the selected grid. Factors 2, 4, 8 and 16 use the maximum in equal
-physical intervals and preserve the outer voxel boundaries. The optional
+in the selected grid. Factors 2, 4, 8, 16, 32 and 64 use an overlap-weighted mean
+in equal physical bins and preserve the outer voxel boundaries. Each bin
+weights a source voxel by the fraction of its volume inside the bin.
+`--filter max` after the factor selects the maximum intersecting value.
+MLX_DCM uses the exporter default when sending a reduced CT. The optional
 body shell is generated from the full source grid. When the grid is cropped,
 the Quest keeps the shell centered in the same LPS space as the prepared
 grid. [DCMTK 3.7.0](https://support.dcmtk.org/docs/mod_dcmdata.html)
@@ -90,6 +93,9 @@ grid. [DCMTK 3.7.0](https://support.dcmtk.org/docs/mod_dcmdata.html)
 Export writes package version 1 for HU values exactly representable as
 Int16. For fractional or larger HU values, version 2 stores Int16 codes
 and a shared positive HU transform expressed as an exact ratio of integers.
+The exporter rounds each mean to the nearest HU value the source encoding
+can represent. Ties round away from zero in stored code space. The step
+size is 1 HU in version 1 and slope divided by denominator in version 2.
 The maximum code also gives the maximum HU. Series with different transforms
 can be exported as version 1 if all values fit the Int16 HU grid. Otherwise,
 the exporter reports the missing shared transform. [DICOM CT Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_c.8.2.html)
@@ -101,7 +107,7 @@ underlying approved CT series.
 
 | Section | Fields |
 |---|---|
-| 184-byte header | 8-byte magic (`LVRCT` followed by `0d 0a 1a`), Uint32 version 1 or 2, Uint32 factor, Uint32 filter (0 for factor 1, otherwise 1 for maximum), source dimensions and both ROI corners as three Uint32 triples, five Float64 triples for source spacing, first center, and column, row and slice directions, then two Uint32 values for the number of shell vertices and triangles |
+| 184-byte header | 8-byte magic (`LVRCT` followed by `0d 0a 1a`), Uint32 version 1 or 2, Uint32 factor, Uint32 filter (0 for factor 1, 1 for maximum, 2 for overlap-weighted mean), source dimensions and both ROI corners as three Uint32 triples, five Float64 triples for source spacing, first center, and column, row and slice directions, then two Uint32 values for the number of shell vertices and triangles |
 | HU transform in version 2 | Three Int64 values for slope, offset and denominator. `HU = (slope × code + offset) / denominator`. |
 | Grid | Int16 HU in version 1, Int16 codes in version 2. X is the fastest index, followed by Y and Z. Source geometry, ROI and factor determine dimensions, spacing and origin. |
 | Optional shell | Float64 LPS-mm triples for shell vertices, followed by Uint32 triples of zero-based vertex indices. A package without a shell has zero in both counts. |
@@ -109,7 +115,9 @@ underlying approved CT series.
 
 The exporter writes a private staging file, reads it back for validation,
 and atomically publishes it under the selected new name. The package reader
-operates independently. Only the separate DICOM import path uses DCMTK.
+operates independently. Native and maximum packages remain readable by
+older Quest builds. Mean packages require a Quest build that supports
+filter 2. Only the separate DICOM import path uses DCMTK.
 The reader checks layout, expected length, geometry, mesh indices and
 CRC-32. Packages are limited to 768 MiB. The HU grid and shell use
 the existing Vulkan upload together.

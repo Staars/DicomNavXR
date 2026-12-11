@@ -6,8 +6,12 @@ namespace dicomnav {
 
 enum class DicomReductionFilter { Maximum, Mean };
 
-constexpr bool valid_dicom_reduction_factor(uint32_t factor) {
+constexpr bool valid_dicom_preview_reduction_factor(uint32_t factor) {
     return factor == 1 || factor == 2 || factor == 4 || factor == 8 || factor == 16;
+}
+
+constexpr bool valid_dicom_reduction_factor(uint32_t factor) {
+    return valid_dicom_preview_reduction_factor(factor) || factor == 32 || factor == 64;
 }
 
 // Given a nonempty grid and a valid factor, preserve its outer voxel edges in LPS.
@@ -35,7 +39,8 @@ constexpr DicomSeriesGeometry reduced_dicom_geometry(DicomSeriesGeometry geometr
     return geometry;
 }
 
-// Create a grid with equal physical bins over the source volume's bounds.
+// Create equal physical bins over the source bounds. Mean rounds to the nearest
+// stored code (ties away from zero), keeping the source HU transform.
 DicomVolume reduce_dicom_volume(const DicomVolume& volume, uint32_t factor, DicomReductionFilter filter);
 
 }  // namespace dicomnav
