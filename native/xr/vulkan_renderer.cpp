@@ -1033,6 +1033,18 @@ void VulkanRenderer::setMesh(const MeshInspectionGeometry& source, const std::fu
     meshGeometry_.reset();
 }
 
+void VulkanRenderer::setPairedMeshProfile(const MeshInspectionGeometry& source,
+                                         const DicomSeriesGeometry& geometry, bool faster) {
+    if (!hasPair()) {
+        throw std::runtime_error("Mesh profile requires a displayed pair");
+    }
+    auto candidate = prepareMesh(source);
+    candidate->volumeFromMesh = volumeFromMesh(geometry, source.centerLpsMm);
+    mesh_ = std::move(candidate);
+    speedModeEnabled_ = faster;
+    setDicomImportStatus(DicomImportStatus::Idle);
+}
+
 void VulkanRenderer::setMeshViewStatus(MeshViewStatus status) {
     if (!meshGeometry_ || status != meshViewStatus_) {
         meshViewStatus_ = status;

@@ -99,6 +99,7 @@ public:
     void setSpeedAvailable(bool available) { speedAvailable_ = available; }
     bool speedModeEnabled() const { return speedModeEnabled_; }
     bool takeSpeedModeRequest() { return std::exchange(speedModeRequested_, false); }
+    void setPairedMeshProfile(const MeshInspectionGeometry& mesh, const DicomSeriesGeometry& geometry, bool faster);
     void setMesh(const MeshInspectionGeometry& mesh, const std::function<void()>& commit);
     void setMeshViewStatus(MeshViewStatus status);
     void toggleViewerHud() {

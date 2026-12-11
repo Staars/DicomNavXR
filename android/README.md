@@ -55,8 +55,8 @@ python3 android/verify_apk.py "$apk"
 
 ## Paired CT and mesh view
 
-Send from the local MLX_DCM viewer, then open the transfer when both files
-have arrived. DicomNavXR opens the CT volume first. Select **MESH** in the
+Send from the local MLX_DCM viewer, then open the completed transfer.
+DicomNavXR opens the CT volume first. Select **MESH** in the
 HUD or left wrist menu to inspect the bone surface and **VOLUME** to return.
 With hand tracking active and the wrist menu closed, pinch the left middle
 finger and thumb together to switch views. [Bare-hand controls](../docs/HAND_CONTROLS.md)
@@ -67,22 +67,18 @@ inspection. The selected PLY keeps its original DICOM LPS coordinates and triang
 
 ### Speed mode
 
-Install the viewer with Android version code 5 or later to receive an
-MLX_DCM transfer with optimized pairs. Each transfer opens with **SPEED OFF**
-and uses the export selected in MLX_DCM. Select **SPEED OFF** in the HUD or
-left wrist menu to load the smallest optimized CT and mesh pair. The viewer
-tries the other optimized pair if the first fails to open. Select **SPEED ON**
-to return to the selected export. Switching keeps the view, placement,
-rotation, zoom and VOI window. The two speed profiles use coarser CT grids
-and fewer mesh triangles. Legacy transfers open normally.
+Viewer 0.3.1 (build 6) accepts an MLX_DCM package with one CT volume and
+three meshes. Each transfer opens with **SPEED OFF** and the Original mesh.
+Select **SPEED OFF** in the HUD or left wrist menu to load the Fastest mesh.
+The viewer tries Balanced if Fastest fails to open. Select **SPEED ON** to
+return to Original. The meshes share the CT grid, placement, rotation, zoom,
+and VOI window. Older transfers with separate CT grids can still be opened.
 
-To check on Quest, send a synthetic series with all profiles, move and
-rotate it, and toggle speed in volume and mesh view. Check that the view
-and placement remain steady and that the CT grid label changes. With
-`adb logcat -s DicomNavXR`, `Viewer speed profile active` reports `2` for
-the smallest pair, `1` for the other optimized pair, and `0` for the
-selected export. Repeat with only the first optimized pair and with the
-baseline pair alone.
+To check on Quest, send a synthetic series with all three meshes, move and
+rotate it, and toggle speed in volume and mesh view. Check the placement and
+CT grid through both transitions. With `adb logcat -s DicomNavXR`,
+`Viewer mesh profile active` reports `2` for Fastest, `1` for Balanced,
+and `0` for Original.
 
 ### Triangle LOD benchmark
 
@@ -245,7 +241,7 @@ For an offline build, pass an unmodified archive you have already downloaded.
 
 The expected SHA-256 is
 `4158ecde05904b075204db1ce07b0f82922dd62ab79586a5ad50cea22e92be08`.
-The standard `0.3.0-nodicom` build supports transferred CT packages,
+The standard `0.3.1-nodicom` build supports transferred CT packages,
 standalone meshes, and the explicit M1 regression modes.
 
 ### Local synthetic series
@@ -362,7 +358,7 @@ by the factor and rounded up. The physical LPS extent is preserved.
 MIP uses the highest value in each output cell. The transfer function
 uses an overlap-weighted mean rounded to whole HU.
 
-The `0.3.0-ct-viewer` debug APK built with `-PwithDicom=true -PwithCtTrial=true` starts the
+The `0.3.1-ct-viewer` debug APK built with `-PwithDicom=true -PwithCtTrial=true` starts the
 immersive DICOM viewer at volume factor `16` for a performance test,
 including when launched from the Quest library. The coarser grid loses
 fine detail. The Vulkan offscreen test with the approved series reported
@@ -438,7 +434,7 @@ tracking after confirmation for this trial. [Placement controls and manual fallb
 ## M4 · Camera probe on Quest 3
 
 `-PwithCameraProbe=true` builds the `org.dicomnavxr.research.cameraprobe`
-debug package with version `0.3.0-camera-probe-apriltag`. You can install
+debug package with version `0.3.1-camera-probe-apriltag`. You can install
 it alongside the standard app. The marker detector uses AprilTag v3.4.5
 (`94be783`), licensed under BSD-2-Clause, with the `tag36h11` family.
 The APK includes the unmodified license at `assets/licenses/AprilTag-BSD-2-Clause.txt`.

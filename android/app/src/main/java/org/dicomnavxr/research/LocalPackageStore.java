@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
 final class LocalPackageStore {
     private static final String PENDING_PREFIX = "pending-";
     private static final String GENERATION_PREFIX = "generation-";
+    private static final String BALANCED_MESH = "balanced.ply";
+    private static final String FASTEST_MESH = "fastest.ply";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern STATE = Pattern.compile(
             "current=([0-9a-f]{32}|)\nprevious=([0-9a-f]{32}|)\nrequest=([0-9a-f]{32}|)\n"
@@ -62,6 +64,19 @@ final class LocalPackageStore {
             case 1, 2 -> new PairFiles(directory.resolve("speed-" + profile + ".lvrct"),
                     directory.resolve("speed-" + profile + ".ply"));
             default -> throw new IllegalArgumentException("Invalid pair profile");
+        };
+    }
+
+    static boolean hasSharedVolumeMeshes(Path directory) {
+        return isFile(directory.resolve(BALANCED_MESH)) && isFile(directory.resolve(FASTEST_MESH));
+    }
+
+    static Path sharedVolumeMesh(Path directory, int profile) {
+        return switch (profile) {
+            case 0 -> pairFiles(directory, 0).mesh();
+            case 1 -> directory.resolve(BALANCED_MESH);
+            case 2 -> directory.resolve(FASTEST_MESH);
+            default -> throw new IllegalArgumentException("Invalid mesh profile");
         };
     }
 
@@ -151,6 +166,10 @@ final class LocalPackageStore {
             PairFiles baseline = pairFiles(generation, 0);
             sync(baseline.volume, false);
             sync(baseline.mesh, false);
+            if (hasSharedVolumeMeshes(generation)) {
+                sync(generation.resolve(BALANCED_MESH), false);
+                sync(generation.resolve(FASTEST_MESH), false);
+            }
             for (int profile = 1; profile <= 2; profile++) {
                 PairFiles speed = pairFiles(generation, profile);
                 if (speed.available()) {
@@ -240,6 +259,8 @@ final class LocalPackageStore {
         try {
             Path generation = path(GENERATION_PREFIX, id);
             if (kind == Kind.PAIR && isPackage(generation)) {
+                Files.deleteIfExists(generation.resolve(BALANCED_MESH));
+                Files.deleteIfExists(generation.resolve(FASTEST_MESH));
                 for (PairFiles files : allPairFiles(generation)) {
                     Files.deleteIfExists(files.volume);
                     Files.deleteIfExists(files.mesh);

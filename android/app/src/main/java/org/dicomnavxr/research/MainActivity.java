@@ -284,7 +284,8 @@ public final class MainActivity extends NativeActivity {
         var files = pair ? LocalPackageStore.pairFiles(selection.path(), PACKAGE_BASELINE) : null;
         Path volume = files != null ? files.volume() : selection.path();
         boolean filesPresent = files != null ? files.available() : Files.isRegularFile(volume, LinkOption.NOFOLLOW_LINKS);
-        boolean speedAvailable = pair && (LocalPackageStore.pairFiles(selection.path(), PACKAGE_FASTEST).available()
+        boolean speedAvailable = pair && (LocalPackageStore.hasSharedVolumeMeshes(selection.path())
+                || LocalPackageStore.pairFiles(selection.path(), PACKAGE_FASTEST).available()
                 || LocalPackageStore.pairFiles(selection.path(), PACKAGE_FAST).available());
         int result = importCtPackage(filesPresent ? volume.toString() : null,
                 filesPresent && files != null ? files.mesh().toString() : null,
@@ -315,6 +316,15 @@ public final class MainActivity extends NativeActivity {
             if (selection != null && id.equals(selection.id())) {
                 int lastProfile = profile == PACKAGE_BASELINE ? PACKAGE_BASELINE : PACKAGE_FAST;
                 for (int candidate = profile; candidate >= lastProfile; --candidate) {
+                    if (LocalPackageStore.hasSharedVolumeMeshes(selection.path())) {
+                        Path mesh = LocalPackageStore.sharedVolumeMesh(selection.path(), candidate);
+                        if (Files.isRegularFile(mesh, LinkOption.NOFOLLOW_LINKS)
+                                && importCtPackage(null, mesh.toString(), id, selection.origin().nativeValue,
+                                        true, candidate) != PACKAGE_INVALID) {
+                            return;
+                        }
+                        continue;
+                    }
                     var files = LocalPackageStore.pairFiles(selection.path(), candidate);
                     if (files.available() && importCtPackage(files.volume().toString(), files.mesh().toString(),
                             id, selection.origin().nativeValue, true, candidate) != PACKAGE_INVALID) {

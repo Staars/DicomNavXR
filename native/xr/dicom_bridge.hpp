@@ -73,6 +73,7 @@ public:
         std::optional<HybridEnvelope> envelope;
         std::optional<CtPackageImport> package;
         std::optional<MeshInspectionGeometry> mesh;
+        bool meshOnlyProfile = false;
     };
 
     struct Update {

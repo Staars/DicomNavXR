@@ -311,6 +311,20 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
             throw std::runtime_error("Invalid CT speed profile");
         }
         auto packageId = packageArgument(env, id);
+        // A mesh-only switch addresses the active generation and keeps its CT resident.
+        if (switchingProfile && !path) {
+            phase = "mesh";
+            auto mesh = readMeshPly(packageArgument(env, meshPath));
+            std::lock_guard lock(inboxMutex);
+            if (!activeInbox || activeInbox->generation_ != generation) {
+                return CtPackageImportResult::Inactive;
+            }
+            CtPackageImport selection{std::move(packageId), origin, true, speedAvailable, profile};
+            activeInbox->pending_.emplace(Import{{}, {}, false, {}, std::move(selection), std::move(mesh), true});
+            activeInbox->status_ = DicomImportStatus::AwaitingUpload;
+            activeInbox->progressPercent_ = -1;
+            return CtPackageImportResult::Queued;
+        }
         auto package = dicomnav::read_ct_package(packageArgument(env, path),
             [generation](std::size_t completed, std::size_t total) {
                 std::lock_guard lock(inboxMutex);

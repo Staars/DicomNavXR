@@ -1573,6 +1573,19 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
                 !pending->mesh || !graphics_.hasLinkedMesh()) {
                 throw std::runtime_error("CT speed profile does not match the active transfer");
             }
+            if (pending->meshOnlyProfile) {
+                const bool faster = profile != CtPackageProfile::Baseline;
+                const auto indexCount = pending->mesh->indices.size();
+                if (faster ? indexCount >= activePair_->meshIndexCount : indexCount != activePair_->meshIndexCount) {
+                    throw std::runtime_error("Mesh profile does not match the original mesh detail");
+                }
+                graphics_.setPairedMeshProfile(*pending->mesh, activePair_->geometry, faster);
+                switchingSpeed_ = false;
+                metrics_ = {};
+                inbox.finishUpload(DicomImportStatus::Idle);
+                __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer mesh profile active: %d", static_cast<int>(profile));
+                return;
+            }
             const auto ratio = 1u << static_cast<unsigned>(profile);
             const auto expected = reduced_dicom_geometry(activePair_->geometry, ratio);
             const auto& actual = pending->volume.geometry;
