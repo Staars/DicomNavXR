@@ -85,6 +85,7 @@ void addViewerButton(std::vector<Vertex>& vertices, ViewerButton button, bool se
             case ViewerButton::ReverseOnTable: return "REVERSE";
             case ViewerButton::ConfirmOnTable: return "CONFIRM";
             case ViewerButton::ManualPlacement: return "MANUAL";
+            case ViewerButton::ToggleSpeed: return selected ? "SPEED ON" : "SPEED OFF";
             case ViewerButton::Quit: return "QUIT";
         }
         return {};
@@ -232,6 +233,7 @@ std::string_view dicomStatusLabel(DicomImportStatus status) {
         case DicomImportStatus::VerifyingPackage: return "VERIFYING CT PACKAGE";
         case DicomImportStatus::PackageInvalid: return "CT PACKAGE INVALID";
         case DicomImportStatus::PackageStorageFailed: return "CT PACKAGE STORAGE FAILED";
+        case DicomImportStatus::SpeedProfileFailed: return "SPEED CHANGE FAILED";
     }
     return {};
 }
@@ -379,6 +381,10 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
     colorFormat_ = colorFormat;
     sceneMode_ = mode;
     volumeOptions_ = options;
+    if (options.meshBenchmark) {
+        viewerMode_ = ViewerMode::Mesh;
+        meshHudVisible_ = options.meshLodMode == MeshLodMode::Adaptive;
+    }
     for (const VkFormat format : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM}) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &properties);
@@ -391,7 +397,7 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
         throw std::runtime_error("Vulkan device has no supported depth attachment format");
     }
     createRenderPass();
-    if (mode == SceneMode::DicomViewer || mode == SceneMode::OffscreenBenchmark) {
+    if ((mode == SceneMode::DicomViewer && !options.meshBenchmark) || mode == SceneMode::OffscreenBenchmark) {
         createVolumeDescriptors();
     }
     if (measureGpu) {
@@ -408,21 +414,32 @@ void VulkanRenderer::createScene(VkFormat colorFormat, const ShaderReader& readS
                             timestampBits_, timestampPeriodNs_);
     }
     createPipeline(readShader);
-    geometry_ = createGeometry(volume_.get(), dicomImportStatus_);
+    if (!options.meshBenchmark) {
+        geometry_ = createGeometry(volume_.get(), dicomImportStatus_);
+    }
 }
 
-void VulkanRenderer::setDicomImportStatus(DicomImportStatus status, int progressPercent) {
-    if (!showingMesh() && dicomImportInProgress(status)) {
-        leaveRoomTable();
-        cancelViewerInteraction();
-    }
-    if (status == dicomImportStatus_ && progressPercent == dicomProgressPercent_) {
+void VulkanRenderer::setDicomImportStatus(DicomImportStatus status, int progressPercent, bool speedTransition) {
+    if (status == dicomImportStatus_ && progressPercent == dicomProgressPercent_ &&
+        speedTransition == speedTransition_) {
         return;
     }
+    if (dicomImportInProgress(status) && (!showingMesh() || speedTransition)) {
+        if (!speedTransition) {
+            leaveRoomTable();
+        }
+        cancelViewerInteraction();
+    }
     try {
-        geometry_ = createGeometry(volume_.get(), status, progressPercent);
+        auto volumeHud = createGeometry(volume_.get(), status, progressPercent, {}, speedTransition);
+        if (hasPair() && (speedTransition || speedTransition_ || status == DicomImportStatus::SpeedProfileFailed ||
+                         dicomImportStatus_ == DicomImportStatus::SpeedProfileFailed)) {
+            meshGeometry_ = createGeometry(nullptr, status, progressPercent, meshViewStatus_, speedTransition);
+        }
+        geometry_ = std::move(volumeHud);
         dicomImportStatus_ = status;
         dicomProgressPercent_ = progressPercent;
+        speedTransition_ = speedTransition;
     } catch (const std::exception&) {
         __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM scene status update failed");
     }
@@ -470,6 +487,12 @@ bool VulkanRenderer::locateViewerTable(const XrPosef& headInLocalSpace) {
     const auto head = localFromHead(headInLocalSpace);
     if (mesh_ && showingMesh() && !hasPair() && !meshPlacement_.localFromTable) {
         meshPlacement_.localFromTable = viewerTablePose(head, mesh_->table, mesh_->extentMetres, meshPlacement_.zoom);
+        if (volumeOptions_.meshBenchmark && meshPlacement_.localFromTable) {
+            auto& anchor = meshPlacement_.localFromTable->matrix;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                anchor[12 + axis] = head.matrix[12 + axis] - viewerFootDistanceMetres * head.matrix[8 + axis];
+            }
+        }
         updateViewerModelPose(*mesh_, meshPlacement_);
     }
     if (!volume_ || volumePlacement_.localFromTable || placementBeforeRoom_) {
@@ -505,7 +528,13 @@ ViewerHud VulkanRenderer::viewerHud() const {
         .choosingTable = placementBeforeRoom_ && (!roomTableSelection_ || !roomTableSelection_->confirmed),
         .canConfirmTable = roomTableSelection_ && !roomTableSelection_->confirmed && roomTableVisual_,
         .attachedToTable = roomTableSelection_ && roomTableSelection_->confirmed,
+        .canToggleSpeed = hasPair() && speedAvailable_ && placed && !placementBeforeRoom_ &&
+            !dicomImportInProgress(dicomImportStatus_),
     };
+}
+
+bool VulkanRenderer::viewerImportBlockingControls() const {
+    return (!showingMesh() || speedTransition_) && dicomImportInProgress(dicomImportStatus_);
 }
 
 bool VulkanRenderer::roomTableEligible() const {
@@ -602,7 +631,7 @@ std::optional<VulkanRenderer::RoomFeedback> VulkanRenderer::roomFeedback() const
 void VulkanRenderer::adjustViewerPose(const XrPosef& headInLocalSpace, ViewerTableInput input,
                                       ViewerControllerInputs controllers, bool cycleVessels, bool resetPlacement,
                                       std::chrono::duration<float> framePeriod) {
-    if (sceneMode_ != SceneMode::DicomViewer || (!showingMesh() && dicomImportInProgress(dicomImportStatus_))) {
+    if (sceneMode_ != SceneMode::DicomViewer || viewerImportBlockingControls()) {
         return;
     }
     const auto head = localFromHead(headInLocalSpace);
@@ -693,7 +722,7 @@ ViewerHandRequests VulkanRenderer::adjustViewerHands(const XrPosef& headInLocalS
         cancelViewerInteraction();
         return {.togglePassthrough = true};
     }
-    if (!showingMesh() && dicomImportInProgress(dicomImportStatus_)) {
+    if (viewerImportBlockingControls()) {
         return {};
     }
     const auto head = localFromHead(headInLocalSpace);
@@ -847,6 +876,9 @@ bool VulkanRenderer::applyViewerButton(ViewerButton button, const Transform<Loca
         case ViewerButton::SwitchView:
             viewerModeRequest_ = showingMesh() ? ViewerMode::Volume : ViewerMode::Mesh;
             return true;
+        case ViewerButton::ToggleSpeed:
+            speedModeRequested_ = true;
+            return true;
         case ViewerButton::Reset:
             resetViewerPlacement(head);
             return true;
@@ -950,18 +982,47 @@ std::unique_ptr<VulkanRenderer::Mesh> VulkanRenderer::prepareMesh(const MeshInsp
     if (meshPipeline_ == VK_NULL_HANDLE || vertices.empty() || indices.empty()) {
         throw std::runtime_error("The mesh viewer could not prepare its geometry.");
     }
-    auto candidate = std::make_unique<Mesh>(device_);
-    candidate->indexOffset = vertices.size();
-    candidate->indexCount = static_cast<uint32_t>(source.indices.size());
-    candidate->table.tableFromVolume = {viewerDefaultRotation.matrix};
-    std::copy(source.extentMetres.begin(), source.extentMetres.end(), candidate->extentMetres.begin());
-    auto* mapped = static_cast<std::byte*>(mapGeometryBuffer(
-        vertices.size() + indices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-        candidate->buffer, candidate->memory));
-    std::memcpy(mapped, vertices.data(), vertices.size());
-    std::memcpy(mapped + vertices.size(), indices.data(), indices.size());
-    vkUnmapMemory(device_, candidate->memory);
-    return candidate;
+    const auto upload = [&](std::span<const ReducedMeshIndices> levels) {
+        auto candidate = std::make_unique<Mesh>(device_);
+        candidate->indexOffset = vertices.size();
+        candidate->lods[0].indexCount = static_cast<uint32_t>(source.indices.size());
+        candidate->table.tableFromVolume = {viewerDefaultRotation.matrix};
+        std::copy(source.extentMetres.begin(), source.extentMetres.end(), candidate->extentMetres.begin());
+        auto totalIndices = candidate->lods[0].indexCount;
+        for (std::size_t level = 1; level < levels.size(); ++level) {
+            const auto count = static_cast<uint32_t>(levels[level].indices.size());
+            candidate->lods[level] = {totalIndices, count, levels[level].errorMetres};
+            totalIndices += count;
+        }
+        auto* mapped = static_cast<std::byte*>(mapGeometryBuffer(
+            vertices.size() + sizeof(uint32_t) * totalIndices,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            candidate->buffer, candidate->memory));
+        std::memcpy(mapped, vertices.data(), vertices.size());
+        auto* indexData = mapped + vertices.size();
+        std::memcpy(indexData, indices.data(), indices.size());
+        for (std::size_t level = 1; level < levels.size(); ++level) {
+            const auto reduced = std::as_bytes(std::span(levels[level].indices));
+            if (!reduced.empty()) {
+                std::memcpy(indexData + sizeof(uint32_t) * candidate->lods[level].firstIndex,
+                            reduced.data(), reduced.size());
+            }
+        }
+        vkUnmapMemory(device_, candidate->memory);
+        return candidate;
+    };
+#if DICOMNAV_MESH_LOD_ENABLED
+    if (volumeOptions_.meshLodMode != MeshLodMode::Full) {
+        try {
+            return upload(buildReducedMeshIndices(source));
+        } catch (const std::bad_alloc&) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "Mesh LOD allocation failed, using full detail");
+        } catch (const std::runtime_error&) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "Mesh LOD upload failed, using full detail");
+        }
+    }
+#endif
+    return upload({});
 }
 
 void VulkanRenderer::setMesh(const MeshInspectionGeometry& source, const std::function<void()>& commit) {
@@ -980,7 +1041,7 @@ void VulkanRenderer::setMeshViewStatus(MeshViewStatus status) {
 }
 
 void VulkanRenderer::setViewerMode(ViewerMode mode) {
-    if (!volumeOptions_.allowCtPackages || mode == viewerMode_) {
+    if (volumeOptions_.meshBenchmark || !volumeOptions_.allowCtPackages || mode == viewerMode_) {
         return;
     }
     if (mode == ViewerMode::Mesh && !meshGeometry_) {
@@ -992,9 +1053,9 @@ void VulkanRenderer::setViewerMode(ViewerMode mode) {
     __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer mode: %s", showingMesh() ? "Mesh" : "Volume");
 }
 
-void VulkanRenderer::drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLocal) {
+DrawWorkload VulkanRenderer::drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLocal) {
     if (!mesh_ || !viewerPlacement().localFromTable) {
-        return;
+        return {DrawContent::MeshIdle, std::nullopt};
     }
     const auto& localFromModel = mesh_->localFromVolume;
     // The placement uses uniform zoom and the CT basis is orthonormal to import precision.
@@ -1016,7 +1077,10 @@ void VulkanRenderer::drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLo
     vkCmdBindVertexBuffers(commands_, 0, 1, &mesh_->buffer, &offset);
     vkCmdBindIndexBuffer(commands_, mesh_->buffer, mesh_->indexOffset, VK_INDEX_TYPE_UINT32);
     vkCmdPushConstants(commands_, meshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(draw), &draw);
-    vkCmdDrawIndexed(commands_, mesh_->indexCount, 1, 0, 0, 0);
+    const auto lod = mesh_->activeLod;
+    const auto& range = mesh_->lods[lod];
+    vkCmdDrawIndexed(commands_, range.indexCount, 1, range.firstIndex, 0, 0);
+    return {DrawContent::Mesh, lod};
 }
 
 void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
@@ -1024,7 +1088,8 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
                                    const std::optional<TissueBounds>& tissueBounds, bool trialRoi,
                                    const std::optional<HybridEnvelope>& envelope,
                                    const std::function<void()>& commit,
-                                   const MeshInspectionGeometry* pairedMesh, bool roomPhantom) {
+                                   const MeshInspectionGeometry* pairedMesh, bool roomPhantom,
+                                   std::optional<bool> speedMode) {
     const auto& [width, height, depth] = source.geometry.dimensions;
     const auto& spacing = source.geometry.spacing;
     const auto bytes = dicomnav::volume_bytes(width, height, depth, sizeof(int16_t));
@@ -1039,6 +1104,10 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
     }
     if (!volumeOptions_.allowCtPackages && volumeOptions_.hybrid != envelope.has_value()) {
         throw std::runtime_error("This scene requires a matching DICOM hybrid package.");
+    }
+    const bool preservePlacement = speedMode.has_value();
+    if (preservePlacement && (!hasPair() || !pairedMesh || volume_->voi.has_value() != envelope.has_value())) {
+        throw std::runtime_error("CT speed profile does not match the displayed pair");
     }
     auto candidate = std::make_unique<Volume>(device_);
     candidate->extentMetres = {static_cast<float>(width * spacing.x / 1000.0),
@@ -1061,7 +1130,12 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
         candidate->volumeFromLocal = inverseVolumePose(candidate->localFromVolume);
     }
     auto tableBounds = tissueBounds;
-    if (envelope) {
+    if (preservePlacement) {
+        candidate->extentMetres = volume_->extentMetres;
+        candidate->voi = volume_->voi;
+        candidate->envelopeVertices = volume_->envelopeVertices;
+        candidate->envelopeSurface = volume_->envelopeSurface;
+    } else if (envelope) {
         candidate->voi = makeViewerVoi(source.geometry.dimensions, candidate->extentMetres);
         std::vector<std::array<float, 3>> points;
         points.reserve(envelope->vertices.size());
@@ -1085,7 +1159,12 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
         }
         candidate->envelopeSurface.emplace(candidate->envelopeVertices);
     }
-    if (viewer) {
+    if (preservePlacement) {
+        candidate->table = volume_->table;
+        candidate->roomFootprint = volume_->roomFootprint;
+        candidate->roomSupportY = volume_->roomSupportY;
+        candidate->roomPhantom = volume_->roomPhantom;
+    } else if (viewer) {
         candidate->table = makeViewerTable(source.geometry, tableBounds, volumeOptions_.tableClearanceMetres);
         const auto& basis = candidate->table.tableFromVolume.matrix;
         const auto rasterSpan = [&](std::size_t row) {
@@ -1110,7 +1189,7 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
     const auto uniform = createVolumeUniform(*candidate, source.hu_transform);
     createVolumeTextures(*candidate, source.geometry.dimensions);
     uploadVolume(*candidate, source.geometry.dimensions, source.hu, uniform, reportProgress);
-    const auto status = viewer ? DicomImportStatus::AwaitingPlacement : DicomImportStatus::Idle;
+    const auto status = viewer && !preservePlacement ? DicomImportStatus::AwaitingPlacement : DicomImportStatus::Idle;
     auto geometry = createGeometry(candidate.get(), status);
     std::unique_ptr<Mesh> meshCandidate;
     std::unique_ptr<Geometry> meshHud;
@@ -1123,10 +1202,14 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
         commit();
     }
     // All copies and previous draws use the same queue and complete before submitCommands returns.
-    leaveRoomTable();
+    if (!preservePlacement) {
+        leaveRoomTable();
+    }
     writeVolumeDescriptors(*candidate);
     if (pairedMesh || hasPair()) {
-        setViewerMode(ViewerMode::Volume);
+        if (!preservePlacement) {
+            setViewerMode(ViewerMode::Volume);
+        }
         mesh_ = std::move(meshCandidate);
         meshGeometry_ = std::move(meshHud);
         meshPlacement_ = {};
@@ -1135,9 +1218,15 @@ void VulkanRenderer::setDicomVolume(const dicomnav::DicomVolume& source,
     volume_ = std::move(candidate);
     geometry_ = std::move(geometry);
     cancelViewerInteraction();
-    volumePlacement_ = {};
-    viewerVesselPreset_ = 0;
-    viewerSkinEnabled_ = true;
+    if (preservePlacement) {
+        updateViewerModelPose(*volume_, volumePlacement_);
+    } else {
+        volumePlacement_ = {};
+        viewerVesselPreset_ = 0;
+        viewerSkinEnabled_ = true;
+    }
+    speedModeEnabled_ = speedMode.value_or(false);
+    speedTransition_ = false;
     dicomImportStatus_ = status;
     dicomProgressPercent_ = -1;
     __android_log_print(ANDROID_LOG_INFO, logTag, "M3 DICOM GPU upload complete");
@@ -1190,7 +1279,7 @@ void VulkanRenderer::createPipeline(const ShaderReader& readShader) {
     checkVk(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout_),
             "vkCreatePipelineLayout");
     pipeline_ = createGraphicsPipeline(readShader, pipelineLayout_, PipelineKind::Geometry);
-    if (volumeOptions_.allowCtPackages) {
+    if (volumeOptions_.allowCtPackages || volumeOptions_.meshBenchmark) {
         const VkPushConstantRange meshDraw{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(MeshDraw)};
         layoutInfo.pPushConstantRanges = &meshDraw;
         checkVk(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &meshPipelineLayout_),
@@ -1360,10 +1449,13 @@ VulkanRenderer::Geometry::~Geometry() {
 std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const Volume* volume,
                                                                           DicomImportStatus status,
                                                                           int progressPercent,
-                                                                          std::optional<MeshViewStatus> meshStatus) {
+                                                                          std::optional<MeshViewStatus> meshStatus,
+                                                                          bool speedTransition) {
     auto geometry = std::make_unique<Geometry>(device_);
     const bool meshView = meshStatus.has_value();
     const bool meshLoaded = meshView && (*meshStatus == MeshViewStatus::Active || mesh_);
+    const std::string_view speedStatus = speedTransition ? "SWITCHING SPEED" :
+        status == DicomImportStatus::SpeedProfileFailed ? "SPEED CHANGE FAILED" : "";
     std::vector<Vertex> vertices;
     if (sceneMode_ == SceneMode::StereoTest) {
         addStereoGeometry(vertices);
@@ -1381,9 +1473,11 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         }
     }
     geometry->sceneVertices = static_cast<uint32_t>(vertices.size());
+    const std::string_view meshLabel = volumeOptions_.meshBenchmark ? "SYNTHETIC MESH" : "BONE MESH";
     if (meshView) {
-        addResearchStatus(vertices, meshLoaded ? 0.11f : -0.17f, meshLoaded ? "BONE MESH" : "NO MESH LOADED",
-                          {}, meshStatusLabel(*meshStatus));
+        addResearchStatus(vertices, meshLoaded ? 0.11f : -0.17f, meshLoaded ? meshLabel : "NO MESH LOADED",
+                          {}, speedStatus.empty() ? meshStatusLabel(*meshStatus) : speedStatus,
+                          speedTransition ? progressPercent : -1);
     } else if (sceneMode_ == SceneMode::DicomViewer) {
         const bool loading = dicomImportInProgress(status);
         const std::string_view pickerCue = loading || status == DicomImportStatus::PickerUnavailable ? "" :
@@ -1392,7 +1486,7 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO CT LOADED";
         const std::string_view volumeLabel = loading ? "" : loaded;
         addResearchStatus(vertices, !loading && volume ? 0.11f : -0.17f, volumeLabel,
-                          pickerCue, dicomStatusLabel(status), progressPercent);
+                          pickerCue, speedTransition ? speedStatus : dicomStatusLabel(status), progressPercent);
     } else if (sceneMode_ == SceneMode::DicomDisabled) {
         addResearchStatus(vertices, 0.11f, "DICOM IMPORT DISABLED");
     } else {
@@ -1424,14 +1518,15 @@ std::unique_ptr<VulkanRenderer::Geometry> VulkanRenderer::createGeometry(const V
         };
         appendRange(geometry->handStatus, [&] {
             if (meshView) {
-                addResearchStatus(vertices, meshLoaded ? 0.11f : -0.17f, meshLoaded ? "BONE MESH" : "NO MESH LOADED",
-                                  {}, meshStatusLabel(*meshStatus));
+                addResearchStatus(vertices, meshLoaded ? 0.11f : -0.17f, meshLoaded ? meshLabel : "NO MESH LOADED",
+                                  {}, speedStatus.empty() ? meshStatusLabel(*meshStatus) : speedStatus,
+                                  speedTransition ? progressPercent : -1);
                 return;
             }
             const bool loading = dicomImportInProgress(status);
             const std::string_view loaded = volume ? std::string_view(volume->gridLabel) : "NO CT LOADED";
             addResearchStatus(vertices, !loading && volume ? 0.11f : -0.17f, loading ? "" : loaded,
-                              {}, dicomStatusLabel(status), progressPercent);
+                              {}, speedTransition ? speedStatus : dicomStatusLabel(status), progressPercent);
         });
         for (std::size_t button = 0; button < geometry->buttons.size(); ++button) {
             auto& variants = geometry->buttons[button];
@@ -1681,7 +1776,7 @@ void VulkanRenderer::updateViewerPresentation(const std::array<XrView, eyeCount>
             {volumeFromHead[12], volumeFromHead[13], volumeFromHead[14]}, placement.zoom);
     }
     if (placementBeforeRoom_ || !viewerHudVisible() ||
-        (!showingMesh() && dicomImportInProgress(dicomImportStatus_))) {
+        viewerImportBlockingControls()) {
         return;
     }
     std::array<Transform<ClipSpace, LocalSpace>, eyeCount> clipFromLocal{};
@@ -1742,8 +1837,44 @@ StereoDrawTiming VulkanRenderer::drawStereo(const std::array<uint32_t, eyeCount>
     return drawViews(views, headInLocalSpace, passthrough, cpuTiming);
 }
 
+#if DICOMNAV_MESH_LOD_ENABLED
+void VulkanRenderer::updateMeshLod(std::span<const DrawView> views, bool reportSelection) {
+    const auto mode = volumeOptions_.meshLodMode;
+    if ((mode == MeshLodMode::Full && !reportSelection) ||
+        !showingMesh() || !mesh_ || !viewerPlacement().localFromTable) {
+        return;
+    }
+    std::optional<float> stereoScale;
+    if (mode == MeshLodMode::Adaptive && views.size() == eyeCount) {
+        stereoScale = 0.0f;
+        for (const auto& view : views) {
+            const auto& xrView = view.viewInLocalSpace;
+            const auto eyeFromMesh = multiply(inverseRigid(localFromEye(xrView)), mesh_->localFromVolume);
+            const auto projection = clipFromEye(xrView.fov).matrix;
+            const auto extent = eyes_.at(view.eye).extent;
+            const auto eyeScale = meshLodPixelsPerMetre(eyeFromMesh, mesh_->extentMetres,
+                {0.5f * extent.width * projection[0], -0.5f * extent.height * projection[5]}, eyeNearMetres);
+            if (!eyeScale) {
+                stereoScale.reset();
+                break;
+            }
+            stereoScale = std::max(*stereoScale, *eyeScale);
+        }
+    }
+    mesh_->activeLod = chooseMeshLod(mode, mesh_->lods, mesh_->activeLod, stereoScale);
+    if (reportSelection && mesh_->reportedLod != mesh_->activeLod) {
+        __android_log_print(ANDROID_LOG_INFO, logTag, "Mesh LOD requested=%d active=%zu",
+                            static_cast<int>(mode), mesh_->activeLod);
+        mesh_->reportedLod = mesh_->activeLod;
+    }
+}
+#endif
+
 StereoDrawTiming VulkanRenderer::drawViews(std::span<const DrawView> views, const XrPosef& headInLocalSpace,
                                           bool passthrough, DrawCpuTiming* cpuTiming) {
+#if DICOMNAV_MESH_LOD_ENABLED
+    updateMeshLod(views, cpuTiming != nullptr);
+#endif
     const auto recordStart = cpuTiming ? DrawClock::now() : DrawClock::time_point{};
     const auto viewCount = static_cast<uint32_t>(views.size());
     const auto queryCount = timestampsPerEye * viewCount;
@@ -1751,8 +1882,15 @@ StereoDrawTiming VulkanRenderer::drawViews(std::span<const DrawView> views, cons
     if (timestampQueries_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commands_, timestampQueries_, 0, queryCount);
     }
+    StereoDrawTiming timing{};
     for (uint32_t viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
-        recordEye(views[viewIndex], headInLocalSpace, passthrough, timestampsPerEye * viewIndex);
+        const auto workload = recordEye(views[viewIndex], headInLocalSpace, passthrough,
+                                        timestampsPerEye * viewIndex);
+        if (viewIndex == 0) {
+            timing.workload = workload;
+        } else if (timing.workload != workload) {
+            timing.workload.reset();
+        }
     }
     const auto submitStart = cpuTiming ? DrawClock::now() : DrawClock::time_point{};
     submitCommands(cpuTiming);
@@ -1762,7 +1900,6 @@ StereoDrawTiming VulkanRenderer::drawViews(std::span<const DrawView> views, cons
         cpuTiming->submitWaitMs = Milliseconds(completed - submitStart).count();
     }
 
-    StereoDrawTiming timing{};
     if (timestampQueries_ == VK_NULL_HANDLE) {
         return timing;
     }
@@ -1787,8 +1924,8 @@ StereoDrawTiming VulkanRenderer::drawViews(std::span<const DrawView> views, cons
     return timing;
 }
 
-void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough,
-                               uint32_t firstQuery) {
+DrawWorkload VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough,
+                                       uint32_t firstQuery) {
     const Eye& eye = eyes_.at(view.eye);
     const Target& target = eye.targets.at(view.imageIndex);
     const auto& viewInLocalSpace = view.viewInLocalSpace;
@@ -1820,6 +1957,7 @@ void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalS
     vkCmdSetScissor(commands_, 0, 1, &area);
     const bool showViewer = sceneMode_ == SceneMode::DicomViewer;
     const bool showMesh = showingMesh();
+    DrawWorkload workload{showViewer ? DrawContent::VolumeIdle : DrawContent::Scene, std::nullopt};
     const auto& geometry = showMesh ? *meshGeometry_ : *geometry_;
     const VkDeviceSize offset = 0;
     const auto bindGeometry = [&] {
@@ -1845,6 +1983,7 @@ void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalS
                           viewerDisplayTable(*volumePlacement_.localFromTable, volumePlacement_.zoom)).matrix);
     }
     if (!showMesh && volume_ && (!showViewer || volumePlaced)) {
+        workload.content = DrawContent::Volume;
         const auto volumeFromEye = multiply(volume_->volumeFromLocal, localFromEye(viewInLocalSpace));
         const auto& extent = volume_->extentMetres;
         const auto bounds = volume_->voi ? volume_->voi->bounds() : VoiBounds{};
@@ -1907,13 +2046,13 @@ void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalS
         drawScene(clipFromLocal.matrix);
     }
     if (showMesh) {
-        drawMesh(clipFromLocal);
+        workload = drawMesh(clipFromLocal);
     }
 
     const auto hud = viewerHud();
     const auto tableFeedback = roomFeedback();
     const bool showHud = !showViewer || hud.visible;
-    const bool showViewerControls = showViewer && (showMesh || !dicomImportInProgress(dicomImportStatus_));
+    const bool showViewerControls = showViewer && !viewerImportBlockingControls();
     if (showHud || (showViewerControls && hud.hands) || tableFeedback) {
         bindGeometry();
         const VkClearAttachment statusDepth{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .clearValue = clear[1]};
@@ -1948,7 +2087,8 @@ void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalS
         };
         const auto buttonSelected = [this](ViewerButton button) {
             return (button == ViewerButton::Skin && viewerSkinEnabled_) ||
-                   (button == ViewerButton::Move && viewerHandInteraction_.moveArmed());
+                   (button == ViewerButton::Move && viewerHandInteraction_.moveArmed()) ||
+                   (button == ViewerButton::ToggleSpeed && speedModeEnabled_);
         };
         vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                            sizeof(ColumnMajorMatrix), clipFromHead.matrix.data());
@@ -2034,6 +2174,7 @@ void VulkanRenderer::recordEye(const DrawView& view, const XrPosef& headInLocalS
     if (timestampQueries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampQueries_, firstQuery + 1);
     }
+    return workload;
 }
 
 }  // namespace dicomnav::xr

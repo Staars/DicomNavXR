@@ -35,6 +35,8 @@ inline Transform<LocalSpace, HeadSpace> localFromHead(const XrPosef& headInLocal
     return {detail::matrixFromPose(headInLocalSpace)};
 }
 
+inline constexpr float eyeNearMetres = 0.05f;
+
 inline Transform<ClipSpace, EyeSpace> clipFromEye(const XrFovf& fov) {
     const float left = std::tan(fov.angleLeft);
     const float right = std::tan(fov.angleRight);
@@ -42,7 +44,7 @@ inline Transform<ClipSpace, EyeSpace> clipFromEye(const XrFovf& fov) {
     const float down = std::tan(fov.angleDown);
     const float width = right - left;
     const float height = up - down;
-    const float near = 0.05f;
+    const float near = eyeNearMetres;
     const float far = 20.0f;
     // OpenXR view space has negative Z forward. Vulkan clip space has Y down and Z in [0, 1].
     return {{

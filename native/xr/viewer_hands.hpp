@@ -324,6 +324,7 @@ inline constexpr std::array<ViewerButtonBounds, viewerButtons.size()> viewerWris
     ViewerButtonBounds{-0.126f, 0.118f,  0.110f,  0.072f},  // Reverse
     ViewerButtonBounds{ 0.000f, 0.118f,  0.110f,  0.072f},  // Confirm
     ViewerButtonBounds{ 0.126f, 0.118f,  0.110f,  0.072f},  // Manual
+    ViewerButtonBounds{ 0.126f, 0.118f, -0.066f, -0.104f},  // Speed
     ViewerButtonBounds{},  // Quit uses the main HUD.
 };
 

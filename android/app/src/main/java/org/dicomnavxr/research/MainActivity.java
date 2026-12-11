@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends NativeActivity {
     private static final String LOG_TAG = "DicomNavXR";
+    private static final String MESH_BENCHMARK = "mesh_benchmark";
     private static final String STANDALONE_MESH = "standalone_mesh";
     private static final String PAIRED_PACKAGE = "paired_package";
     private static final int PICK_DICOM_FOLDER = 1;
@@ -42,6 +43,11 @@ public final class MainActivity extends NativeActivity {
     private static final int PACKAGE_RESTORE_PREVIOUS = 4;
     private static final int PACKAGE_OPEN_PAIR = 5;
     private static final int PACKAGE_INVALID = 1;
+    // These values match CtPackageProfile in dicom_bridge.hpp.
+    private static final int PACKAGE_INITIAL_PROFILE = -1;
+    private static final int PACKAGE_BASELINE = 0;
+    private static final int PACKAGE_FAST = 1;
+    private static final int PACKAGE_FASTEST = 2;
     // A recreated Activity must not remove staging files while its predecessor is importing.
     private static final ExecutorService DICOM_WORKER = Executors.newSingleThreadExecutor();
     private enum ImportSource {
@@ -69,6 +75,9 @@ public final class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (getIntent().getBooleanExtra(MESH_BENCHMARK, false)) {
+            return;
+        }
         requestViewerMode(getIntent().getBooleanExtra(STANDALONE_MESH, false), false);
         Path stage = LocalDicomFiles.stagingDirectory(this);
         DICOM_WORKER.execute(() -> {
@@ -84,7 +93,8 @@ public final class MainActivity extends NativeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (!intent.hasExtra(STANDALONE_MESH) && !intent.hasExtra(PAIRED_PACKAGE)) {
+        if (getIntent().getBooleanExtra(MESH_BENCHMARK, false)
+                || (!intent.hasExtra(STANDALONE_MESH) && !intent.hasExtra(PAIRED_PACKAGE))) {
             return;
         }
         requestViewerMode(intent.getBooleanExtra(STANDALONE_MESH, false),
@@ -271,13 +281,14 @@ public final class MainActivity extends NativeActivity {
 
     private boolean decodeCtPackage(LocalPackageStore store, LocalPackageStore.Selection selection, boolean pair)
             throws IOException {
-        Path volume = pair ? selection.path().resolve("volume.lvrct") : selection.path();
-        Path mesh = pair ? selection.path().resolve("mesh.ply") : null;
-        boolean filesPresent = Files.isRegularFile(volume, LinkOption.NOFOLLOW_LINKS)
-                && (mesh == null || Files.isRegularFile(mesh, LinkOption.NOFOLLOW_LINKS));
+        var files = pair ? LocalPackageStore.pairFiles(selection.path(), PACKAGE_BASELINE) : null;
+        Path volume = files != null ? files.volume() : selection.path();
+        boolean filesPresent = files != null ? files.available() : Files.isRegularFile(volume, LinkOption.NOFOLLOW_LINKS);
+        boolean speedAvailable = pair && (LocalPackageStore.pairFiles(selection.path(), PACKAGE_FASTEST).available()
+                || LocalPackageStore.pairFiles(selection.path(), PACKAGE_FAST).available());
         int result = importCtPackage(filesPresent ? volume.toString() : null,
-                filesPresent && mesh != null ? mesh.toString() : null,
-                selection.id(), selection.origin().nativeValue);
+                filesPresent && files != null ? files.mesh().toString() : null,
+                selection.id(), selection.origin().nativeValue, speedAvailable, PACKAGE_INITIAL_PROFILE);
         if (result != PACKAGE_INVALID) {
             return true;
         }
@@ -286,6 +297,35 @@ public final class MainActivity extends NativeActivity {
         }
         showDicomUploadError("The CT package could not be verified and opened.");
         return false;
+    }
+
+    // Called with the active generation ID. Switching profiles never claims a new transfer.
+    private void startCtPackageProfile(String id, int profile) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                DICOM_WORKER.execute(() -> loadCtPackageProfile(id, profile));
+            }
+        });
+    }
+
+    private void loadCtPackageProfile(String id, int profile) {
+        try {
+            var store = new LocalPackageStore(this, LocalPackageStore.Kind.PAIR);
+            var selection = store.committed(LocalPackageStore.Origin.CURRENT);
+            if (selection != null && id.equals(selection.id())) {
+                int lastProfile = profile == PACKAGE_BASELINE ? PACKAGE_BASELINE : PACKAGE_FAST;
+                for (int candidate = profile; candidate >= lastProfile; --candidate) {
+                    var files = LocalPackageStore.pairFiles(selection.path(), candidate);
+                    if (files.available() && importCtPackage(files.volume().toString(), files.mesh().toString(),
+                            id, selection.origin().nativeValue, true, candidate) != PACKAGE_INVALID) {
+                        return;
+                    }
+                }
+            }
+        } catch (IOException | SecurityException error) {
+            Log.w(LOG_TAG, "CT speed profile storage could not be accessed");
+        }
+        reportCtPackageProfileError();
     }
 
     // Called only after candidate textures and display geometry are ready on the OpenXR thread.
@@ -367,7 +407,9 @@ public final class MainActivity extends NativeActivity {
 
     // The paths are valid only for the duration of this call.
     private native String importDicomSeries(String[] paths, boolean trialRoi, String envelopePath);
-    private native int importCtPackage(String path, String meshPath, String generation, int origin);
+    private native int importCtPackage(String path, String meshPath, String generation, int origin,
+                                       boolean speedAvailable, int profile);
+    private native void reportCtPackageProfileError();
     private native void reportCtPackageStorageError();
     private native void reportDicomPickerStatus(int status);
     private native void reportDicomStagingProgress(int percent);

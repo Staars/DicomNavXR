@@ -5,9 +5,11 @@ plugins {
 def withDicom = providers.gradleProperty('withDicom').orElse('false').get().toBoolean()
 def withCameraProbe = providers.gradleProperty('withCameraProbe').orElse('false').get().toBoolean()
 def withCtTrial = providers.gradleProperty('withCtTrial').orElse('false').get().toBoolean()
+def withMeshLod = providers.gradleProperty('withMeshLod').orElse('false').get().toBoolean()
 def dcmtkArchive = providers.gradleProperty('dcmtkArchive').orNull
 def dcmtkSourceDir = providers.gradleProperty('dcmtkSourceDir').orNull
 def apriltagArchive = providers.gradleProperty('apriltagArchive').orNull
+def meshoptimizerArchive = providers.gradleProperty('meshoptimizerArchive').orNull
 
 android {
     namespace = 'org.dicomnavxr.research'
@@ -19,7 +21,7 @@ android {
         applicationId = 'org.dicomnavxr.research'
         minSdk = 32
         targetSdk = 34
-        versionCode = 4
+        versionCode = 5
         versionName = '0.3.0'
         if (!withDicom) {
             versionNameSuffix = '-nodicom'
@@ -46,7 +48,9 @@ android {
     buildTypes.debug {
         externalNativeBuild.cmake.arguments "-DDICOMNAV_ENABLE_CAMERA_MARKERS=${withCameraProbe ? 'ON' : 'OFF'}",
             "-DDICOMNAV_APRILTAG_ARCHIVE=${apriltagArchive ? rootProject.file(apriltagArchive).absolutePath : ''}",
-            "-DDICOMNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}"
+            "-DDICOMNAV_ENABLE_CT_TRIAL=${withCtTrial && !withCameraProbe ? 'ON' : 'OFF'}",
+            "-DDICOMNAV_ENABLE_MESH_LOD=${withMeshLod ? 'ON' : 'OFF'}",
+            "-DDICOMNAV_MESHOPTIMIZER_ARCHIVE=${meshoptimizerArchive ? rootProject.file(meshoptimizerArchive).absolutePath : ''}"
         if (withCameraProbe) {
             applicationIdSuffix = '.cameraprobe'
             versionNameSuffix = '-camera-probe-apriltag'
@@ -61,6 +65,9 @@ android {
             res.srcDir 'src/cameraProbe/res'
             assets.srcDir 'src/cameraProbe/assets'
         }
+    }
+    if (withMeshLod) {
+        sourceSets.debug.assets.srcDir 'src/meshLod/assets'
     }
 
     externalNativeBuild {

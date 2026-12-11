@@ -48,6 +48,7 @@ struct LaunchOptions {
     bool simulatePassthroughFailure = false;
     bool stereoTest = false;
     bool renderBenchmark = false;
+    bool meshBenchmark = false;
     bool volumeTransfer = false;
     bool volumeMip = false;
     bool volumeClip = false;
@@ -57,17 +58,26 @@ struct LaunchOptions {
     int32_t tableClearanceMm = defaultTableClearanceMm;
     int32_t renderScalePercent = maxRenderScalePercent;
     uint32_t dicomVolumeFactor = 1;
+    MeshLodMode meshLodMode = MeshLodMode::Full;
 
     bool dicomPickerEnabled() const {
-        return DICOMNAV_DICOM_ENABLED && !stereoTest;
+        return DICOMNAV_DICOM_ENABLED && !stereoTest && !meshBenchmark;
     }
 
     bool ctPackagesEnabled() const {
-        return !stereoTest && !loadStagedRoi && !loadStagedHybrid;
+        return !stereoTest && !meshBenchmark && !loadStagedRoi && !loadStagedHybrid;
+    }
+
+    bool volumeViewerEnabled() const {
+        return dicomPickerEnabled() || ctPackagesEnabled();
     }
 
     bool viewerEnabled() const {
-        return dicomPickerEnabled() || ctPackagesEnabled();
+        return volumeViewerEnabled() || meshBenchmark;
+    }
+
+    bool viewerInputEnabled() const {
+        return volumeViewerEnabled() || (meshBenchmark && meshLodMode == MeshLodMode::Adaptive);
     }
 
     SceneMode sceneMode() const {
@@ -79,10 +89,12 @@ struct LaunchOptions {
 
     VolumeRenderOptions volumeRenderOptions() const {
         VolumeRenderOptions render{
-            .transfer = viewerEnabled() && volumeTransfer && !volumeMip,
+            .transfer = volumeViewerEnabled() && volumeTransfer && !volumeMip,
             .hybrid = loadStagedHybrid,
             .allowCtPackages = ctPackagesEnabled(),
+            .meshBenchmark = meshBenchmark,
             .tableClearanceMetres = static_cast<float>(tableClearanceMm / millimetresPerMetre),
+            .meshLodMode = meshLodMode,
         };
         if (volumeClip) {
             render.clipOffsetMetres = static_cast<float>(clipOffsetMm) / 1000.0f;
@@ -130,6 +142,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         std::pair{"simulate_passthrough_failure", &LaunchOptions::simulatePassthroughFailure},
         std::pair{"stereo_test", &LaunchOptions::stereoTest},
         std::pair{"render_benchmark", &LaunchOptions::renderBenchmark},
+        std::pair{"mesh_benchmark", &LaunchOptions::meshBenchmark},
         std::pair{"volume_transfer", &LaunchOptions::volumeTransfer},
         std::pair{"volume_mip", &LaunchOptions::volumeMip},
         std::pair{"volume_clip", &LaunchOptions::volumeClip},
@@ -144,7 +157,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             env->PopLocalFrame(nullptr);
             throw std::runtime_error("Cannot allocate an Android launch option name");
         }
-        const auto fallback = field == &LaunchOptions::volumeTransfer && options.viewerEnabled()
+        const auto fallback = field == &LaunchOptions::volumeTransfer && options.volumeViewerEnabled()
                                   ? JNI_TRUE : JNI_FALSE;
         options.*field = env->CallBooleanMethod(intent, getBooleanExtra, key, fallback) == JNI_TRUE;
         const bool failed = clearJavaException(env);
@@ -153,6 +166,15 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
             env->PopLocalFrame(nullptr);
             throw std::runtime_error("Cannot read Android launch options");
         }
+    }
+    if (options.meshBenchmark) {
+        if (!DICOMNAV_MESH_LOD_ENABLED || options.stereoTest || options.volumeTransfer || options.volumeMip ||
+            options.volumeClip || options.loadStagedRoi || options.loadStagedHybrid || options.simulatePassthroughFailure) {
+            env->PopLocalFrame(nullptr);
+            throw std::runtime_error("Mesh benchmark requires the mesh LOD APK and a mesh-only launch.");
+        }
+        options.renderBenchmark = true;
+        options.forceOpaque = true;
     }
     const auto getIntExtra = env->GetMethodID(intentClass, "getIntExtra", "(Ljava/lang/String;I)I");
     if (clearJavaException(env) || !getIntExtra) {
@@ -181,6 +203,14 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
     options.renderScalePercent = readIntExtra("render_scale_percent", maxRenderScalePercent);
     options.dicomVolumeFactor = static_cast<uint32_t>(readIntExtra("dicom_volume_factor", defaultDicomFactor));
     options.tableClearanceMm = readIntExtra("table_clearance_mm", defaultTableClearanceMm);
+#if DICOMNAV_MESH_LOD_ENABLED
+    const jint meshLod = readIntExtra("mesh_lod", 0);
+    if (meshLod < static_cast<jint>(MeshLodMode::Adaptive) || meshLod > static_cast<jint>(MeshLodMode::Quarter)) {
+        env->PopLocalFrame(nullptr);
+        throw std::runtime_error("mesh_lod must be -1, 0, 1 or 2");
+    }
+    options.meshLodMode = static_cast<MeshLodMode>(meshLod);
+#endif
     if (options.volumeClip) {
         options.clipOffsetMm = readIntExtra("clip_offset_mm", 0);
     }
@@ -195,7 +225,7 @@ LaunchOptions readLaunchOptions(JNIEnv* env, jobject activity) {
         options.renderScalePercent > maxRenderScalePercent) {
         throw std::runtime_error("render_scale_percent must be between 20 and 100");
     }
-    if (!dicomnav::valid_dicom_reduction_factor(options.dicomVolumeFactor)) {
+    if (!dicomnav::valid_dicom_preview_reduction_factor(options.dicomVolumeFactor)) {
         throw std::runtime_error("dicom_volume_factor must be 1, 2, 4, 8 or 16");
     }
     if (options.loadStagedHybrid &&
@@ -299,9 +329,21 @@ struct TimingSamples {
     double max() const { return count ? maximum : NAN; }
 };
 
+const char* drawContentName(DrawContent content) {
+    switch (content) {
+        case DrawContent::Scene: return "scene";
+        case DrawContent::VolumeIdle: return "volume_idle";
+        case DrawContent::Volume: return "volume";
+        case DrawContent::MeshIdle: return "mesh_idle";
+        case DrawContent::Mesh: return "mesh";
+    }
+    return "unknown";
+}
+
 struct FrameMetrics {
     FrameClock::time_point runStart{};
     FrameClock::time_point lastReport{};
+    std::optional<DrawWorkload> workload;
     XrTime previousDisplayTime = 0;
     XrDuration previousPeriod = 0;
     TimingSamples cpuWall;
@@ -323,6 +365,9 @@ struct FrameMetrics {
                  const DrawCpuTiming& drawCpuTiming, const StereoDrawTiming& drawGpuTiming) {
         if (runStart == FrameClock::time_point{}) {
             runStart = lastReport = now;
+        }
+        if (submitted && workload != drawGpuTiming.workload) {
+            *this = {.runStart = runStart, .lastReport = now, .workload = drawGpuTiming.workload};
         }
         discarded += frameDiscarded;
         if (!resumed) {
@@ -367,15 +412,19 @@ struct FrameMetrics {
         if (now - lastReport < std::chrono::seconds{10}) {
             return false;
         }
+        const char* view = rendered == 0 ? "none" : workload ? drawContentName(workload->content) : "unknown";
+        const int meshLod = rendered != 0 && workload && workload->meshLod ?
+            static_cast<int>(*workload->meshLod) : -1;
         __android_log_print(
             ANDROID_LOG_INFO, logTag,
-            "M2 frame elapsed_s=%.1f period_ms=%.3f rendered=%u paused=%u no_render=%u invalid_views=%u "
+            "M2 frame elapsed_s=%.1f period_ms=%.3f view=%s mesh_lod=%d "
+            "rendered=%u paused=%u no_render=%u invalid_views=%u "
             "xr_discarded=%u predicted_gaps=%" PRIu64 " cpu_wall_mean_ms=%.3f cpu_wall_max_ms=%.3f "
             "cpu_thread_samples=%u cpu_thread_mean_ms=%.3f cpu_thread_max_ms=%.3f "
             "cpu_record_mean_ms=%.3f cpu_submit_wait_mean_ms=%.3f cpu_fence_wait_mean_ms=%.3f "
             "gpu_frame_samples=%u gpu_frame_mean_ms=%.3f gpu_frame_max_ms=%.3f "
             "gpu_left_mean_ms=%.3f gpu_right_mean_ms=%.3f",
-            std::chrono::duration<double>(now - runStart).count(), frame.predictedDisplayPeriod / 1e6,
+            std::chrono::duration<double>(now - runStart).count(), frame.predictedDisplayPeriod / 1e6, view, meshLod,
             rendered, paused, noRender, invalidViews, discarded, predictedGaps,
             cpuWall.mean(), cpuWall.max(), cpuThread.count, cpuThread.mean(), cpuThread.max(),
             cpuRecord.mean(), cpuSubmitWait.mean(), cpuFenceWait.mean(), gpuFrame.count, gpuFrame.mean(), gpuFrame.max(),
@@ -383,6 +432,7 @@ struct FrameMetrics {
         *this = {
             .runStart = runStart,
             .lastReport = now,
+            .workload = workload,
             .previousDisplayTime = previousDisplayTime,
             .previousPeriod = previousPeriod,
         };
@@ -426,6 +476,7 @@ public:
 
     void initialize(const std::function<void()>& pollStartupEvents);
     void openRequestedPair(JNIEnv* env, DicomInbox& inbox);
+    void openRequestedSpeed(JNIEnv* env, DicomInbox& inbox);
     void updateViewerMode(JNIEnv* env);
     bool pollEvents();
     ViewerInput pollViewerActions();
@@ -475,6 +526,12 @@ private:
         std::optional<std::array<bool, 2>> reportedActivity;
     };
 
+    struct ActivePair {
+        CtPackageImport package;
+        DicomSeriesGeometry geometry;
+        std::size_t meshIndexCount;
+    };
+
     ANativeActivity* activity_;
     JNIEnv* env_;
     LaunchOptions options_;
@@ -508,6 +565,8 @@ private:
     std::array<XrSwapchain, eyeCount> swapchains_{};
     std::array<XrExtent2Di, eyeCount> sizes_{};
     VulkanRenderer graphics_;
+    std::optional<ActivePair> activePair_;
+    bool switchingSpeed_ = false;
     XrPassthroughFB passthrough_ = XR_NULL_HANDLE;
     XrPassthroughLayerFB passthroughLayer_ = XR_NULL_HANDLE;
     PFN_xrDestroyPassthroughFB destroyFeature_ = nullptr;
@@ -623,7 +682,7 @@ void XrApp::initializeInstance() {
     if (runtimeMetricsAvailable_) {
         enabled.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
     }
-    if (options_.viewerEnabled()) {
+    if (options_.viewerInputEnabled()) {
         touchPlusAvailable_ = available(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
         if (touchPlusAvailable_) {
             enabled.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
@@ -642,7 +701,7 @@ void XrApp::initializeInstance() {
         __android_log_print(ANDROID_LOG_INFO, logTag, "XR_FB_passthrough unavailable; using opaque VR");
     }
     const auto controllerExtensionCount = enabled.size();
-    handTrackingAvailable_ = options_.viewerEnabled() && available(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
+    handTrackingAvailable_ = options_.viewerInputEnabled() && available(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
                              available(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     if (handTrackingAvailable_) {
         enabled.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
@@ -798,7 +857,10 @@ void XrApp::initialize(const std::function<void()>& pollStartupEvents) {
         }
     }
     createSwapchains(views, pollStartupEvents);
-    if (options_.viewerEnabled()) {
+    if (options_.meshBenchmark) {
+        loadSyntheticBenchmarkMesh(activity_->internalDataPath, graphics_);
+    }
+    if (options_.viewerInputEnabled()) {
         initializeViewerHands();
         try {
             initializeViewerActions();
@@ -1323,6 +1385,20 @@ void XrApp::openRequestedPair(JNIEnv* env, DicomInbox& inbox) {
     }
 }
 
+void XrApp::openRequestedSpeed(JNIEnv* env, DicomInbox& inbox) {
+    if (!graphics_.takeSpeedModeRequest() || !focused_ || !inbox.canOpenPicker() ||
+        !activePair_ || !activePair_->package.speedAvailable) {
+        return;
+    }
+    cancelViewerInput();
+    const auto profile = graphics_.speedModeEnabled() ? CtPackageProfile::Baseline : CtPackageProfile::Fastest;
+    DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
+    switchingSpeed_ = startCtPackageProfile(env, activity_->clazz, activePair_->package, profile);
+    if (!switchingSpeed_) {
+        DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::SpeedProfileFailed);
+    }
+}
+
 void XrApp::updateViewerMode(JNIEnv* env) {
     const auto request = viewerLaunchRequest.exchange(ViewerLaunchRequest::None);
     auto mode = graphics_.takeViewerModeRequest();
@@ -1467,11 +1543,14 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
                               const std::function<bool()>& pollUploadEvents) {
     auto [status, progressPercent, pending] = inbox.take();
     if (!pending) {
+        switchingSpeed_ = switchingSpeed_ && dicomImportInProgress(status);
         graphics_.setDicomImportStatus(dicomPicker_ == XR_NULL_HANDLE && !locateHandJoints_ && status == DicomImportStatus::Idle
                                                ? DicomImportStatus::PickerUnavailable : status,
-                                       progressPercent);
+                                       progressPercent, switchingSpeed_);
         return;
     }
+    const auto profile = pending->package ? pending->package->profile : CtPackageProfile::Initial;
+    const bool switchingProfile = profile != CtPackageProfile::Initial;
     __android_log_print(ANDROID_LOG_INFO, logTag, "DICOM upload started");
     FrameClock::time_point nextProgressFrame{};
     std::exception_ptr frameFailure;
@@ -1479,7 +1558,7 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
     const auto reportUpload = [&](int percent) {
         try {
             if (pollUploadEvents() && FrameClock::now() >= nextProgressFrame) {
-                graphics_.setDicomImportStatus(DicomImportStatus::Uploading, percent);
+                graphics_.setDicomImportStatus(DicomImportStatus::Uploading, percent, switchingProfile);
                 renderFrame(true, nullptr, {});
                 nextProgressFrame = FrameClock::now() + std::chrono::milliseconds(50);
             }
@@ -1489,6 +1568,35 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
         }
     };
     try {
+        if (switchingProfile) {
+            if (!switchingSpeed_ || !activePair_ || pending->package->generation != activePair_->package.generation ||
+                !pending->mesh || !graphics_.hasLinkedMesh()) {
+                throw std::runtime_error("CT speed profile does not match the active transfer");
+            }
+            const auto ratio = 1u << static_cast<unsigned>(profile);
+            const auto expected = reduced_dicom_geometry(activePair_->geometry, ratio);
+            const auto& actual = pending->volume.geometry;
+            const auto sameDimensions = [](Extent3u a, Extent3u b) {
+                return a.x == b.x && a.y == b.y && a.z == b.z;
+            };
+            const auto sameVector = [](const auto& a, const auto& b, double tolerance) {
+                return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance &&
+                    std::abs(a.z - b.z) <= tolerance;
+            };
+            if (pending->package->reductionFactor != activePair_->package.reductionFactor * ratio ||
+                !sameDimensions(actual.dimensions, expected.dimensions) ||
+                !sameVector(actual.spacing, expected.spacing, 1e-5) ||
+                !sameVector(actual.first_voxel_center, expected.first_voxel_center, 1e-5) ||
+                !sameVector(actual.column_direction, expected.column_direction, 1e-8) ||
+                !sameVector(actual.row_direction, expected.row_direction, 1e-8) ||
+                !sameVector(actual.slice_direction, expected.slice_direction, 1e-8)) {
+                throw std::runtime_error("CT speed profile geometry differs from the active transfer");
+            }
+            if (ratio > 1 && (sameDimensions(actual.dimensions, activePair_->geometry.dimensions) ||
+                             pending->mesh->indices.size() >= activePair_->meshIndexCount)) {
+                throw std::runtime_error("CT speed profile does not reduce the paired data");
+            }
+        }
         std::function<void()> commit;
         if (pending->package) {
             commit = [&] {
@@ -1501,15 +1609,43 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
         }
         graphics_.setDicomVolume(pending->volume, reportUpload, pending->tissueBounds, pending->trialRoi,
                                  pending->envelope, commit, pending->mesh ? &*pending->mesh : nullptr,
-                                 options_.loadStagedHybrid && !pending->package);
-        roomTables_.stop();
-        roomPermissionDeadline_.reset();
-        roomPermissionDenied_ = false;
+                                 options_.loadStagedHybrid && !pending->package,
+                                 switchingProfile ? std::optional{profile != CtPackageProfile::Baseline} : std::nullopt);
+        if (switchingProfile) {
+            switchingSpeed_ = false;
+            __android_log_print(ANDROID_LOG_INFO, logTag, "Viewer speed profile active: %d", static_cast<int>(profile));
+        } else {
+            activePair_.reset();
+            if (pending->package && pending->mesh) {
+                activePair_.emplace(ActivePair{std::move(*pending->package), pending->volume.geometry,
+                                               pending->mesh->indices.size()});
+            }
+            graphics_.setSpeedAvailable(activePair_ && activePair_->package.speedAvailable);
+            roomTables_.stop();
+            roomPermissionDeadline_.reset();
+            roomPermissionDenied_ = false;
+        }
         metrics_ = {};
-        inbox.finishUpload(true);
+        inbox.finishUpload(switchingProfile ? DicomImportStatus::Idle : DicomImportStatus::AwaitingPlacement);
     } catch (const std::exception& error) {
         if (frameFailure) {
             std::rethrow_exception(frameFailure);
+        }
+        if (switchingProfile) {
+            __android_log_print(ANDROID_LOG_WARN, logTag, "Viewer speed profile failed: %s", error.what());
+            inbox.finishUpload(DicomImportStatus::SpeedProfileFailed);
+            pending.reset();
+            if (profile == CtPackageProfile::Fastest && activePair_ && !storageFailed) {
+                DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::Staging);
+                switchingSpeed_ = startCtPackageProfile(env, activity_->clazz, activePair_->package, CtPackageProfile::Fast);
+                if (switchingSpeed_) {
+                    return;
+                }
+                DicomInbox::reportPickerStatus(env, activity_->clazz, DicomImportStatus::SpeedProfileFailed);
+            }
+            switchingSpeed_ = false;
+            graphics_.setDicomImportStatus(DicomImportStatus::SpeedProfileFailed);
+            return;
         }
         const auto package = std::move(pending->package);
         if (package) {
@@ -1521,7 +1657,7 @@ void XrApp::receiveDicomVolume(JNIEnv* env, DicomInbox& inbox,
             __android_log_print(ANDROID_LOG_WARN, logTag, "DICOM upload failed: %s", error.what());
         }
         const auto failure = storageFailed ? DicomImportStatus::PackageStorageFailed : DicomImportStatus::UploadFailed;
-        inbox.finishUpload(false, failure);
+        inbox.finishUpload(failure);
         pending.reset();
         if (status == DicomImportStatus::Uploading) {
             graphics_.setDicomImportStatus(failure);
@@ -1564,7 +1700,7 @@ void XrApp::createSwapchains(const std::vector<XrViewConfigurationView>& config,
     }
     graphics_.createScene(static_cast<VkFormat>(*color), activity_->assetManager,
                           options_.sceneMode(), renderOptions, options_.renderBenchmark);
-    if (options_.viewerEnabled()) {
+    if (options_.volumeViewerEnabled()) {
         __android_log_print(ANDROID_LOG_INFO, logTag,
                             "M3 volume_transfer=%d volume_clip=%d clip_offset_mm=%d table_clearance_mm=%d",
                             renderOptions.transfer, options_.volumeClip, options_.clipOffsetMm,
@@ -2094,7 +2230,7 @@ extern "C" void android_main(android_app* app) {
         XrApp xr(app->activity, env, options);
         xr.initialize(pollStartupEvents);
         std::optional<DicomInbox> dicomInbox;
-        if (options.viewerEnabled()) {
+        if (options.volumeViewerEnabled()) {
             const bool transfer = options.volumeRenderOptions().transfer;
             const auto filter = transfer ? dicomnav::DicomReductionFilter::Mean
                                          : dicomnav::DicomReductionFilter::Maximum;
@@ -2146,16 +2282,19 @@ extern "C" void android_main(android_app* app) {
             }
             if (xr.running()) {
                 ViewerInput input;
-                if (state.resumed && xr.userPresent() && dicomInbox) {
-                    xr.updateViewerMode(env);
-                    xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
-                    if (state.resumed && xr.running() && xr.userPresent()) {
+                if (state.resumed && xr.userPresent()) {
+                    if (dicomInbox) {
+                        xr.updateViewerMode(env);
+                        xr.receiveDicomVolume(env, *dicomInbox, pollUploadEvents);
+                    }
+                    if (options.viewerInputEnabled() && state.resumed && xr.running() && xr.userPresent()) {
                         input = xr.pollViewerActions();
                     }
                 }
                 if (xr.running()) {
                     xr.renderFrame(state.resumed && xr.userPresent(), dicomInbox ? &*dicomInbox : nullptr, input);
                     if (dicomInbox) {
+                        xr.openRequestedSpeed(env, *dicomInbox);
                         xr.openRequestedDicom(env, *dicomInbox);
                     }
                 }

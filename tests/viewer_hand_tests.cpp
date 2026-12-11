@@ -689,6 +689,35 @@ bool checkMeshControls() {
     return click().button == ViewerButton::SwitchView && !click().button;
 }
 
+bool checkSpeedButton() {
+    constexpr auto speed = ViewerButton::ToggleSpeed;
+    constexpr auto index = static_cast<std::size_t>(speed);
+    const auto mainBounds = viewerButtons[index];
+    const auto wristBounds = viewerWristButtons[index];
+    const auto headFromAim = translation<HeadSpace, ViewerAimSpace>(
+        mainBounds.centerX, (mainBounds.top + mainBounds.bottom) / 2, -0.4f);
+    const auto menuFromAim = translation<WristMenuSpace, ViewerAimSpace>(
+        wristBounds.centerX, (wristBounds.top + wristBounds.bottom) / 2, 0.25f);
+    for (const bool meshView : {false, true}) {
+        ViewerHud hud{.hands = true, .volumePlaced = true, .meshView = meshView, .canToggleSpeed = true};
+        const auto mainHit = viewerButtonHit(headFromAim, hud);
+        const auto wristHit = viewerWristButtonHit(menuFromAim, hud);
+        if (!mainHit || mainHit->button != speed || !wristHit || wristHit->button != speed) {
+            return false;
+        }
+        hud.visible = false;
+        if (viewerButtonHit(headFromAim, hud)) {
+            return false;
+        }
+        hud.visible = true;
+        hud.canToggleSpeed = false;
+        if (viewerButtonHit(headFromAim, hud) || viewerWristButtonHit(menuFromAim, hud)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -738,6 +767,10 @@ int main() {
     }
     if (!checkMeshControls() || !checkMoveAndBodyRotation(true) || !checkBimanualSceneGrab(true)) {
         std::cerr << "Shared mesh gestures or volume-only control suppression failed\n";
+        return 1;
+    }
+    if (!checkSpeedButton()) {
+        std::cerr << "Speed HUD or wrist menu hit test failed\n";
         return 1;
     }
 }

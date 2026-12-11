@@ -25,7 +25,7 @@ inline constexpr float viewerReleaseThreshold = 0.45f;
 
 enum class ViewerButton : std::size_t {
     Reset, VoiOnly, Skin, Vessels, Move, Hide, Picker, OpenHud, SwitchView,
-    PlaceOnTable, ReverseOnTable, ConfirmOnTable, ManualPlacement, Quit
+    PlaceOnTable, ReverseOnTable, ConfirmOnTable, ManualPlacement, ToggleSpeed, Quit
 };
 
 struct ViewerButtonBounds {
@@ -49,6 +49,7 @@ inline constexpr std::array viewerButtons{
     ViewerButtonBounds{},
     ViewerButtonBounds{},
     ViewerButtonBounds{},
+    ViewerButtonBounds{ 0.000f, 0.245f, -0.274f, -0.346f},
     ViewerButtonBounds{-0.315f, 0.180f, -0.186f, -0.258f},
 };
 static_assert(viewerButtons.size() == static_cast<std::size_t>(ViewerButton::Quit) + 1);
@@ -73,6 +74,7 @@ struct ViewerHud {
     bool choosingTable = false;
     bool canConfirmTable = false;
     bool attachedToTable = false;
+    bool canToggleSpeed = false;
 
     bool shows(ViewerButton button) const {
         if (choosingTable && button != ViewerButton::Quit) {
@@ -86,6 +88,7 @@ struct ViewerHud {
             case ViewerButton::OpenHud: return false;
             case ViewerButton::Picker: return hands && pickerAvailable && !meshView;
             case ViewerButton::SwitchView: return canSwitchView;
+            case ViewerButton::ToggleSpeed: return canToggleSpeed;
             case ViewerButton::Hide: return hands && volumePlaced;
             case ViewerButton::Reset: return volumePlaced && !choosingTable && !attachedToTable;
             case ViewerButton::VoiOnly: return volumePlaced && voiAvailable && !meshView &&

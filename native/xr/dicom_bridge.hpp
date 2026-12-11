@@ -31,6 +31,7 @@ enum class DicomImportStatus {
     VerifyingPackage,
     PackageInvalid,
     PackageStorageFailed,
+    SpeedProfileFailed,
 };
 
 constexpr bool dicomImportInProgress(DicomImportStatus status) {
@@ -52,11 +53,15 @@ constexpr bool dicomImportInProgress(DicomImportStatus status) {
 enum class CtPackageRequest { Startup, ReloadOrPicker, Reload, RestoreCurrent, RestorePrevious, OpenPair };
 enum class CtPackageImportResult { Queued, Invalid, Inactive };
 enum class CtPackageOrigin { Incoming, Current, Previous };
+enum class CtPackageProfile { Initial = -1, Baseline, Fast, Fastest };
 
 struct CtPackageImport {
     std::string generation;
     CtPackageOrigin origin;
     bool paired = false;
+    bool speedAvailable = false;
+    CtPackageProfile profile = CtPackageProfile::Initial;
+    uint32_t reductionFactor = 1;
 };
 
 class DicomInbox {
@@ -84,12 +89,12 @@ public:
     Update take();
     bool canOpenPicker() const;
     bool canLoadPair() const;
-    void finishUpload(bool succeeded, DicomImportStatus failureStatus = DicomImportStatus::UploadFailed);
+    void finishUpload(DicomImportStatus result);
     void finishPlacement();
     static jstring import(JNIEnv* env, jobject activity, jobjectArray paths, bool trialRoi,
                           jstring envelopePath);
     static CtPackageImportResult importPackage(JNIEnv* env, jobject activity, jstring path, jstring meshPath,
-                                               jstring generation, jint origin);
+                                               jstring generation, jint origin, bool speedAvailable, jint profile);
     static void reportPickerStatus(JNIEnv* env, jobject activity, DicomImportStatus status);
     static void reportStagingProgress(JNIEnv* env, jobject activity, int percent);
 
@@ -104,6 +109,7 @@ private:
 };
 
 bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request, bool pair = false);
+bool startCtPackageProfile(JNIEnv* env, jobject activity, const CtPackageImport& package, CtPackageProfile profile);
 bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package);
 bool rejectCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package, bool storageFailed);
 bool openDicomPicker(JNIEnv* env, jobject activity);

@@ -39,6 +39,10 @@ Run the following commands from the project root. Gradle uses the pinned NDK to 
 
 The standard APK disables direct DICOM import. Transfer companion CT packages
 and their bone meshes from the Mac into the app's local storage.
+For MLX_DCM exports at factors 2, 4, 8 or 16, update the Quest viewer to a
+build that supports the new overlap-weighted mean filter. Existing native
+and maximum-filter packages still load. To prepare a reduced package for an
+earlier viewer from the command line, pass `--filter max` after the factor.
 
 The app includes `libc++_shared.so` from the NDK. According to the SDK changelog, the Khronos loader links its own C++ runtime statically and declares `stl: none` in Prefab. Check the actual AAR and the merged output during the APK build. [Khronos changelog](https://github.com/KhronosGroup/OpenXR-SDK/blob/release-1.1.54/CHANGELOG.SDK.md) · [Android NDK C++ runtimes](https://developer.android.com/ndk/guides/cpp-support)
 
@@ -58,8 +62,81 @@ With hand tracking active and the wrist menu closed, pinch the left middle
 finger and thumb together to switch views. [Bare-hand controls](../docs/HAND_CONTROLS.md)
 The views share model placement, rotation and zoom. Mesh uses the same
 hand and controller gestures for those actions, with a HUD for mesh
-inspection. The PLY keeps its original DICOM LPS coordinates and triangles.
+inspection. The selected PLY keeps its original DICOM LPS coordinates and triangles.
 [Hand controls](../docs/HAND_CONTROLS.md)
+
+### Speed mode
+
+Install the viewer with Android version code 5 or later to receive an
+MLX_DCM transfer with optimized pairs. Each transfer opens with **SPEED OFF**
+and uses the export selected in MLX_DCM. Select **SPEED OFF** in the HUD or
+left wrist menu to load the smallest optimized CT and mesh pair. The viewer
+tries the other optimized pair if the first fails to open. Select **SPEED ON**
+to return to the selected export. Switching keeps the view, placement,
+rotation, zoom and VOI window. The two speed profiles use coarser CT grids
+and fewer mesh triangles. Legacy transfers open normally.
+
+To check on Quest, send a synthetic series with all profiles, move and
+rotate it, and toggle speed in volume and mesh view. Check that the view
+and placement remain steady and that the CT grid label changes. With
+`adb logcat -s DicomNavXR`, `Viewer speed profile active` reports `2` for
+the smallest pair, `1` for the other optimized pair, and `0` for the
+selected export. Repeat with only the first optimized pair and with the
+baseline pair alone.
+
+### Triangle LOD benchmark
+
+Build the opt-in debug APK for comparisons with the synthetic PLY fixtures
+from the [host mesh benchmark](../tools/mesh_benchmark/README.md). The debug
+APK statically links meshoptimizer v1.3 at commit
+`9e1f07b159d3cb777f1c67ed31fc11fd117986f4`. CMake verifies archive SHA-256
+`e753b45fbc410031bd69cb278180ae31fa0d5430d0c3e662e3a3b100467ce0b3`.
+The APK includes the upstream MIT notice at
+`assets/licenses/meshoptimizer-MIT.txt`. [Pinned archive](https://codeload.github.com/zeux/meshoptimizer/tar.gz/9e1f07b159d3cb777f1c67ed31fc11fd117986f4) · [MIT license](https://github.com/zeux/meshoptimizer/blob/v1.3/LICENSE.md)
+
+```sh
+./android/gradlew --project-dir android --offline --no-daemon \
+  -PwithMeshLod=true -PmeshoptimizerArchive=/absolute/path/to/the-pinned-commit.tar.gz :app:assembleDebug
+python3 android/verify_apk.py --mesh-lod android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Cold start with `--ei mesh_lod 0` for full detail (the default), `1` for a
+50% triangle target, `2` for a 25% target, or `-1` for adaptive detail.
+A reduced level is only available when simplification reaches a strictly
+smaller triangle count than the preceding available level. Fixed mode falls
+back to the next available finer level. Reduced indices are generated during
+import with open borders locked and a 1.5 mm meshoptimizer error setting.
+All levels share the source vertices, original extent and placement. The
+host CSV reports the simplifier estimate and sampled surface distances separately.
+
+```sh
+fixture=build/meshoptimizer-host/tools/mesh_benchmark/synthetic-results/uneven-sphere-oblique-rgb.ply
+adb shell -T 'run-as org.dicomnavxr.research sh -c "mkdir -p files && cat > files/mesh-benchmark.ply"' < "$fixture"
+adb shell am start -S -W -a android.intent.action.MAIN -c com.oculus.intent.category.VR \
+  -n org.dicomnavxr.research/.MainActivity --ez mesh_benchmark true --ei mesh_lod 1
+adb logcat -s DicomNavXR
+```
+
+Stage a synthetic fixture from the host benchmark in that private location.
+The cold launch enables timing, opens the fixture in opaque VR, and skips CT
+startup and transfer storage. A missing or unreadable fixture aborts startup.
+The mesh appears 0.6 m in front of the initial gaze. Fixed modes lock viewer
+controls and hide the HUD. Adaptive mode keeps mesh controls available.
+Compare the fixed modes first with the same APK, fixture, initial gaze and render scale.
+`Mesh LOD requested=1 active=1` identifies the first reduced index range
+selected for both eyes. An `active` value of `0` means full detail. Use
+`M2 frame` intervals with `view=mesh`, the expected `mesh_lod`, and a positive
+`gpu_frame_samples` count. Each interval starts over when the submitted view
+or active LOD changes. `view=mesh_idle` indicates the viewer submitted no
+mesh draw. The full-detail baseline uploads only the original
+indices. Reduced modes also upload the available reduced ranges, so compare
+their resident index bytes and import time separately from draw timing.
+Use `triangle_levels.csv` from the host benchmark for
+the fixture's position-only triangle counts. For adaptive runs, check level
+changes while approaching, backing away and zooming. Adaptive mode uses the
+worse projected error estimate of the two eyes, coarsens at 0.75 pixels or less,
+refines above 1 pixel, and selects full detail when the bounds reach or
+pass either view's near plane.
 
 ### Place a local CT on a tabletop
 

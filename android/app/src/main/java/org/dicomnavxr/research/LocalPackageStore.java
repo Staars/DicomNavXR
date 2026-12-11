@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.regex.Pattern;
 
 final class LocalPackageStore {
@@ -48,6 +49,25 @@ final class LocalPackageStore {
     }
 
     record Selection(String id, Path path, Origin origin) {}
+
+    record PairFiles(Path volume, Path mesh) {
+        boolean available() {
+            return isFile(volume) && isFile(mesh);
+        }
+    }
+
+    static PairFiles pairFiles(Path directory, int profile) {
+        return switch (profile) {
+            case 0 -> new PairFiles(directory.resolve("volume.lvrct"), directory.resolve("mesh.ply"));
+            case 1, 2 -> new PairFiles(directory.resolve("speed-" + profile + ".lvrct"),
+                    directory.resolve("speed-" + profile + ".ply"));
+            default -> throw new IllegalArgumentException("Invalid pair profile");
+        };
+    }
+
+    private static List<PairFiles> allPairFiles(Path directory) {
+        return List.of(pairFiles(directory, 0), pairFiles(directory, 1), pairFiles(directory, 2));
+    }
 
     private record State(String current, String previous, String request, String result) {}
 
@@ -128,8 +148,16 @@ final class LocalPackageStore {
         // The XR thread calls this after preparing the candidate's GPU resources.
         Path generation = path(GENERATION_PREFIX, id);
         if (kind == Kind.PAIR) {
-            sync(generation.resolve("volume.lvrct"), false);
-            sync(generation.resolve("mesh.ply"), false);
+            PairFiles baseline = pairFiles(generation, 0);
+            sync(baseline.volume, false);
+            sync(baseline.mesh, false);
+            for (int profile = 1; profile <= 2; profile++) {
+                PairFiles speed = pairFiles(generation, profile);
+                if (speed.available()) {
+                    sync(speed.volume, false);
+                    sync(speed.mesh, false);
+                }
+            }
         }
         sync(generation, kind == Kind.PAIR);
         sync(directory, true);
@@ -212,8 +240,10 @@ final class LocalPackageStore {
         try {
             Path generation = path(GENERATION_PREFIX, id);
             if (kind == Kind.PAIR && isPackage(generation)) {
-                Files.deleteIfExists(generation.resolve("volume.lvrct"));
-                Files.deleteIfExists(generation.resolve("mesh.ply"));
+                for (PairFiles files : allPairFiles(generation)) {
+                    Files.deleteIfExists(files.volume);
+                    Files.deleteIfExists(files.mesh);
+                }
             }
             Files.deleteIfExists(generation);
         } catch (IOException ignored) {

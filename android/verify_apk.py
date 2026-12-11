@@ -17,6 +17,7 @@ CAMERA_PROBE = PACKAGE + ".CameraProbeActivity"
 HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA"
 CAMERA_MARKERS = "lib/arm64-v8a/libdicomnav_camera_markers.so"
 APRILTAG_LICENSE = "assets/licenses/AprilTag-BSD-2-Clause.txt"
+MESHOPTIMIZER_LICENSE = "assets/licenses/meshoptimizer-MIT.txt"
 
 
 def require(condition, message):
@@ -81,7 +82,7 @@ def verify_manifest(manifest, camera_probe=False):
             "NativeActivity must load libdicomnavxr.so")
 
 
-def verify_payload(apk, camera_probe=False):
+def verify_payload(apk, camera_probe=False, mesh_lod=False):
     with zipfile.ZipFile(apk) as archive:
         library_entries = [path for path in archive.namelist()
                            if path.startswith("lib/") and path.endswith(".so")]
@@ -96,6 +97,8 @@ def verify_payload(apk, camera_probe=False):
                 "AprilTag detector must appear only in the camera-probe APK")
         require((APRILTAG_LICENSE in archive.namelist()) == camera_probe,
                 "AprilTag license must accompany the camera-probe detector")
+        require((MESHOPTIMIZER_LICENSE in archive.namelist()) == mesh_lod,
+                "meshoptimizer license must accompany the mesh LOD build")
         for path in sorted(libraries):
             with archive.open(path) as library:
                 header = library.read(20)
@@ -117,10 +120,12 @@ def main():
     parser.add_argument("--apkanalyzer", default="apkanalyzer")
     parser.add_argument("--camera-probe", action="store_true",
                         help="expect the opt-in debug package and headset camera permission")
+    parser.add_argument("--mesh-lod", action="store_true",
+                        help="expect the meshoptimizer license in the opt-in mesh LOD debug build")
     args = parser.parse_args()
 
     try:
-        verify_payload(args.apk, camera_probe=args.camera_probe)
+        verify_payload(args.apk, camera_probe=args.camera_probe, mesh_lod=args.mesh_lod)
         manifest_xml = subprocess.check_output([args.apkanalyzer, "manifest", "print", args.apk])
         verify_manifest(ET.fromstring(manifest_xml), camera_probe=args.camera_probe)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, ET.ParseError,
@@ -129,7 +134,7 @@ def main():
         return 1
 
     print("APK verified: arm64-v8a, OpenXR loader, shaders, immersive launcher, "
-          "OpenXR and local picker queries, no internet permission, and expected probe payload")
+          "OpenXR and local picker queries, no internet permission, and expected optional payloads")
     return 0
 
 

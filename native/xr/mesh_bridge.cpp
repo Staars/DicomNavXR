@@ -3,6 +3,9 @@
 #include "dicom_bridge.hpp"
 #include "vulkan_renderer.hpp"
 
+#include <android/log.h>
+
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 
@@ -34,6 +37,31 @@ private:
 };
 
 }  // namespace
+
+void loadSyntheticBenchmarkMesh(const char* filesDirectory, VulkanRenderer& renderer) {
+    if (!filesDirectory || !*filesDirectory) {
+        throw std::runtime_error("Mesh benchmark invalid: private files directory unavailable.");
+    }
+    const auto fixture = std::filesystem::path(filesDirectory) / "mesh-benchmark.ply";
+    std::error_code fileError;
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(fixture, fileError))) {
+        throw std::runtime_error("Mesh benchmark invalid: stage a synthetic mesh as files/mesh-benchmark.ply.");
+    }
+    const auto mesh = [&] {
+        try {
+            return readMeshPly(fixture);
+        } catch (const std::exception&) {
+            throw std::runtime_error("Mesh benchmark invalid: synthetic PLY could not be read.");
+        }
+    }();
+    try {
+        renderer.setMesh(mesh, [] {});
+        renderer.setMeshViewStatus(MeshViewStatus::Active);
+    } catch (const std::exception&) {
+        throw std::runtime_error("Mesh benchmark invalid: synthetic PLY could not be uploaded.");
+    }
+    __android_log_print(ANDROID_LOG_INFO, logTag, "Synthetic mesh benchmark ready: fixture=mesh-benchmark.ply");
+}
 
 void loadStandaloneMesh(JNIEnv* env, jobject activity, VulkanRenderer& renderer) {
     const LocalFrame frame(env);

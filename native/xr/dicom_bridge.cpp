@@ -125,10 +125,10 @@ bool DicomInbox::canLoadPair() const {
     return status_ == DicomImportStatus::AwaitingPlacement || !dicomImportInProgress(status_);
 }
 
-void DicomInbox::finishUpload(bool succeeded, DicomImportStatus failureStatus) {
+void DicomInbox::finishUpload(DicomImportStatus result) {
     std::lock_guard lock(inboxMutex);
     if (status_ == DicomImportStatus::Uploading) {
-        status_ = succeeded ? DicomImportStatus::AwaitingPlacement : failureStatus;
+        status_ = result;
     }
 }
 
@@ -151,6 +151,7 @@ void DicomInbox::reportPickerStatus(JNIEnv* env, jobject activity, DicomImportSt
         case DicomImportStatus::Staging:
         case DicomImportStatus::StageFailed:
         case DicomImportStatus::PackageStorageFailed:
+        case DicomImportStatus::SpeedProfileFailed:
             activeInbox->status_ = status;
             activeInbox->progressPercent_ = -1;
             break;
@@ -285,7 +286,7 @@ jstring DicomInbox::import(JNIEnv* env, jobject activity, jobjectArray paths, bo
 }
 
 CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, jstring path, jstring meshPath,
-                                                jstring id, jint originValue) {
+                                                jstring id, jint originValue, bool speedAvailable, jint profileValue) {
     uint64_t generation = 0;
     {
         std::lock_guard lock(inboxMutex);
@@ -296,12 +297,18 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         activeInbox->status_ = DicomImportStatus::VerifyingPackage;
         activeInbox->progressPercent_ = 0;
     }
+    const auto profile = static_cast<CtPackageProfile>(profileValue);
+    const auto switchingProfile = profile != CtPackageProfile::Initial;
     const char* phase = "volume";
     try {
         const auto origin = static_cast<CtPackageOrigin>(originValue);
         if (origin != CtPackageOrigin::Incoming && origin != CtPackageOrigin::Current &&
             origin != CtPackageOrigin::Previous) {
             throw std::runtime_error("Invalid CT package origin");
+        }
+        if (switchingProfile && (profile < CtPackageProfile::Baseline || profile > CtPackageProfile::Fastest ||
+                                 origin != CtPackageOrigin::Current || !meshPath)) {
+            throw std::runtime_error("Invalid CT speed profile");
         }
         auto packageId = packageArgument(env, id);
         auto package = dicomnav::read_ct_package(packageArgument(env, path),
@@ -316,7 +323,8 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         if (!package.envelope.vertices.empty()) {
             envelope.emplace(std::move(package.envelope));
         }
-        const auto tissueBounds = envelope && envelope->crop ? std::nullopt : sampleTissueBounds(package.volume);
+        const auto tissueBounds = switchingProfile || (envelope && envelope->crop) ? std::nullopt :
+            sampleTissueBounds(package.volume);
         std::optional<MeshInspectionGeometry> mesh;
         if (meshPath) {
             phase = "mesh";
@@ -327,9 +335,10 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         if (!activeInbox || activeInbox->generation_ != generation) {
             return CtPackageImportResult::Inactive;
         }
+        const CtPackageImport selection{std::move(packageId), origin, mesh.has_value(), speedAvailable,
+                                        profile, package.reduction_factor};
         activeInbox->pending_.emplace(Import{std::move(package.volume), tissueBounds, false,
-                                             std::move(envelope), CtPackageImport{std::move(packageId), origin,
-                                                                                 mesh.has_value()}, std::move(mesh)});
+                                             std::move(envelope), selection, std::move(mesh)});
         activeInbox->status_ = DicomImportStatus::AwaitingUpload;
         activeInbox->progressPercent_ = -1;
         return CtPackageImportResult::Queued;
@@ -339,7 +348,10 @@ CtPackageImportResult DicomInbox::importPackage(JNIEnv* env, jobject activity, j
         if (!activeInbox || activeInbox->generation_ != generation) {
             return CtPackageImportResult::Inactive;
         }
-        activeInbox->status_ = DicomImportStatus::PackageInvalid;
+        // The worker can try the other optimized pair before reporting a terminal failure.
+        if (!switchingProfile) {
+            activeInbox->status_ = DicomImportStatus::PackageInvalid;
+        }
         activeInbox->progressPercent_ = -1;
         return CtPackageImportResult::Invalid;
     }
@@ -356,6 +368,29 @@ bool startCtPackage(JNIEnv* env, jobject activity, CtPackageRequest request, boo
     }
     env->CallVoidMethod(activity, method, static_cast<jint>(request), static_cast<jboolean>(pair));
     return !jniFailed(env);
+}
+
+bool startCtPackageProfile(JNIEnv* env, jobject activity, const CtPackageImport& package, CtPackageProfile profile) {
+    if (env->PushLocalFrame(2) < 0) {
+        jniFailed(env);
+        return false;
+    }
+    const jclass activityClass = env->GetObjectClass(activity);
+    const auto method = activityClass ? env->GetMethodID(
+        activityClass, "startCtPackageProfile", "(Ljava/lang/String;I)V") : nullptr;
+    if (jniFailed(env) || !method) {
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+    const auto id = env->NewStringUTF(package.generation.c_str());
+    if (jniFailed(env) || !id) {
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+    env->CallVoidMethod(activity, method, id, static_cast<jint>(profile));
+    const bool succeeded = !jniFailed(env);
+    env->PopLocalFrame(nullptr);
+    return succeeded;
 }
 
 bool activateCtPackage(JNIEnv* env, jobject activity, const CtPackageImport& package) {
@@ -399,8 +434,15 @@ Java_org_dicomnavxr_research_MainActivity_importDicomSeries(JNIEnv* env, jobject
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_dicomnavxr_research_MainActivity_importCtPackage(JNIEnv* env, jobject activity,
-                                                         jstring path, jstring meshPath, jstring id, jint origin) {
-    return static_cast<jint>(dicomnav::xr::DicomInbox::importPackage(env, activity, path, meshPath, id, origin));
+                                                         jstring path, jstring meshPath, jstring id, jint origin,
+                                                         jboolean speedAvailable, jint profile) {
+    return static_cast<jint>(dicomnav::xr::DicomInbox::importPackage(
+        env, activity, path, meshPath, id, origin, speedAvailable == JNI_TRUE, profile));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_dicomnavxr_research_MainActivity_reportCtPackageProfileError(JNIEnv* env, jobject activity) {
+    dicomnav::xr::DicomInbox::reportPickerStatus(env, activity, dicomnav::xr::DicomImportStatus::SpeedProfileFailed);
 }
 
 extern "C" JNIEXPORT void JNICALL

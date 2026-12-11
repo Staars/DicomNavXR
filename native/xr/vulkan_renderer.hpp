@@ -2,6 +2,7 @@
 
 #include "dicom_series.hpp"
 #include "hybrid_envelope.hpp"
+#include "mesh_lod.hpp"
 #include "mesh_ply.hpp"
 #include "transform.hpp"
 #include "viewer_direction.hpp"
@@ -33,10 +34,20 @@ struct DrawCpuTiming {
     double fenceWaitMs = 0;
 };
 
+enum class DrawContent { Scene, VolumeIdle, Volume, MeshIdle, Mesh };
+
+struct DrawWorkload {
+    DrawContent content;
+    std::optional<std::size_t> meshLod;
+
+    bool operator==(const DrawWorkload&) const = default;
+};
+
 struct StereoDrawTiming {
     std::array<std::optional<double>, eyeCount> eyeGpuMs;
     // Both eyes share a queue and their GPU work can overlap.
     std::optional<double> frameGpuMs;
+    std::optional<DrawWorkload> workload;
 };
 
 enum class DicomImportStatus;
@@ -54,8 +65,10 @@ struct VolumeRenderOptions {
     bool transfer = false;
     bool hybrid = false;
     bool allowCtPackages = false;
+    bool meshBenchmark = false;
     std::optional<float> clipOffsetMetres;
     float tableClearanceMetres = defaultTableClearanceMm / millimetresPerMetre;
+    MeshLodMode meshLodMode = MeshLodMode::Full;
 };
 
 class VulkanRenderer {
@@ -74,14 +87,18 @@ public:
                         const std::optional<TissueBounds>& tissueBounds = std::nullopt, bool trialRoi = false,
                         const std::optional<HybridEnvelope>& envelope = std::nullopt,
                         const std::function<void()>& commit = {},
-                        const MeshInspectionGeometry* pairedMesh = nullptr, bool roomPhantom = false);
+                        const MeshInspectionGeometry* pairedMesh = nullptr, bool roomPhantom = false,
+                        std::optional<bool> speedMode = std::nullopt);
     bool hasVolume() const { return static_cast<bool>(volume_); }
     bool hasMesh() const { return static_cast<bool>(mesh_); }
     bool hasLinkedMesh() const { return hasPair(); }
     bool showingMesh() const { return viewerMode_ == ViewerMode::Mesh; }
     void setViewerMode(ViewerMode mode);
     std::optional<ViewerMode> takeViewerModeRequest() { return std::exchange(viewerModeRequest_, std::nullopt); }
-    void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1);
+    void setDicomImportStatus(DicomImportStatus status, int progressPercent = -1, bool speedTransition = false);
+    void setSpeedAvailable(bool available) { speedAvailable_ = available; }
+    bool speedModeEnabled() const { return speedModeEnabled_; }
+    bool takeSpeedModeRequest() { return std::exchange(speedModeRequested_, false); }
     void setMesh(const MeshInspectionGeometry& mesh, const std::function<void()>& commit);
     void setMeshViewStatus(MeshViewStatus status);
     void toggleViewerHud() {
@@ -251,7 +268,9 @@ private:
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceSize indexOffset = 0;
-        uint32_t indexCount = 0;
+        std::array<MeshLodRange, meshLodCount> lods{};
+        std::size_t activeLod = 0;
+        std::optional<std::size_t> reportedLod;
         std::optional<Transform<VolumeSpace, VolumeSpace>> volumeFromMesh;
     };
 
@@ -287,11 +306,13 @@ private:
     VkPipeline createGraphicsPipeline(const ShaderReader& readShader, VkPipelineLayout layout,
                                       PipelineKind kind, bool vesselBrickSkipping = true);
     std::unique_ptr<Geometry> createGeometry(const Volume* volume, DicomImportStatus status,
-                                             int progressPercent = -1, std::optional<MeshViewStatus> meshStatus = {});
+                                             int progressPercent = -1, std::optional<MeshViewStatus> meshStatus = {},
+                                             bool speedTransition = false);
+    bool viewerImportBlockingControls() const;
     std::unique_ptr<Mesh> prepareMesh(const MeshInspectionGeometry& source);
     void* mapGeometryBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                             VkBuffer& buffer, VkDeviceMemory& memory);
-    void drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLocal);
+    DrawWorkload drawMesh(const Transform<ClipSpace, LocalSpace>& clipFromLocal);
     void createVolumeTextures(Volume& volume, dicomnav::Extent3u dimensions);
     void createVolumeTexture(Volume& volume, VkExtent3D extent, VkDeviceSize maxResourceSize,
                              bool bricks);
@@ -308,9 +329,11 @@ private:
         uint32_t imageIndex;
         const XrView& viewInLocalSpace;
     };
+    void updateMeshLod(std::span<const DrawView> views, bool reportSelection);
     StereoDrawTiming drawViews(std::span<const DrawView> views, const XrPosef& headInLocalSpace,
                                bool passthrough, DrawCpuTiming* cpuTiming);
-    void recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough, uint32_t firstQuery);
+    DrawWorkload recordEye(const DrawView& view, const XrPosef& headInLocalSpace, bool passthrough,
+                           uint32_t firstQuery);
     void beginCommands();
     void submitCommands(DrawCpuTiming* cpuTiming = nullptr);
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect,
@@ -345,6 +368,10 @@ private:
     std::unique_ptr<Geometry> meshGeometry_;
     ViewerMode viewerMode_ = ViewerMode::Volume;
     std::optional<ViewerMode> viewerModeRequest_;
+    bool speedAvailable_ = false;
+    bool speedModeEnabled_ = false;
+    bool speedModeRequested_ = false;
+    bool speedTransition_ = false;
     MeshViewStatus meshViewStatus_ = MeshViewStatus::Empty;
     ViewerPlacement volumePlacement_;
     ViewerPlacement meshPlacement_;
