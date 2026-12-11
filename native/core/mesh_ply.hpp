@@ -28,4 +28,18 @@ struct MeshInspectionGeometry {
 // The returned positions are centered and use a right-handed, Y-up metre basis.
 MeshInspectionGeometry readMeshPly(const std::filesystem::path& path);
 
+struct MeshPlyLpsVertex {
+    std::array<float, 3> positionLpsMm;
+    std::array<std::uint8_t, 3> rgb{};
+};
+
+struct MeshPlyLpsGeometry {
+    std::vector<MeshPlyLpsVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    bool hasColors = false;
+};
+
+// Reads the same export without converting or centering the stored coordinates.
+MeshPlyLpsGeometry readMeshPlyLps(const std::filesystem::path& path);
+
 }  // namespace dicomnav

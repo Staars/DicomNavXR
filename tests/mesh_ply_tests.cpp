@@ -67,10 +67,16 @@ void writePly(const std::filesystem::path& path, float firstX = 80, std::uint32_
 }
 
 bool rejects(const std::filesystem::path& path) {
+    bool inspectionRejected = false;
     try {
         dicomnav::readMeshPly(path);
     } catch (const std::runtime_error&) {
-        return true;
+        inspectionRejected = true;
+    }
+    try {
+        dicomnav::readMeshPlyLps(path);
+    } catch (const std::runtime_error&) {
+        return inspectionRejected;
     }
     return false;
 }
@@ -107,6 +113,16 @@ int main(int argc, char** argv) {
                     "Baked colors must preserve the centered positions and normals");
             require(vertex.bakedColor == std::array<std::uint8_t, 4>{rgb[i][0], rgb[i][1], rgb[i][2], 255},
                     "The RGB bytes must stay attached to their corresponding vertex");
+        }
+        writePly(path, -0.0f, 2, false, true, 3, true);
+        const auto lps = dicomnav::readMeshPlyLps(path);
+        require(lps.hasColors && lps.indices == mesh.indices && lps.vertices.size() == rgb.size(),
+                "The raw PLY should retain color metadata and triangle winding");
+        require(lps.vertices[0].positionLpsMm == std::array{-0.0f, 100.0f, 200.0f} &&
+                    std::signbit(lps.vertices[0].positionLpsMm[0]),
+                "Raw LPS coordinates must retain the original float bits");
+        for (std::size_t i = 0; i < rgb.size(); ++i) {
+            require(lps.vertices[i].rgb == rgb[i], "The raw PLY must retain exact RGB bytes");
         }
         writePly(path, 80, 2, true, true, 3, true);
         require(rejects(path), "Truncated colored PLY accepted");

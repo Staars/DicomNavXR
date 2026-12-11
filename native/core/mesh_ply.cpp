@@ -19,6 +19,7 @@ constexpr std::size_t maxHeaderBytes = 512;
 constexpr std::size_t positionBytes = 12;
 constexpr std::size_t coloredVertexBytes = positionBytes + 3;
 constexpr std::size_t faceRecordBytes = 13;
+constexpr double mmToMetres = 0.001;
 using LpsMillimetres = std::array<float, 3>;
 
 [[noreturn]] void rejectMesh() {
@@ -87,11 +88,16 @@ void readRecords(std::ifstream& input, std::size_t count, std::size_t recordByte
     }
 }
 
-}  // namespace
+struct PlyLayout {
+    std::size_t vertexCount;
+    std::size_t faceCount;
+    std::size_t vertexRecordBytes;
+    std::streamoff headerBytes;
+    bool hasColors;
+};
 
-MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
+PlyLayout readLayout(std::ifstream& input) {
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
     if (size <= 0 || size > maxPlyBytes || !input.seekg(0)) {
         rejectMesh();
@@ -105,7 +111,7 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
     expectLine(header, "ply");
     expectLine(header, "format binary_little_endian 1.0");
     expectLine(header, "comment vertex coordinates: DICOM patient LPS, millimeters");
-    const auto vertexCount = elementCount(header, "element vertex ");
+    const auto vertexCount = static_cast<std::size_t>(elementCount(header, "element vertex "));
     expectLine(header, "property float x");
     expectLine(header, "property float y");
     expectLine(header, "property float z");
@@ -115,7 +121,7 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
         expectLine(header, "property uchar green");
         expectLine(header, "property uchar blue");
     }
-    const auto faceCount = elementCount(header, "element face ");
+    const auto faceCount = static_cast<std::size_t>(elementCount(header, "element face "));
     expectLine(header, "property list uchar int vertex_indices");
     expectLine(header, "end_header");
     const auto vertexRecordBytes = hasColors ? coloredVertexBytes : positionBytes;
@@ -125,38 +131,108 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
         !input.seekg(headerBytes)) {
         rejectMesh();
     }
+    return {vertexCount, faceCount, vertexRecordBytes, headerBytes, hasColors};
+}
 
-    MeshInspectionGeometry mesh;
+struct LpsBounds {
     LpsMillimetres minimum{}, maximum{};
-    readRecords(input, vertexCount, vertexRecordBytes, [&](std::size_t i, const unsigned char* record) {
-        const auto point = readPoint(record);
-        if (i == 0) {
+
+    void include(std::size_t index, const LpsMillimetres& point) {
+        if (index == 0) {
             minimum = maximum = point;
         }
         for (std::size_t axis = 0; axis < point.size(); ++axis) {
             minimum[axis] = std::min(minimum[axis], point[axis]);
             maximum[axis] = std::max(maximum[axis], point[axis]);
         }
+    }
+
+    LpsMillimetres extentMetres() const {
+        LpsMillimetres extent{};
+        for (std::size_t axis = 0; axis < extent.size(); ++axis) {
+            extent[axis] = static_cast<float>((double(maximum[axis]) - minimum[axis]) * mmToMetres);
+        }
+        if (std::max({extent[0], extent[1], extent[2]}) <= 0) {
+            rejectMesh();
+        }
+        return extent;
+    }
+};
+
+template <class ReadVertex>
+void readVertices(std::ifstream& input, const PlyLayout& layout, ReadVertex readVertex) {
+    readRecords(input, layout.vertexCount, layout.vertexRecordBytes, [&](std::size_t i, const unsigned char* record) {
+        const auto point = readPoint(record);
+        std::array<std::uint8_t, 3> rgb{};
+        if (layout.hasColors) {
+            rgb = {record[positionBytes], record[positionBytes + 1], record[positionBytes + 2]};
+        }
+        readVertex(i, point, rgb);
+    });
+}
+
+template <class ReadFace>
+void readFaces(std::ifstream& input, const PlyLayout& layout, ReadFace readFace) {
+    readRecords(input, layout.faceCount, faceRecordBytes, [&](std::size_t i, const unsigned char* record) {
+        if (record[0] != 3) {
+            rejectMesh();
+        }
+        std::array<std::uint32_t, 3> triangle;
+        for (std::size_t corner = 0; corner < triangle.size(); ++corner) {
+            triangle[corner] = littleEndianWord(record + 1 + 4 * corner);
+            if (triangle[corner] >= layout.vertexCount) {
+                rejectMesh();
+            }
+        }
+        readFace(i, triangle);
+    });
+}
+
+}  // namespace
+
+MeshPlyLpsGeometry readMeshPlyLps(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const auto layout = readLayout(input);
+    MeshPlyLpsGeometry mesh;
+    mesh.hasColors = layout.hasColors;
+    mesh.vertices.resize(layout.vertexCount);
+    mesh.indices.resize(layout.faceCount * 3);
+
+    LpsBounds bounds;
+    readVertices(input, layout, [&](std::size_t i, const auto& point, const auto& rgb) {
+        bounds.include(i, point);
+        mesh.vertices[i] = {point, rgb};
+    });
+    bounds.extentMetres();
+    readFaces(input, layout, [&](std::size_t i, const auto& triangle) {
+        std::copy(triangle.begin(), triangle.end(), mesh.indices.data() + 3 * i);
+    });
+    return mesh;
+}
+
+MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const auto layout = readLayout(input);
+    LpsBounds bounds;
+    readVertices(input, layout, [&](std::size_t i, const auto& point, const auto&) {
+        bounds.include(i, point);
     });
 
     std::array<double, 3> centerLpsMm{};
-    std::array<float, 3> extentLpsMetres{};
-    constexpr double mmToMetres = 0.001;
     for (std::size_t axis = 0; axis < centerLpsMm.size(); ++axis) {
-        const double lower = minimum[axis], upper = maximum[axis];
-        centerLpsMm[axis] = std::midpoint(lower, upper);
-        extentLpsMetres[axis] = static_cast<float>((upper - lower) * mmToMetres);
+        centerLpsMm[axis] = std::midpoint(double(bounds.minimum[axis]), double(bounds.maximum[axis]));
     }
+    const auto extentLpsMetres = bounds.extentMetres();
+    MeshInspectionGeometry mesh;
     mesh.extentMetres = {extentLpsMetres[0], extentLpsMetres[2], extentLpsMetres[1]};
     mesh.centerLpsMm = {centerLpsMm[0], centerLpsMm[1], centerLpsMm[2]};
     const float longestSideMetres = std::max({mesh.extentMetres[0], mesh.extentMetres[1], mesh.extentMetres[2]});
-    if (longestSideMetres <= 0 || !input.seekg(headerBytes)) {
+    if (!input.seekg(layout.headerBytes)) {
         rejectMesh();
     }
-    mesh.vertices.resize(vertexCount);
-    mesh.indices.resize(faceCount * 3);
-    readRecords(input, vertexCount, vertexRecordBytes, [&](std::size_t i, const unsigned char* record) {
-        const auto point = readPoint(record);
+    mesh.vertices.resize(layout.vertexCount);
+    mesh.indices.resize(layout.faceCount * 3);
+    readVertices(input, layout, [&](std::size_t i, const auto& point, const auto& rgb) {
         auto& vertex = mesh.vertices[i];
         // X points to the patient's left, Y superior, and Z anterior.
         vertex.positionMetres = {
@@ -164,22 +240,13 @@ MeshInspectionGeometry readMeshPly(const std::filesystem::path& path) {
             static_cast<float>((point[2] - centerLpsMm[2]) * mmToMetres),
             static_cast<float>(-(point[1] - centerLpsMm[1]) * mmToMetres),
         };
-        if (hasColors) {
-            vertex.bakedColor = {record[positionBytes], record[positionBytes + 1], record[positionBytes + 2], 255};
+        if (layout.hasColors) {
+            vertex.bakedColor = {rgb[0], rgb[1], rgb[2], 255};
         }
     });
 
-    readRecords(input, faceCount, faceRecordBytes, [&](std::size_t i, const unsigned char* record) {
-        if (record[0] != 3) {
-            rejectMesh();
-        }
-        auto* triangle = mesh.indices.data() + 3 * i;
-        for (std::size_t corner = 0; corner < 3; ++corner) {
-            triangle[corner] = littleEndianWord(record + 1 + 4 * corner);
-            if (triangle[corner] >= vertexCount) {
-                rejectMesh();
-            }
-        }
+    readFaces(input, layout, [&](std::size_t i, const auto& triangle) {
+        std::copy(triangle.begin(), triangle.end(), mesh.indices.data() + 3 * i);
         const auto& a = mesh.vertices[triangle[0]].positionMetres;
         const auto& b = mesh.vertices[triangle[1]].positionMetres;
         const auto& c = mesh.vertices[triangle[2]].positionMetres;
